@@ -1309,11 +1309,17 @@ Recipes:
   the first write lands, the second leaves its card unchanged, and the third
   still lands. `{name, respond: {status: 422}}` does the same for one seat, and
   the `provider` filter fails a whole closed group.
-- **Write busy.** A `delayMs` or `hang` rule holds one gateway write open. Once
-  the console serialises management writes, that held call owns the single slot,
-  so a second management write is answered by OMC with `write_busy` after its
-  own wait window; `GET /requests` proves the gateway saw only the first call.
-  The rule itself is the fake CPA's delay, not a test wait.
+- **Write busy.** OMC's credential-field write already takes a process-wide,
+  capacity-one gate before it calls the gateway and waits up to five seconds for
+  it (`patchManagementAuthFileFields` in
+  `internal/api/management_auth_file_fields.go`). Install a `delayMs` above five
+  seconds (or `hang`) for the first card, send its write, then send a second
+  write while the first is still inside its delayed gateway call: the first holds
+  the only permit, and OMC refuses the second with `503 management write busy`
+  after the gate's own five-second bound. `GET /requests` proves the gateway saw
+  only the first call. The suite awaits the second request's response — the 503
+  is the observable condition — and the `delayMs`/`hang` timer lives in the fake
+  CPA, so no fixed wait is added.
 - **Disk failures.** `skipApply` answers 200 while the value stays old (the
   readback disagrees); `volatile` answers 200 and reads back new until
   `POST /restart` restores the seeded number (the readback agrees, the restart
