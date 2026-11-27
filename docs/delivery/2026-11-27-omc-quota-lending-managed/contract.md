@@ -156,7 +156,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | `partial` | 至少有一张 `refused` / `readback_mismatch` / `record_failed` / `unknown`，或有卡 `not_attempted` | 取第一个失败原因；整批超时是 `batch_timeout` |
 | `nothing_written` | 没有任何一张 `applied` / `already_applied` | 取下方批次级原因 |
 | `interrupted` | 进程中断留下的 `running` 批次，启动时由 `RecoverInterrupted` 收尾 | `interrupted` |
-| `needs_review` | 有卡已 `applied`，但快照状态没记上，需要人核对 | `snapshot_not_recorded` |
+| `needs_review` | 有卡已写成或可能已写成（`applied`，或不确定的 `unknown`/`uncertain`），但快照状态没记上，需要人核对；撤回按现值判 | `snapshot_not_recorded` |
 
 批次级 `reason_code`（`nothing_written` 时）：
 
@@ -494,7 +494,7 @@ PM 在派发里补的规则，S8 按此实现：
 |---|---|---|---|
 | `managed_state` | string | 是 | `not_managed` / `running` / `idle` / `paused` / `failed`；该池所在供应商的托管状态 |
 | `managed_reason_code` | string | 否 | 暂停 / 出错 / 待命的原因码，见 5.2 |
-| `revert_batch_id` | string | 否 | 可以一键撤回的最近一个批次，**手动与自动都算**；它至少有一张快照是 `written` / `uncertain`，且没有被完整撤回过 |
+| `revert_batch_id` | string | 否 | 可以一键撤回的最近一个批次，**手动与自动都算**；它至少有一张快照是 `written` / `uncertain`（`needs_review` 批次里仍是 `pending` 的卡也算），且没有被完整撤回过 |
 | `revert_source` | string | 否 | 该批次的来源 `manual` / `auto`；前端据此写「刚刚按推荐配置了 N 张 · 撤回」或「最近一次调节 · 撤回」 |
 | `revert_expires_at_ms` | int64 | 否 | 该批次的撤回到期时刻；`revert_batch_id` 有值时才有 |
 | `revert_available` | bool | 是 | 现在是否可以显示撤回条（有效期内且至少一张可恢复；供应商处于 `running` / `idle` 时一律 false） |

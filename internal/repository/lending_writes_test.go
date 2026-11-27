@@ -333,6 +333,29 @@ func TestLatestRevertableFindsInterruptedBatchWithWrittenSnapshot(t *testing.T) 
 	}
 }
 
+// A needs_review batch can hold a pending snapshot for a card CPA already
+// changed (the snapshot write itself failed), so the latest-revertable lookup
+// must offer it even without a written/uncertain row. The revert then compares
+// the live value.
+func TestLatestRevertableFindsNeedsReviewBatchWithPendingSnapshot(t *testing.T) {
+	repo := openLendingRepository(t)
+	ctx := context.Background()
+	if err := repo.CreateLendingBatch(ctx, LendingBatchRecord{
+		ID: "batch-review", PoolID: "codex:pro", Provider: "codex", PlanType: "pro",
+		Source: "manual", Action: "write", Reason: "x", Result: "needs_review",
+		RequestedCount: 1, AppliedCount: 0, CreatedAtMS: 1_000, RevertExpiresAtMS: 9_000,
+	}, []LendingSnapshotRecord{{
+		BatchID: "batch-review", AuthIndex: "codex-a", Name: "codex-a.json",
+		NewPriority: 10, WriteState: "pending",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := repo.LatestRevertableLendingBatch(ctx, "codex:pro", 2_000)
+	if err != nil || latest == nil || latest.ID != "batch-review" {
+		t.Fatalf("latest = %+v err = %v, want the needs_review batch", latest, err)
+	}
+}
+
 // The per-card daily limit is the managed loop's budget: an operator's manual
 // write must not spend it, but a manual write still counts as the pool's last
 // adjustment so the loop does not immediately undo it.

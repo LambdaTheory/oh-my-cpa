@@ -37,6 +37,10 @@ type fakeGateway struct {
 	// afterPatch runs after the Nth successful patch, so a test can cancel the
 	// caller's context in the middle of a batch.
 	afterPatch func(int)
+	// onPatch runs as the Nth patch starts, while the fake gateway's lock is
+	// held, so a test can cancel the caller's context with that PATCH in flight.
+	// The callback must not call back into the gateway.
+	onPatch func(int)
 	// patchDelay makes each write slow, so a test can spend the batch budget.
 	patchDelay time.Duration
 	// omitAfterPatch hides one credential from every readback once a patch has
@@ -64,6 +68,9 @@ func (g *fakeGateway) SetPriority(ctx context.Context, name string, priority int
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.patches = append(g.patches, recordedPatch{name: name, fields: map[string]any{"priority": priority}})
+	if g.onPatch != nil {
+		g.onPatch(len(g.patches))
+	}
 	apply := func() {
 		for index := range g.files {
 			if g.files[index].Name == name {
@@ -129,6 +136,19 @@ type fakeStore struct {
 	failBeginAdjustment bool
 	failMarkSnapshot    bool
 	markAttempts        int
+	// checkContexts makes every bookkeeping method reject a cancelled context.
+	// It is opt-in so tests of the pre-write gate keep their own cancellation
+	// behaviour, while the detach test proves no outcome record uses the request
+	// context that just went away.
+	checkContexts bool
+}
+
+// checkContext is the strict mode behind checkContexts.
+func (s *fakeStore) checkContext(ctx context.Context) error {
+	if !s.checkContexts {
+		return nil
+	}
+	return ctx.Err()
 }
 
 func newFakeStore() *fakeStore {
@@ -139,7 +159,10 @@ func newFakeStore() *fakeStore {
 	}
 }
 
-func (s *fakeStore) CreateBatch(_ context.Context, batch Batch, snapshots []Snapshot) error {
+func (s *fakeStore) CreateBatch(ctx context.Context, batch Batch, snapshots []Snapshot) error {
+	if err := s.checkContext(ctx); err != nil {
+		return err
+	}
 	if s.failCreateBatch {
 		return errors.New("database is unavailable")
 	}
@@ -150,7 +173,10 @@ func (s *fakeStore) CreateBatch(_ context.Context, batch Batch, snapshots []Snap
 	return nil
 }
 
-func (s *fakeStore) CompleteBatch(_ context.Context, id string, summary BatchSummary, completedAtMS int64) error {
+func (s *fakeStore) CompleteBatch(ctx context.Context, id string, summary BatchSummary, completedAtMS int64) error {
+	if err := s.checkContext(ctx); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	batch, ok := s.batches[id]
@@ -168,7 +194,10 @@ func (s *fakeStore) CompleteBatch(_ context.Context, id string, summary BatchSum
 	return nil
 }
 
-func (s *fakeStore) Batch(_ context.Context, id string) (Batch, error) {
+func (s *fakeStore) Batch(ctx context.Context, id string) (Batch, error) {
+	if err := s.checkContext(ctx); err != nil {
+		return Batch{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	batch, ok := s.batches[id]
@@ -178,13 +207,19 @@ func (s *fakeStore) Batch(_ context.Context, id string) (Batch, error) {
 	return batch, nil
 }
 
-func (s *fakeStore) Snapshots(_ context.Context, batchID string) ([]Snapshot, error) {
+func (s *fakeStore) Snapshots(ctx context.Context, batchID string) ([]Snapshot, error) {
+	if err := s.checkContext(ctx); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]Snapshot(nil), s.snapshots[batchID]...), nil
 }
 
-func (s *fakeStore) SetSnapshotWriteState(_ context.Context, batchID, authIndex, state string) error {
+func (s *fakeStore) SetSnapshotWriteState(ctx context.Context, batchID, authIndex, state string) error {
+	if err := s.checkContext(ctx); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.markAttempts++
@@ -199,7 +234,10 @@ func (s *fakeStore) SetSnapshotWriteState(_ context.Context, batchID, authIndex,
 	return nil
 }
 
-func (s *fakeStore) RunningBatches(_ context.Context) ([]Batch, error) {
+func (s *fakeStore) RunningBatches(ctx context.Context) ([]Batch, error) {
+	if err := s.checkContext(ctx); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	batches := []Batch{}
@@ -211,7 +249,10 @@ func (s *fakeStore) RunningBatches(_ context.Context) ([]Batch, error) {
 	return batches, nil
 }
 
-func (s *fakeStore) InterruptAdjustments(_ context.Context, batchID string, completedAtMS int64, errorCode string) error {
+func (s *fakeStore) InterruptAdjustments(ctx context.Context, batchID string, completedAtMS int64, errorCode string) error {
+	if err := s.checkContext(ctx); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for index := range s.adjustments {
@@ -240,7 +281,10 @@ func (s *fakeStore) BeginAdjustment(ctx context.Context, adjustment Adjustment, 
 	return adjustment.ID, nil
 }
 
-func (s *fakeStore) RecordSettledAdjustment(_ context.Context, adjustment Adjustment, _ AuditMeta) error {
+func (s *fakeStore) RecordSettledAdjustment(ctx context.Context, adjustment Adjustment, _ AuditMeta) error {
+	if err := s.checkContext(ctx); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.nextAdjustmentID++
@@ -251,7 +295,10 @@ func (s *fakeStore) RecordSettledAdjustment(_ context.Context, adjustment Adjust
 	s.adjustments = append(s.adjustments, adjustment)
 	return nil
 }
-func (s *fakeStore) CompleteAdjustment(_ context.Context, id int64, result, errorCode string, _ AuditMeta, completedAtMS int64) error {
+func (s *fakeStore) CompleteAdjustment(ctx context.Context, id int64, result, errorCode string, _ AuditMeta, completedAtMS int64) error {
+	if err := s.checkContext(ctx); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for index := range s.adjustments {
@@ -264,7 +311,10 @@ func (s *fakeStore) CompleteAdjustment(_ context.Context, id int64, result, erro
 	return nil
 }
 
-func (s *fakeStore) LatestRevertableBatch(_ context.Context, poolID string, nowMS int64) (*Batch, error) {
+func (s *fakeStore) LatestRevertableBatch(ctx context.Context, poolID string, nowMS int64) (*Batch, error) {
+	if err := s.checkContext(ctx); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var latest *Batch
@@ -274,7 +324,8 @@ func (s *fakeStore) LatestRevertableBatch(_ context.Context, poolID string, nowM
 		}
 		written := false
 		for _, snapshot := range s.snapshots[batch.ID] {
-			if snapshot.WriteState == SnapshotWritten || snapshot.WriteState == SnapshotUncertain {
+			if snapshot.WriteState == SnapshotWritten || snapshot.WriteState == SnapshotUncertain ||
+				(batch.Result == BatchNeedsReview && snapshot.WriteState == SnapshotPending) {
 				written = true
 			}
 		}
@@ -289,7 +340,10 @@ func (s *fakeStore) LatestRevertableBatch(_ context.Context, poolID string, nowM
 	return latest, nil
 }
 
-func (s *fakeStore) Adjustments(_ context.Context, query AdjustmentQuery) (AdjustmentPage, error) {
+func (s *fakeStore) Adjustments(ctx context.Context, query AdjustmentQuery) (AdjustmentPage, error) {
+	if err := s.checkContext(ctx); err != nil {
+		return AdjustmentPage{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	items := append([]Adjustment(nil), s.adjustments...)
@@ -301,21 +355,30 @@ func (s *fakeStore) Adjustments(_ context.Context, query AdjustmentQuery) (Adjus
 	return AdjustmentPage{Items: items}, nil
 }
 
-func (s *fakeStore) UpsertBaseline(_ context.Context, baseline Baseline) error {
+func (s *fakeStore) UpsertBaseline(ctx context.Context, baseline Baseline) error {
+	if err := s.checkContext(ctx); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.baselines[baseline.AuthIndex] = baseline
 	return nil
 }
 
-func (s *fakeStore) Baseline(_ context.Context, authIndex string) (Baseline, bool, error) {
+func (s *fakeStore) Baseline(ctx context.Context, authIndex string) (Baseline, bool, error) {
+	if err := s.checkContext(ctx); err != nil {
+		return Baseline{}, false, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	baseline, ok := s.baselines[authIndex]
 	return baseline, ok, nil
 }
 
-func (s *fakeStore) LastAdjustmentAt(_ context.Context, poolID string) (*int64, error) {
+func (s *fakeStore) LastAdjustmentAt(ctx context.Context, poolID string) (*int64, error) {
+	if err := s.checkContext(ctx); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var latest *int64
@@ -330,7 +393,10 @@ func (s *fakeStore) LastAdjustmentAt(_ context.Context, poolID string) (*int64, 
 	return latest, nil
 }
 
-func (s *fakeStore) AdjustmentCounts(_ context.Context, authIndexes []string, sinceMS int64) (map[string]int, error) {
+func (s *fakeStore) AdjustmentCounts(ctx context.Context, authIndexes []string, sinceMS int64) (map[string]int, error) {
+	if err := s.checkContext(ctx); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	counts := map[string]int{}
