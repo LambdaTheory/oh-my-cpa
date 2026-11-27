@@ -14,7 +14,7 @@ import type { LendingPool } from '../../../types/quota';
 import {
   applyOutcomeKind,
   hasUnknownCard,
-  isEveryCardInEffect,
+  isWrittenWithoutFailures,
 } from '../apply/lendingWriteModel';
 import { WriteResultRows } from '../apply/LendingWriteResult';
 import { collectJoinCards, findJoinCardPool, joinRowText, managedErrorText } from './managedCopy';
@@ -44,7 +44,7 @@ function applyResultTitle(entry: LendingApplyResponse, t: TFunc): string {
       : t('quota.lending.apply.result.unknown_title_first');
   }
   if (kind === 'needs_review') {
-    return isEveryCardInEffect(entry)
+    return isWrittenWithoutFailures(entry)
       ? t('quota.lending.apply.result.success_title')
       : t('quota.lending.apply.result.partial_title', {
         written: entry.counts.applied,

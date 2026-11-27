@@ -196,7 +196,7 @@ describe('the join-managed control', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
-  it('keeps managed mode off and states the per-card outcome when the write was partial', async () => {
+  it('keeps managed mode off and states the per-card outcome when the write left skipped cards', async () => {
     const onClose = vi.fn();
     const value = pool();
     joinMock.mockResolvedValue({
@@ -205,8 +205,10 @@ describe('the join-managed control', () => {
     } as unknown as LendingManagedJoinResponse);
     wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={onClose} />);
     fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
-    expect(await screen.findByText('托管没有开启')).toBeTruthy();
-    expect(screen.getByText('写了 1 张，第 2 张没写进去')).toBeTruthy();
+    expect(await screen.findByText('托管没有开启，请重新看清单后再点加入托管')).toBeTruthy();
+    // A pre-write skip is not a failure: the batch still reads as written (PRD v1.0.2, Q-6).
+    expect(screen.getByText('写好了')).toBeTruthy();
+    expect(screen.queryByText('写了 1 张，第 2 张没写进去')).toBeNull();
     expect(screen.getByText('刚刚有人改过，这次没写')).toBeTruthy();
     expect(screen.getByText('已生效')).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
@@ -222,7 +224,7 @@ describe('the join-managed control', () => {
     } as unknown as LendingManagedJoinResponse);
     wrap(<LendingManagedJoinDialog open provider="codex" pools={[first, second]} onClose={onClose} />);
     fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
-    expect(await screen.findByText('托管没有开启')).toBeTruthy();
+    expect(await screen.findByText('托管没有开启，请重新看清单后再点加入托管')).toBeTruthy();
     await waitFor(() => expect(document.querySelectorAll('[data-lending-managed-join-result-pool]').length).toBe(2));
     expect(screen.getByText('codex · Plus')).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();

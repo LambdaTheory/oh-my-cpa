@@ -121,6 +121,18 @@ describe('the managed status bar', () => {
     expect(container.textContent).not.toContain('最近一次');
   });
 
+  it('says why a running round is not adjusting, beside the next instant', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'running',
+      reason_code: 'pool_interval',
+      last_adjustment: null,
+      next_earliest_ms: NOW + 1_800_000,
+    })] });
+    const { container } = renderBar(pool());
+    await screen.findByText(/下次最早/);
+    expect(container.textContent).toContain(' · 距上次调节不足 1 小时');
+  });
+
   it('says standing by when there is no usable advice', async () => {
     managedMock.mockResolvedValue({ providers: [status({ state: 'idle', reason_code: 'awaiting_next_reading', last_adjustment: null, next_earliest_ms: null })] });
     const { container } = renderBar(pool());
@@ -167,8 +179,9 @@ describe('the managed status bar', () => {
       reason_code: 'daily_limit',
       reason_values: { card_name: 'codex-b.json', daily_count: 3 },
     })] });
-    renderBar(pool({ managed_state: 'paused', managed_reason_code: 'daily_limit' }));
+    const { container } = renderBar(pool({ managed_state: 'paused', managed_reason_code: 'daily_limit' }));
     expect(await screen.findByText('codex-b.json 今天已被调节 3 次，到了上限，明天再调')).toBeTruthy();
+    expect(container.textContent).not.toContain('下次最早');
   });
 
   it('offers retry and leave after a definite failed write, naming the card', async () => {
@@ -195,6 +208,26 @@ describe('the managed status bar', () => {
     const { container } = renderBar(pool({ managed_state: 'failed', managed_reason_code: 'write_failed' }));
     expect(await screen.findByText('codex-a.json 没读到现在的数字，请到卡详情核对；已自动再试 1 次')).toBeTruthy();
     expect(container.textContent).not.toContain('没写进去');
+  });
+
+  it('says a connector outage changed no card, and a record failure likewise', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'failed',
+      reason_code: 'write_failed',
+      reason_values: { error_code: 'gateway_unavailable' },
+    })] });
+    const { container, unmount } = renderBar(pool({ managed_state: 'failed', managed_reason_code: 'write_failed' }));
+    expect(await screen.findByText('连不上 CPA，没有改动任何卡')).toBeTruthy();
+    expect(container.textContent).not.toContain('codex-a.json');
+    unmount();
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'failed',
+      reason_code: 'write_failed',
+      reason_values: { error_code: 'record_failed' },
+    })] });
+    const second = renderBar(pool({ managed_state: 'failed', managed_reason_code: 'write_failed' }));
+    expect(await screen.findByText('记录写不进，没有改动任何卡')).toBeTruthy();
+    expect(second.container.textContent).not.toContain('没写进去，读回来还是旧数字');
   });
 
   it('renders nothing for a pool that is not managed', () => {
