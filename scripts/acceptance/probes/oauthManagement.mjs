@@ -2303,6 +2303,35 @@ async function verifyLendingStates({ base, page, context, check }) {
         && (await page.locator('[data-lending-apply]').count()) === 1
         && (await page.locator('[data-lending-revert-bar]').count()) === 0);
 
+    // A write can land without a readable result; the screen says that instead of "not written"
+    // (AC-33 v1.0.1, 6.3).
+    const requestsBeforeUnknown = quotaRequests;
+    writeProbe.unknownNextApply();
+    await page.locator('[data-lending-apply]').click();
+    await page.locator('.ant-modal-footer').getByRole('button', { name: 'Write' }).click();
+    await page.locator('[data-lending-result-rows]').waitFor({ timeout: 10000 });
+    const unknownTitle = (await page.locator('.ant-modal-title').innerText()).trim();
+    const unknownRow = page.locator('[data-lending-result-card="auth-02"]');
+    check('unknown: the title names the first card as uncertain, not "nothing changed"',
+      unknownTitle === 'Number 1 is uncertain', unknownTitle);
+    check('unknown: the row says the number could not be read, never "not written"',
+      (await unknownRow.innerText()).includes('could not read the current number')
+        && !(await unknownRow.innerText()).includes('Not written'));
+    check('unknown: the footer offers retry and leave, and no undo',
+      (await page.locator('.ant-modal-footer').getByRole('button', { name: 'Retry this one' }).count()) === 1
+        && (await page.locator('.ant-modal-footer').getByRole('button', { name: 'Leave it' }).count()) === 1
+        && (await page.locator('.ant-modal-footer').getByRole('button', { name: 'Undo what was written' }).count()) === 0);
+    check('unknown: no ordering sentence is drawn for a card that cannot be read',
+      (await page.locator('[data-lending-apply-order-note]').count()) === 0);
+    await page.locator('.ant-modal-footer').getByRole('button', { name: 'Leave it' }).click();
+    await applyDialog.waitFor({ state: 'detached' });
+    await until(async () => (await page.locator('[data-lending-apply]').count()) === 1,
+      { label: 'the uncertain write read the pool again' });
+    check('unknown: the advice and the control remain after leaving the result',
+      (await page.locator('[data-lending-apply]').count()) === 1
+        && (await page.locator('[data-lending-revert-bar]').count()) === 0
+        && quotaRequests > requestsBeforeUnknown, `${requestsBeforeUnknown} -> ${quotaRequests}`);
+
     // The master switch turns off between the page draw and the click: the refusal is one
     // sentence, not a retry, and the re-read hides both controls (AC-50, PM 18:3x).
     const requestsBeforeRefusal = quotaRequests;
@@ -2324,10 +2353,11 @@ async function verifyLendingStates({ base, page, context, check }) {
         && (await page.locator('[data-lending-revert-bar]').count()) === 0
         && quotaRequests > requestsBeforeRefusal, `${requestsBeforeRefusal} -> ${quotaRequests}`);
     check('write: every write was the expected lending endpoint',
-      writes.length === 3
+      writes.length === 4
         && writes[0].startsWith('POST ') && writes[0].endsWith('/management/quota/lending/apply')
         && writes[1].startsWith('POST ') && writes[1].endsWith('/management/quota/lending/batches/batch-probe-1/revert')
-        && writes[2].startsWith('POST ') && writes[2].endsWith('/management/quota/lending/apply'), writes.join(' | '));
+        && writes[2].startsWith('POST ') && writes[2].endsWith('/management/quota/lending/apply')
+        && writes[3].startsWith('POST ') && writes[3].endsWith('/management/quota/lending/apply'), writes.join(' | '));
   } finally {
     page.off('request', onRequest);
     page.off('request', countQuota);

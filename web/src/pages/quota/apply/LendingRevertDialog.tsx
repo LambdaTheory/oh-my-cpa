@@ -8,7 +8,7 @@ import {
 import { useT } from '../../../i18n';
 import { Notice } from '../../../components/feedback';
 import { lendingPriorityText } from '../lendingAdvice';
-import { applyOutcomeKind } from './lendingWriteModel';
+import { applyOutcomeKind, hasUnknownCard, isEveryCardInEffect } from './lendingWriteModel';
 import { describeWriteFailure, type WriteFailure } from './LendingApplyDialog';
 import { WriteResultRows } from './LendingWriteResult';
 import styles from './LendingApply.module.css';
@@ -83,6 +83,20 @@ export function LendingRevertDialog({ batchId, open, onClose, onReverted }: Lend
   const title = (() => {
     if (step === 'result' && response) {
       if (outcome === 'success') return t('quota.lending.revert.result.success');
+      if (outcome === 'unknown' || (outcome === 'needs_review' && hasUnknownCard(response))) {
+        return response.counts.applied > 0
+          ? t('quota.lending.revert.result.unknown_title', {
+            restored: response.counts.applied,
+            next: response.counts.applied + 1,
+          })
+          : t('quota.lending.revert.result.unknown_title_first');
+      }
+      if (outcome === 'needs_review') {
+        return isEveryCardInEffect(response)
+          ? t('quota.lending.revert.result.success')
+          : t('quota.lending.revert.result.partial', { restored: response.counts.applied });
+      }
+      if (outcome === 'interrupted') return t('quota.lending.apply.result.interrupted_title');
       if (outcome === 'partial') {
         return t('quota.lending.revert.result.partial', { restored: response.counts.applied });
       }
@@ -153,7 +167,14 @@ export function LendingRevertDialog({ batchId, open, onClose, onReverted }: Lend
         <Notice tone="error" title={failure.title} data-testid="lending-revert-failure" />
       )}
       {step === 'result' && response && !failure && (
-        <WriteResultRows cards={response.cards} t={t} flow="revert" />
+        <>
+          {outcome === 'needs_review' && (
+            <p className={styles.note} data-lending-revert-needs-review="true">
+              {t('quota.lending.apply.result.needs_review_note')}
+            </p>
+          )}
+          <WriteResultRows cards={response.cards} t={t} flow="revert" />
+        </>
       )}
       {step === 'confirm' && preview && (
         <>

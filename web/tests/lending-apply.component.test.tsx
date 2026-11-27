@@ -220,6 +220,136 @@ describe('set from advice', () => {
     expect(await screen.findByText('Written')).toBeTruthy();
   });
 
+  it('reports an uncertain card without saying it was not written, and retries only that card', async () => {
+    applyMock.mockResolvedValueOnce({
+      ...success({ result: 'partial' }),
+      counts: { requested: 3, applied: 1, failed: 2, skipped: 0, not_attempted: 1 },
+      cards: [
+        { auth_index: 'primary', name: 'synthetic-primary', status: 'applied', old_priority: 0, target_priority: -10, new_priority: -10, error_code: '', message: '' },
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'unknown', old_priority: 0, target_priority: -20, new_priority: null, error_code: '', message: '' },
+        { auth_index: 'third', name: 'synthetic-third', status: 'not_attempted', old_priority: 0, target_priority: -30, new_priority: null, error_code: '', message: '' },
+      ],
+    }).mockResolvedValueOnce(success({ batch_id: 'batch-2' }));
+    const { container } = renderView({
+      lending: overview([pool([
+        card({ auth_index: 'primary', name: 'synthetic-primary', tier: 1, suggested_priority: -10, needs_change: true }),
+        card({ auth_index: 'secondary', name: 'synthetic-secondary', tier: 2, suggested_priority: -20, needs_change: true }),
+        card({ auth_index: 'third', name: 'synthetic-third', tier: 3, suggested_priority: -30, needs_change: true }),
+      ])]),
+      nowMS: NOW,
+    });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Wrote 1; number 2 is uncertain')).toBeTruthy();
+    const unknownRow = document.querySelector('[data-lending-result-card="secondary"]') as HTMLElement;
+    expect(unknownRow.textContent)
+      .toContain('Uncertain: could not read the current number; check the credential detail');
+    expect(unknownRow.textContent).not.toContain('Not written');
+    expect(document.querySelector('[data-lending-result-card="third"]')?.textContent)
+      .toContain('An earlier credential is uncertain; the rest were not written');
+    expect(document.querySelector('[data-lending-apply-order-note]')).toBeNull();
+    expect(screen.queryByText(/Nothing was written/)).toBeNull();
+    expectNoPlaceholders();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry this one' }));
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(2));
+    expect(applyMock.mock.calls[1][0]).toEqual({
+      pool_id: 'codex:pro',
+      cards: [{ auth_index: 'secondary', name: 'synthetic-secondary', current_priority: 0, target_priority: -20 }],
+    });
+  });
+
+  it('titles a first-card uncertainty without the nothing-written sentence', async () => {
+    applyMock.mockResolvedValue({
+      ...success({ result: 'nothing_written', revert: null }),
+      counts: { requested: 2, applied: 0, failed: 1, skipped: 0, not_attempted: 1 },
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'unknown', old_priority: 0, target_priority: -10, new_priority: null, error_code: '', message: '' },
+        { auth_index: 'third', name: 'synthetic-third', status: 'not_attempted', old_priority: 0, target_priority: -20, new_priority: null, error_code: '', message: '' },
+      ],
+    });
+    const { container } = renderView({
+      lending: overview([pool([
+        card({ auth_index: 'secondary', name: 'synthetic-secondary', tier: 1, suggested_priority: -10, needs_change: true }),
+        card({ auth_index: 'third', name: 'synthetic-third', tier: 2, suggested_priority: -20, needs_change: true }),
+      ])]),
+      nowMS: NOW,
+    });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Number 1 is uncertain')).toBeTruthy();
+    expect(screen.queryByText('Nothing was written; no credential changed')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Undo what was written' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry this one' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Leave it' })).toBeTruthy();
+    expectNoPlaceholders();
+  });
+
+  it('writes the uncertain row in Chinese without the "not written" wording', async () => {
+    applyMock.mockResolvedValue({
+      ...success({ result: 'nothing_written', revert: null }),
+      counts: { requested: 2, applied: 0, failed: 1, skipped: 0, not_attempted: 1 },
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'unknown', old_priority: 0, target_priority: -10, new_priority: null, error_code: '', message: '' },
+        { auth_index: 'third', name: 'synthetic-third', status: 'not_attempted', old_priority: 0, target_priority: -20, new_priority: null, error_code: '', message: '' },
+      ],
+    });
+    window.localStorage.setItem('omc-lang', 'zh');
+    const { container } = renderView({
+      lending: overview([pool([
+        card({ auth_index: 'secondary', name: 'synthetic-secondary', tier: 1, suggested_priority: -10, needs_change: true }),
+        card({ auth_index: 'third', name: 'synthetic-third', tier: 2, suggested_priority: -20, needs_change: true }),
+      ])]),
+      nowMS: NOW,
+    });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: '确认写入' }));
+
+    expect(await screen.findByText('第 1 张结果不确定')).toBeTruthy();
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('结果不确定');
+    expect(text).toContain('没读到现在的数字，请到卡详情核对');
+    expect(text).toContain('前面一张结果不确定，后面的不写');
+    expect(text).not.toContain('没写进去');
+    expect(text).not.toContain('{');
+  });
+
+  it('treats an already-applied retry as in effect and does not offer an undo', async () => {
+    applyMock.mockResolvedValue({
+      ...success({ revert: null }),
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'already_applied', old_priority: -10, target_priority: -10, new_priority: -10, error_code: '', message: '' },
+      ],
+    });
+    const { container } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Written')).toBeTruthy();
+    expect(screen.getByText('Already at this number; nothing was written this time')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo this' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry this one' })).toBeNull();
+    expect(within(document.querySelector('.ant-modal-footer') as HTMLElement).getByRole('button', { name: 'Done' })).toBeTruthy();
+    expectNoPlaceholders();
+  });
+
+  it('adds the incomplete-record warning to a needs-review batch and keeps undo', async () => {
+    applyMock.mockResolvedValue(success({ result: 'needs_review' }));
+    const { container } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Written')).toBeTruthy();
+    expect(screen.getByText("This batch's record was not fully saved; check the credential detail for the current numbers")).toBeTruthy();
+    expect(document.querySelector('[data-lending-apply-needs-review="true"]')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Leave it' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Undo what was written' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry the failed one' })).toBeNull();
+    expectNoPlaceholders();
+  });
+
   it('reports a batch that wrote nothing and keeps the retry', async () => {
     applyMock.mockResolvedValue({
       ...success({ result: 'nothing_written', reason_code: 'gateway_unavailable', revert: null }),
@@ -319,6 +449,35 @@ describe('undo a batch', () => {
     expect(await screen.findByText('Undone')).toBeTruthy();
     expect(screen.getByText('Restored')).toBeTruthy();
     expect(within(document.querySelector('.ant-modal-footer') as HTMLElement).getByRole('button', { name: 'Close' })).toBeTruthy();
+  });
+
+  it('shows an uncertain revert row in the same five classes', async () => {
+    previewMock.mockResolvedValue({
+      batch_id: 'batch-1', pool_id: 'codex:pro', provider: 'codex', expires_at_ms: NOW + 7 * DAY,
+      expired: false, restorable_count: 2,
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'restore', current_priority: -10, restore_priority: 0, message: '' },
+        { auth_index: 'primary', name: 'synthetic-primary', status: 'restore', current_priority: 0, restore_priority: 0, message: '' },
+      ],
+    });
+    revertMock.mockResolvedValue({
+      ...success({ batch_id: 'batch-2', revert_of_batch_id: 'batch-1', result: 'partial', revert: null }),
+      counts: { requested: 2, applied: 1, failed: 1, skipped: 0, not_attempted: 1 },
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'applied', old_priority: -10, target_priority: 0, new_priority: 0, error_code: '', message: '' },
+        { auth_index: 'primary', name: 'synthetic-primary', status: 'unknown', old_priority: 0, target_priority: 0, new_priority: null, error_code: '', message: '' },
+      ],
+    });
+    const { container } = renderView({ lending: withRevert(), nowMS: NOW });
+    fireEvent.click(container.querySelector('[data-lending-revert-bar="codex:pro"] button') as HTMLElement);
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+
+    expect(await screen.findByText('Restored 1; number 2 is uncertain')).toBeTruthy();
+    const unknownRow = document.querySelector('[data-lending-result-card="primary"]') as HTMLElement;
+    expect(unknownRow.textContent)
+      .toContain('Uncertain: could not read the current number; check the credential detail');
+    expect(unknownRow.textContent).not.toContain('Not written');
+    expectNoPlaceholders();
   });
 
   it('shows the record without an undo button once the window has passed', async () => {

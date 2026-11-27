@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { LendingCard, LendingOverview, LendingPool } from '../web/src/types/quota.ts';
-import type { LendingWriteResponse } from '../web/src/api/lendingWrite.ts';
+import type { LendingWriteCardResult, LendingWriteResponse } from '../web/src/api/lendingWrite.ts';
 import {
   applyOutcomeKind,
   buildApplyRequest,
@@ -147,29 +147,56 @@ test('the request carries the numbers the sheet showed, in page order, and nothi
   });
 });
 
-test('the result screen distinguishes success, half-written, nothing written and all skipped', () => {
+test('the result screen distinguishes success, half-written, uncertain, needs-review, nothing written and all skipped', () => {
   const response = (result: LendingWriteResponse['result'], failed: number): LendingWriteResponse => ({
     batch_id: 'b1', pool_id: 'codex:pro', provider: 'codex', source: 'manual', result,
     counts: { requested: 2, applied: 0, failed, skipped: 0, not_attempted: 0 }, cards: [],
   });
+  const cardResult = (status: LendingWriteCardResult['status']): LendingWriteCardResult => ({
+    auth_index: 'a', name: 'a', status, old_priority: 0, target_priority: -10,
+    new_priority: null, error_code: '', message: '',
+  });
   assert.equal(applyOutcomeKind(response('success', 0)), 'success');
   assert.equal(applyOutcomeKind(response('partial', 1)), 'partial');
+  assert.equal(applyOutcomeKind({ ...response('partial', 1), cards: [cardResult('unknown')] }), 'unknown');
+  // The first card may have landed even though the batch reports nothing written, so an
+  // uncertain card never reads as "nothing was written" (PRD 6.3, AC-33 v1.0.1).
+  assert.equal(applyOutcomeKind({ ...response('nothing_written', 1), cards: [cardResult('unknown')] }), 'unknown');
   assert.equal(applyOutcomeKind(response('nothing_written', 1)), 'nothing');
   assert.equal(applyOutcomeKind(response('nothing_written', 0)), 'skipped');
+  assert.equal(applyOutcomeKind(response('needs_review', 0)), 'needs_review');
+  assert.equal(applyOutcomeKind(response('interrupted', 1)), 'interrupted');
 });
 
 test('a retry re-sends only the cards whose write was attempted and failed', () => {
   const response: LendingWriteResponse = {
     batch_id: 'b1', pool_id: 'codex:pro', provider: 'codex', source: 'manual', result: 'partial',
-    counts: { requested: 4, applied: 1, failed: 2, skipped: 1, not_attempted: 0 },
+    counts: { requested: 5, applied: 2, failed: 2, skipped: 1, not_attempted: 0 },
     cards: [
       { auth_index: 'a', name: 'a', status: 'applied', old_priority: 0, target_priority: 10, new_priority: 10, error_code: '', message: '' },
+      { auth_index: 'a2', name: 'a2', status: 'already_applied', old_priority: 10, target_priority: 10, new_priority: 10, error_code: '', message: '' },
       { auth_index: 'b', name: 'b', status: 'refused', old_priority: 0, target_priority: 20, new_priority: null, error_code: '', message: '' },
       { auth_index: 'c', name: 'c', status: 'skipped_changed', old_priority: 0, target_priority: 30, new_priority: null, error_code: '', message: '' },
       { auth_index: 'd', name: 'd', status: 'readback_mismatch', old_priority: 0, target_priority: 40, new_priority: 0, error_code: '', message: '' },
+      { auth_index: 'e', name: 'e', status: 'unknown', old_priority: 0, target_priority: 50, new_priority: null, error_code: '', message: '' },
     ],
   };
-  assert.deepEqual(retryableCards(response).map((entry) => entry.auth_index), ['b', 'd']);
+  assert.deepEqual(retryableCards(response).map((entry) => entry.auth_index), ['b', 'd', 'e']);
+});
+
+test('a retry that finds the number already set moves the held page and offers no undo', () => {
+  const before = overview([pool([keep('a'), change('b')])]);
+  const response: LendingWriteResponse = {
+    batch_id: 'batch-1b', pool_id: 'codex:pro', provider: 'codex', source: 'manual', result: 'success',
+    counts: { requested: 1, applied: 1, failed: 0, skipped: 0, not_attempted: 0 },
+    cards: [
+      { auth_index: 'b', name: 'synthetic-b', status: 'already_applied', old_priority: 0, target_priority: -10, new_priority: -10, error_code: '', message: '' },
+    ],
+    revert: null,
+  };
+  const target = mergeApplyIntoOverview(before, response)?.pools.find((entry) => entry.id === 'codex:pro');
+  assert.equal(target?.cards.find((entry) => entry.auth_index === 'b')?.priority, -10);
+  assert.equal(target?.cards.find((entry) => entry.auth_index === 'b')?.needs_change, false);
 });
 
 test('a completed batch moves only the read-back numbers and makes the revert bar appear', () => {
