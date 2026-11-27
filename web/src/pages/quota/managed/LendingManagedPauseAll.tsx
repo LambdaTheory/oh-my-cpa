@@ -5,7 +5,7 @@ import { pauseAllLendingManaged } from '../../../api/lendingManaged';
 import { useToast } from '../../../components/feedback';
 import { useT } from '../../../i18n';
 import type { LendingOverview } from '../../../types/quota';
-import { isManagedState, managedStateOf } from './managedCopy';
+import { isManagedState, managedErrorText, managedStateOf } from './managedCopy';
 
 /**
  * The page header's emergency stop.
@@ -26,8 +26,9 @@ export function LendingManagedPauseAll({ lending }: { lending?: LendingOverview 
       toast.success(t('quota.lending.managed.action_paused_all'));
     },
     onError: (error) => {
-      if (apiErrorCode(error) === 'write_busy') {
-        toast.warning(t('quota.lending.managed.write_busy'));
+      const text = managedErrorText(apiErrorCode(error), t);
+      if (text) {
+        toast.warning(text);
         return;
       }
       toast.error(t('quota.lending.managed.action_failed'), { error });

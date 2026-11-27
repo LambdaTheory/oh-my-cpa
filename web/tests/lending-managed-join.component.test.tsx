@@ -50,6 +50,7 @@ function pool(overrides: Partial<LendingPool> = {}): LendingPool {
     reason_codes: [],
     cards: [card()],
     outside_cards: [],
+    managed_eligible: true,
     ...overrides,
   };
 }
@@ -137,18 +138,17 @@ describe('the join-managed control', () => {
     expect(screen.queryByRole('button', { name: '加入托管' })).toBeNull();
   });
 
-  it('is disabled with the reason when every card lacks a long window', () => {
-    const value = pool({
-      cards: [card({ role: 'hold', needs_change: false, suggested_priority: undefined, reason_codes: ['no_long_window'] })],
-    });
+  it('is disabled with the reason when the backend says no long window', () => {
+    const value = pool({ managed_eligible: false, managed_eligibility_reason: 'no_long_window' });
     wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={lending([value])} />);
     const button = screen.getByRole('button', { name: '加入托管' }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(screen.getByText('所有卡都缺长额度窗口，刷新读数也不会变好')).toBeTruthy();
   });
 
-  it('stays available when only some cards are held by a window', () => {
+  it('stays available when the backend says the provider is eligible', () => {
     const value = pool({
+      managed_eligible: true,
       cards: [
         card(),
         card({ auth_index: 'a2', name: 'codex-b.json', display_name: 'B', role: 'hold', needs_change: false, suggested_priority: undefined, reason_codes: ['no_long_window'] }),
@@ -157,6 +157,12 @@ describe('the join-managed control', () => {
     wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={lending([value])} />);
     expect((screen.getByRole('button', { name: '加入托管' }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText('所有卡都缺长额度窗口，刷新读数也不会变好')).toBeNull();
+  });
+
+  it('is absent when the backend says the provider has no pool', () => {
+    const value = pool({ managed_eligible: false, managed_eligibility_reason: 'no_pool' });
+    wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={lending([value])} />);
+    expect(screen.queryByRole('button', { name: '加入托管' })).toBeNull();
   });
 
   it('opens the confirmation with the three columns and the configure-first rows', () => {
@@ -184,7 +190,7 @@ describe('the join-managed control', () => {
   it('closes and reports success when the configure-first write completed', async () => {
     const onClose = vi.fn();
     const value = pool();
-    joinMock.mockResolvedValue({ managed: { provider: 'codex' }, apply: null } as LendingManagedJoinResponse);
+    joinMock.mockResolvedValue({ managed: { provider: 'codex', state: 'running' }, applies: [] } as unknown as LendingManagedJoinResponse);
     wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={onClose} />);
     fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -194,8 +200,8 @@ describe('the join-managed control', () => {
     const onClose = vi.fn();
     const value = pool();
     joinMock.mockResolvedValue({
-      managed: { provider: 'codex' },
-      apply: apply(),
+      managed: { provider: 'codex', state: 'not_managed' },
+      applies: [apply()],
     } as unknown as LendingManagedJoinResponse);
     wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={onClose} />);
     fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
@@ -203,6 +209,22 @@ describe('the join-managed control', () => {
     expect(screen.getByText('写了一半')).toBeTruthy();
     expect(screen.getByText('刚刚有人改过，这次没写')).toBeTruthy();
     expect(screen.getByText('已生效')).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('shows one result block per attempted pool', async () => {
+    const onClose = vi.fn();
+    const first = pool();
+    const second = pool({ id: 'codex:plus', plan_type: 'plus', plan_label: 'codex · Plus' });
+    joinMock.mockResolvedValue({
+      managed: { provider: 'codex', state: 'not_managed' },
+      applies: [apply(), apply({ pool_id: 'codex:plus', result: 'nothing_written' })],
+    } as unknown as LendingManagedJoinResponse);
+    wrap(<LendingManagedJoinDialog open provider="codex" pools={[first, second]} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    expect(await screen.findByText('托管没有开启')).toBeTruthy();
+    await waitFor(() => expect(document.querySelectorAll('[data-lending-managed-join-result-pool]').length).toBe(2));
+    expect(screen.getByText('codex · Plus')).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
   });
 });

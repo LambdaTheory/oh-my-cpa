@@ -46,8 +46,12 @@ export const LendingManagedSettingsGroup: React.FC = () => {
       void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
     },
     onError: (error) => {
-      const isBusy = apiErrorCode(error) === 'write_busy';
-      toast.error(isBusy ? t('quota.lending.managed.write_busy') : t('omc.lending_save_failed'), { error });
+      const code = apiErrorCode(error);
+      if (code === 'lending_env_forced') {
+        toast.warning(t('quota.lending.managed.env_forced'));
+      } else {
+        toast.error(code === 'write_busy' ? t('quota.lending.managed.write_busy') : t('omc.lending_save_failed'), { error });
+      }
       void settingsQuery.refetch();
     },
   });
@@ -73,6 +77,9 @@ export const LendingManagedSettingsGroup: React.FC = () => {
   const isForcedOn = settings?.enabled_source === 'env_force_on';
   const isLoading = !settings;
   const isWriting = saveMutation.isPending;
+  // The switch's own position is the web-saved value: with a deployment force-on, `enabled` is
+  // true while `web_enabled` keeps what the operator last saved here.
+  const isWebOn = settings ? (settings.web_enabled ?? settings.enabled) === true : false;
 
   return (
     <div className="settings-group omc-settings-group">
@@ -83,7 +90,7 @@ export const LendingManagedSettingsGroup: React.FC = () => {
         control={(
           <Space size={8} align="center">
             <Switch
-              checked={settings?.enabled === true}
+              checked={isWebOn}
               disabled={isLoading || isForcedOff || isForcedOn}
               loading={isWriting}
               onChange={(checked) => {

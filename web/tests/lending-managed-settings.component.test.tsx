@@ -17,7 +17,7 @@ const fetchMock = vi.mocked(fetchLendingManagedSettings);
 const saveMock = vi.mocked(saveLendingManagedSettings);
 
 function settings(overrides: Partial<LendingManagedSettings> = {}): LendingManagedSettings {
-  return { enabled: false, enabled_source: 'web', notification_level: 'all', ...overrides };
+  return { enabled: false, enabled_source: 'web', web_enabled: false, notification_level: 'all', ...overrides };
 }
 
 function renderGroup() {
@@ -43,7 +43,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   saveMock.mockReset();
   fetchMock.mockResolvedValue(settings());
-  saveMock.mockImplementation(async (next) => settings(next));
+  saveMock.mockImplementation(async (next) => settings({ ...next, web_enabled: next.enabled }));
 });
 
 describe('the managed-lending settings group', () => {
@@ -81,6 +81,24 @@ describe('the managed-lending settings group', () => {
     const toggle = await screen.findByRole('switch') as HTMLButtonElement;
     await screen.findByText('已被部署设置关闭');
     expect(toggle.disabled).toBe(true);
+  });
+
+  it('shows the web-saved value while a deployment forces the feature on', async () => {
+    fetchMock.mockResolvedValue(settings({ enabled: true, enabled_source: 'env_force_on', web_enabled: false }));
+    renderGroup();
+    const toggle = await screen.findByRole('switch') as HTMLButtonElement;
+    await waitFor(() => expect(toggle.disabled).toBe(true));
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('names a deployment force-off when a save is refused', async () => {
+    const { ApiError } = await import('../src/api/client');
+    saveMock.mockRejectedValueOnce(new ApiError('forced', 409, { code: 'lending_env_forced' }));
+    renderGroup();
+    const toggle = await screen.findByRole('switch');
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(toggle);
+    expect(await screen.findByText('部署设置已强关，网页改不了')).toBeTruthy();
   });
 
   it('states a failed read and offers a retry', async () => {

@@ -10,7 +10,7 @@ import { useToast } from '../../../components/feedback';
 import { useIsNarrowViewport } from '../../../hooks/useIsNarrowViewport';
 import { useT } from '../../../i18n';
 import type { LendingPool } from '../../../types/quota';
-import { collectJoinCards, findJoinCardPool, joinRowText } from './managedCopy';
+import { collectJoinCards, findJoinCardPool, joinRowText, managedErrorText } from './managedCopy';
 import { LendingManagedApplyResult } from './LendingManagedApplyResult';
 import styles from './LendingManaged.module.css';
 
@@ -20,8 +20,6 @@ interface LendingManagedJoinDialogProps {
   pools: LendingPool[];
   onClose: () => void;
 }
-
-const WRITE_BUSY_CODES = new Set(['write_busy', 'lending_batch_busy']);
 
 /**
  * The confirmation that turns a provider's credentials over to OMC.
@@ -46,16 +44,16 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
   const mutation = useMutation({
     mutationFn: () => joinLendingManaged(provider, { configure_first: true, cards }),
     onSuccess: (response) => {
-      const applied = response.apply === null || response.apply.result === 'success';
+      // The backend only leaves `not_managed` when every attempted pool wrote in full; a partial
+      // run keeps the provider unmanaged and hands back the per-pool batches.
+      const started = response.managed?.state !== 'not_managed';
       invalidate();
-      if (applied) {
+      if (started) {
         toast.success(t('quota.lending.managed.join_started'));
         setResult(null);
         onClose();
         return;
       }
-      // The configure-first write did not land in full, so management did not start. The result
-      // page keeps what was written and says so; the operator decides whether to retry or revert.
       setResult(response);
     },
     onError: (error) => {
@@ -66,8 +64,15 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
         onClose();
         return;
       }
-      if (WRITE_BUSY_CODES.has(code)) {
-        toast.warning(t('quota.lending.managed.write_busy'));
+      if (code === 'lending_already_managed') {
+        toast.warning(t('quota.lending.managed.already_managed'));
+        invalidate();
+        onClose();
+        return;
+      }
+      const text = managedErrorText(code, t);
+      if (text) {
+        toast.warning(text);
         return;
       }
       toast.error(t('quota.lending.managed.action_failed'), { error });
@@ -145,7 +150,19 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
       {result && (
         <div className={styles['join-block']} data-lending-managed-join-result="true">
           <h4 className={styles['join-heading']}>{t('quota.lending.managed.join_not_started')}</h4>
-          {result.apply && <LendingManagedApplyResult apply={result.apply} />}
+          {result.applies.length === 0 ? (
+            <p className={styles['join-empty']}>{t('quota.lending.managed.apply_nothing')}</p>
+          ) : (
+            result.applies.map((entry) => {
+              const poolLabel = pools.find((value) => value.id === entry.pool_id)?.plan_label ?? entry.pool_id;
+              return (
+                <section key={entry.pool_id} data-lending-managed-join-result-pool={entry.pool_id}>
+                  <p className={styles['join-heading']}>{poolLabel}</p>
+                  <LendingManagedApplyResult apply={entry} />
+                </section>
+              );
+            })
+          )}
         </div>
       )}
     </Modal>

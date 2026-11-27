@@ -69,9 +69,9 @@ export function managedStateScenario(state) {
       check('idle: the bar says there is no usable advice', /No usable advice right now/.test(text), text);
       check('idle: pausing is still offered', (await bar.getByRole('button', { name: 'Pause' }).count()) === 1);
     } else if (state === 'paused') {
-      check('paused: both possible causes of a manual change are stated',
-        /Changed by hand, or CPA restarted and restored the old value/.test(text)
-          && /codex-b\.json is 10/.test(text), text);
+      check('paused: both possible causes of a manual change are stated, with the two numbers',
+        /codex-b\.json is now 10, not the 20 OMC last set/.test(text)
+          && /changed by hand, or CPA restarted and restored the old value/i.test(text), text);
       check('paused: resume and leave are both available',
         await bar.getByRole('button', { name: 'Resume' }).isEnabled()
           && await bar.getByRole('button', { name: 'Leave managed mode' }).isEnabled());
@@ -172,6 +172,7 @@ export function managedSettingsScenario() {
     check('turning it on writes the switch and leaves the level alone',
       JSON.stringify(clock.saveBodies[0]) === JSON.stringify({ enabled: true, notification_level: 'all' }),
       JSON.stringify(clock.saveBodies[0]));
+    check('the switch reads back the saved web value', (await toggle.getAttribute('aria-checked')) === 'true');
 
     const notificationRow = page.locator('.settings-toggle-row').filter({ hasText: 'Feishu notifications for managed mode' });
     await notificationRow.locator('.ant-segmented-item').filter({ hasText: 'Only pauses and errors' }).click();

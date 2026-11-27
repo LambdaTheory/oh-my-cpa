@@ -18,6 +18,7 @@ import {
   isHaltedState,
   isManagedState,
   managedCardLineText,
+  managedErrorText,
   managedReasonText,
   managedStateLabel,
   managedStateOf,
@@ -95,20 +96,15 @@ function StatusBarBody({ pool, writeEnabled, revertAction }: LendingManagedStatu
     },
     onError: (error) => {
       const code = apiErrorCode(error);
-      if (code === 'lending_disabled') {
-        toast.warning(t('quota.lending.managed.master_switch_off_notice'));
+      if (code === 'lending_disabled' || code === 'lending_not_managed') {
+        toast.warning(managedErrorText(code, t) ?? t('quota.lending.managed.action_failed'));
         void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
         void queryClient.invalidateQueries({ queryKey: ['lending-managed'] });
         return;
       }
-      if (code === 'write_busy' || code === 'lending_batch_busy') {
-        toast.warning(t('quota.lending.managed.write_busy'));
-        return;
-      }
-      if (code === 'lending_not_managed') {
-        toast.warning(t('quota.lending.managed.not_managed_error'));
-        void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
-        void queryClient.invalidateQueries({ queryKey: ['lending-managed'] });
+      const text = managedErrorText(code, t);
+      if (text) {
+        toast.warning(text);
         return;
       }
       toast.error(t('quota.lending.managed.action_failed'), { error });
@@ -118,7 +114,9 @@ function StatusBarBody({ pool, writeEnabled, revertAction }: LendingManagedStatu
   const isBusy = mutation.isPending;
   const last = status?.last_adjustment;
   const reasonCode = status?.reason_code ?? pool.managed_reason_code;
-  const reasonText = isHaltedState(state) ? managedReasonText(reasonCode, status?.reason, t) : undefined;
+  const reasonText = isHaltedState(state)
+    ? managedReasonText(reasonCode, status?.reason, status?.reason_values, writeEnabled, t)
+    : undefined;
   const lastText = last
     ? t('quota.lending.managed.last', {
       time: formatShortDateTime(last.occurred_at_ms),

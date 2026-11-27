@@ -1,6 +1,10 @@
 import type { TFunc } from '../../../i18n';
 import type { LendingManagedState, LendingOverview, LendingPool } from '../../../types/quota';
-import type { LendingManagedAdjustmentCard, LendingManagedCardRequest } from '../../../api/lendingManaged';
+import type {
+  LendingManagedAdjustmentCard,
+  LendingManagedCardRequest,
+  LendingManagedReasonValues,
+} from '../../../api/lendingManaged';
 import { lendingCardName, lendingPriorityText } from '../lendingAdvice';
 
 /**
@@ -37,7 +41,30 @@ const MANAGED_REASON_KEYS: Record<string, string> = {
   write_failed: 'quota.lending.managed.reason.write_failed',
   daily_limit: 'quota.lending.managed.reason.daily_limit',
   joined: 'quota.lending.managed.reason.joined',
+  restart_unverified: 'quota.lending.managed.reason.restart_unverified',
+  adjusted: 'quota.lending.managed.reason.adjusted',
 };
+
+/**
+ * A refused managed call's sentence. Every code the contract names has one, so a 409/503/400 from
+ * the managed endpoints is spoken rather than surfaced as a blank toast.
+ */
+const MANAGED_ERROR_KEYS: Record<string, string> = {
+  lending_disabled: 'quota.lending.managed.master_switch_off_notice',
+  lending_env_forced: 'quota.lending.managed.env_forced',
+  lending_already_managed: 'quota.lending.managed.already_managed',
+  lending_provider_not_manageable: 'quota.lending.managed.provider_not_manageable',
+  lending_engine_unavailable: 'quota.lending.managed.engine_unavailable',
+  lending_advice_unavailable: 'quota.lending.managed.advice_unavailable',
+  lending_not_managed: 'quota.lending.managed.not_managed_error',
+  write_busy: 'quota.lending.managed.write_busy',
+  lending_batch_busy: 'quota.lending.managed.write_busy',
+};
+
+export function managedErrorText(code: string, t: TFunc): string | null {
+  const key = MANAGED_ERROR_KEYS[code];
+  return key ? t(key) : null;
+}
 
 export function managedStateOf(pool: LendingPool): LendingManagedState {
   return pool.managed_state ?? 'not_managed';
@@ -62,7 +89,29 @@ export function managedStateLabel(state: LendingManagedState, t: TFunc): string 
  * The pause or failure sentence, with the backend's own reason as the supplement it is specified to
  * be. The state's label already says "paused" or "error"; this answers "why".
  */
-export function managedReasonText(reasonCode: string | undefined, reason: string | undefined, t: TFunc): string | undefined {
+export function managedReasonText(
+  reasonCode: string | undefined,
+  reason: string | undefined,
+  values: LendingManagedReasonValues | undefined,
+  writeEnabled: boolean,
+  t: TFunc,
+): string | undefined {
+  if (reasonCode === 'master_switch_off') {
+    // One code covers both "still off" and "turned back on, still paused"; the switch's current
+    // state tells them apart, which is what AC-45 asks the bar to say.
+    return t(writeEnabled
+      ? 'quota.lending.managed.reason.master_switch_off_was'
+      : 'quota.lending.managed.reason.master_switch_off');
+  }
+  if (reasonCode === 'manual_priority_change' && values?.card_name
+    && values.current_priority != null && values.last_set_priority != null) {
+    // The numbers come from reason_values; `reason` is only a fallback for a payload without them.
+    return t('quota.lending.managed.reason.manual_priority_change_card', {
+      name: values.card_name,
+      current: lendingPriorityText(values.current_priority),
+      last: lendingPriorityText(values.last_set_priority),
+    });
+  }
   const key = reasonCode ? MANAGED_REASON_KEYS[reasonCode] : undefined;
   if (key) {
     const stated = t(key);
@@ -92,20 +141,24 @@ export function canShowManagedControls(lending: LendingOverview | null | undefin
   return Boolean(lending) && lending?.write_enabled === true;
 }
 
+export type JoinVisibility = 'shown' | 'disabled' | 'hidden';
+
 /**
- * The one case where "join" is refused before it is pressed: every card of the provider is held
- * back for the same reason, and no refresh can change that (PRD 6.2, antigravity).
- *
- * A card held for any other reason - a stale reading, a cooldown - may become eligible again, so it
- * does not disable the button.
+ * Whether the join button is present, from the backend's eligibility fields (AC-39). The console no
+ * longer recomputes this from card reasons: `no_pool` has nothing to join, `no_long_window` shows a
+ * disabled button with its reason, and an absent field reads as eligible because the button is
+ * already gated on `write_enabled`.
  */
-export function isJoinDisabledByWindow(pools: LendingPool[]): boolean {
-  const cards = pools.flatMap((pool) => pool.cards);
-  return cards.length > 0 && cards.every((card) => (
-    card.role === 'hold'
-    && card.reason_codes.length > 0
-    && card.reason_codes.every((code) => code === 'no_long_window')
-  ));
+export function joinButtonVisibility(pools: LendingPool[]): {
+  visibility: JoinVisibility;
+  reason?: 'no_pool' | 'no_long_window';
+} {
+  if (pools.length === 0) return { visibility: 'hidden', reason: 'no_pool' };
+  const reason = pools.find((pool) => pool.managed_eligibility_reason)?.managed_eligibility_reason;
+  if (reason === 'no_pool') return { visibility: 'hidden', reason: 'no_pool' };
+  const isIneligible = pools.every((pool) => pool.managed_eligible === false);
+  if (isIneligible) return { visibility: 'disabled', reason: reason ?? 'no_long_window' };
+  return { visibility: 'shown' };
 }
 
 /**

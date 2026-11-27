@@ -22,7 +22,25 @@ export interface LendingManagedAdjustmentCard {
 export interface LendingManagedLastAdjustment {
   occurred_at_ms: number;
   batch_id: string;
+  /** Who wrote it: the loop itself, or an operator button. */
+  source: 'manual' | 'auto';
+  /** The batch's own sentence, for the records list; the bar shows the card moves instead. */
+  reason: string;
   cards: LendingManagedAdjustmentCard[];
+}
+
+/**
+ * The numbers a reason code's sentence needs, per contract 5.1. The backend omits fields the
+ * reason does not use, so every member is optional.
+ */
+export interface LendingManagedReasonValues {
+  card_name?: string;
+  auth_index?: string;
+  current_priority?: number | null;
+  last_set_priority?: number | null;
+  target_priority?: number | null;
+  daily_count?: number;
+  error_code?: string;
 }
 
 /** One provider's managed state, exactly as `GET /management/quota/lending/managed` returns it. */
@@ -31,6 +49,7 @@ export interface LendingManagedStatus {
   state: LendingManagedState;
   reason_code: string;
   reason: string;
+  reason_values?: LendingManagedReasonValues;
   since_ms: number;
   last_adjustment: LendingManagedLastAdjustment | null;
   next_earliest_ms: number | null;
@@ -95,8 +114,11 @@ export interface LendingApplyResponse {
 
 export interface LendingManagedJoinResponse {
   managed: LendingManagedStatus;
-  /** The configure-first batch, or null when no card needed changing. */
-  apply: LendingApplyResponse | null;
+  /**
+   * One entry per pool the configure-first step actually attempted, in order. A provider may have
+   * several pools, so this is a list; an empty list means no card needed writing.
+   */
+  applies: LendingApplyResponse[];
 }
 
 export interface LendingManagedExitResponse {
@@ -138,6 +160,8 @@ export interface LendingAdjustmentsQuery {
 export interface LendingManagedSettings {
   enabled: boolean;
   enabled_source: LendingManagedSwitchSource;
+  /** The web-saved value: with a deployment force-on, `enabled` is true while this stays false. */
+  web_enabled: boolean;
   notification_level: LendingManagedNotificationLevel;
 }
 

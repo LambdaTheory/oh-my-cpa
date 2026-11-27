@@ -13,9 +13,10 @@ import type { LendingCard, LendingOverview, LendingPool } from '../web/src/types
 import {
   collectJoinCards,
   isHaltedState,
-  isJoinDisabledByWindow,
   isManagedState,
+  joinButtonVisibility,
   joinRowText,
+  managedErrorText,
   managedReasonText,
   managedStateLabel,
   managedStateOf,
@@ -112,22 +113,27 @@ test('the OAuth entry marks management only when something is managed, and turns
   assert.equal(overviewManagedMarker(makeOverview([makePool([], { managed_state: 'failed' })])), 'paused');
 });
 
-test('join is disabled only when every card is held for lacking a long window', () => {
-  const noWindow = () => makeCard({
-    auth_index: 'a', name: 'a.json', role: 'hold', reason_codes: ['no_long_window'],
-    priority_known: false, priority_is_default: false, suggested_priority: undefined, needs_change: undefined,
-  });
-  assert.equal(isJoinDisabledByWindow([makePool([noWindow()])]), true);
-  assert.equal(isJoinDisabledByWindow([makePool([noWindow(), makeCard({ auth_index: 'b', name: 'b.json' })])]), false);
-  assert.equal(
-    isJoinDisabledByWindow([makePool([makeCard({
-      auth_index: 'c', name: 'c.json', role: 'hold', reason_codes: ['no_long_window', 'reading_stale'],
-      priority_known: false, priority_is_default: false, suggested_priority: undefined, needs_change: undefined,
-    })])]),
-    false,
-    'a second reason means a later reading may make the card eligible',
+test('the join button follows the backend eligibility verdict', () => {
+  assert.deepEqual(joinButtonVisibility([makePool([], { managed_eligible: true })]), { visibility: 'shown' });
+  assert.deepEqual(
+    joinButtonVisibility([makePool([], { managed_eligible: false, managed_eligibility_reason: 'no_long_window' })]),
+    { visibility: 'disabled', reason: 'no_long_window' },
   );
-  assert.equal(isJoinDisabledByWindow([makePool([])]), false);
+  assert.deepEqual(
+    joinButtonVisibility([makePool([], { managed_eligible: false, managed_eligibility_reason: 'no_pool' })]),
+    { visibility: 'hidden', reason: 'no_pool' },
+  );
+  assert.deepEqual(
+    joinButtonVisibility([makePool([], { managed_eligible: false })]),
+    { visibility: 'disabled', reason: 'no_long_window' },
+    'an ineligible provider without a stated reason still shows the disabled button',
+  );
+  assert.deepEqual(joinButtonVisibility([]), { visibility: 'hidden', reason: 'no_pool' });
+  assert.deepEqual(
+    joinButtonVisibility([makePool([])]),
+    { visibility: 'shown' },
+    'an old payload without the field reads as eligible; write_enabled already gates the button',
+  );
 });
 
 test('the configure-first list names only cards that need a change and may be changed', () => {
@@ -148,17 +154,31 @@ test('the configure-first list names only cards that need a change and may be ch
   ]);
 });
 
-test('a reason code is named in words, with the backend reason kept as a supplement', () => {
+test('a reason code is named in words, with reason_values carrying the numbers', () => {
   assert.equal(
-    managedReasonText('manual_priority_change', '', t),
+    managedReasonText('manual_priority_change', '', undefined, true, t),
     'quota.lending.managed.reason.manual_priority_change',
   );
   assert.equal(
-    managedReasonText('operator_paused', 'codex-a is 10', t),
+    managedReasonText('manual_priority_change', 'ignored', { card_name: 'codex-a.json', current_priority: 10, last_set_priority: 20 }, true, t),
+    'quota.lending.managed.reason.manual_priority_change_card(name=codex-a.json,current=10,last=20)',
+  );
+  assert.equal(
+    managedReasonText('operator_paused', 'codex-a is 10', undefined, true, t),
     'quota.lending.managed.reason.operator_paused · codex-a is 10',
   );
-  assert.equal(managedReasonText('a_new_code', 'backend sentence', t), 'backend sentence');
-  assert.equal(managedReasonText(undefined, undefined, t), undefined);
+  assert.equal(managedReasonText('master_switch_off', '', undefined, false, t), 'quota.lending.managed.reason.master_switch_off');
+  assert.equal(managedReasonText('master_switch_off', '', undefined, true, t), 'quota.lending.managed.reason.master_switch_off_was');
+  assert.equal(managedReasonText('restart_unverified', '', undefined, true, t), 'quota.lending.managed.reason.restart_unverified');
+  assert.equal(managedReasonText('a_new_code', 'backend sentence', undefined, true, t), 'backend sentence');
+  assert.equal(managedReasonText(undefined, undefined, undefined, true, t), undefined);
+});
+
+test('a refused call resolves to its own sentence', () => {
+  assert.equal(managedErrorText('lending_env_forced', t), 'quota.lending.managed.env_forced');
+  assert.equal(managedErrorText('lending_already_managed', t), 'quota.lending.managed.already_managed');
+  assert.equal(managedErrorText('lending_batch_busy', t), 'quota.lending.managed.write_busy');
+  assert.equal(managedErrorText('unknown_code', t), null);
 });
 
 test('a configure row shows the friendly name, the current number and the target', () => {

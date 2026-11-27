@@ -361,6 +361,13 @@ export interface LendingPool {
   managed_state?: LendingManagedState;
   /** Stable pause / idle / failure reason code, see the managed contract section 5.2. */
   managed_reason_code?: string;
+  /**
+   * The backend's verdict on whether this pool's provider can be managed (AC-39). The console does
+   * not derive it from card reasons; absent on a gateway that predates the field.
+   */
+  managed_eligible?: boolean;
+  /** Why it cannot be managed; present when `managed_eligible` is false and the reason is known. */
+  managed_eligibility_reason?: 'no_pool' | 'no_long_window';
   valid_until_ms?: number;
   observed_at_ms?: number;
   fresh_until_ms?: number;

@@ -52,10 +52,13 @@ function status(overrides: Partial<LendingManagedStatus> = {}): LendingManagedSt
     state: 'running',
     reason_code: '',
     reason: '',
+    reason_values: {},
     since_ms: NOW,
     last_adjustment: {
       occurred_at_ms: NOW - 3_600_000,
       batch_id: 'batch-1',
+      source: 'auto',
+      reason: 'The recommended order changed',
       cards: [
         { name: 'codex-a.json', old_priority: 0, new_priority: 10 },
         { name: 'codex-b.json', old_priority: 10, new_priority: 20 },
@@ -124,10 +127,26 @@ describe('the managed status bar', () => {
     expect(screen.getByText('总开关已关')).toBeTruthy();
   });
 
-  it('names a manual change as one possible cause of a pause', async () => {
-    managedMock.mockResolvedValue({ providers: [status({ state: 'paused', reason_code: 'manual_priority_change', reason: 'codex-a is 10' })] });
+  it('names a manual change with the card and the two numbers', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'paused',
+      reason_code: 'manual_priority_change',
+      reason_values: { card_name: 'codex-a.json', current_priority: 10, last_set_priority: 20 },
+    })] });
     renderBar(pool({ managed_state: 'paused', managed_reason_code: 'manual_priority_change' }));
-    expect(await screen.findByText('有人改过，或 CPA 重启后回到了旧值 · codex-a is 10')).toBeTruthy();
+    expect(await screen.findByText('codex-a.json 现在是 10，不是 OMC 上次设的 20（有人改过，或 CPA 重启后回到了旧值）')).toBeTruthy();
+  });
+
+  it('says the switch was turned off once it is back on but the provider is still paused', () => {
+    managedMock.mockResolvedValue({ providers: [status({ state: 'paused', reason_code: 'master_switch_off' })] });
+    renderBar(pool({ managed_state: 'paused', managed_reason_code: 'master_switch_off' }), true);
+    expect(screen.getByText('总开关关闭过')).toBeTruthy();
+  });
+
+  it('names a half-written batch found at startup', () => {
+    managedMock.mockResolvedValue({ providers: [status({ state: 'paused', reason_code: 'restart_unverified' })] });
+    renderBar(pool({ managed_state: 'paused', managed_reason_code: 'restart_unverified' }));
+    expect(screen.getByText('上次写到一半时进程停了，先暂停，等人核对')).toBeTruthy();
   });
 
   it('offers retry and leave after a failed write, with the reason in words', () => {

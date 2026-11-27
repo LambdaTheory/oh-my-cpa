@@ -33,6 +33,7 @@ export function managedStatus(state, now = Date.now()) {
     state,
     reason_code: STATE_REASON[state] ?? '',
     reason: '',
+    reason_values: {},
     since_ms: now - 2 * HOUR,
     last_adjustment: null,
     next_earliest_ms: null,
@@ -44,6 +45,8 @@ export function managedStatus(state, now = Date.now()) {
       last_adjustment: {
         occurred_at_ms: now - HOUR,
         batch_id: 'probe-batch-1',
+        source: 'auto',
+        reason: 'The recommended order changed',
         cards: [
           { name: 'codex-a.json', old_priority: 0, new_priority: 10 },
           { name: 'codex-b.json', old_priority: 10, new_priority: 20 },
@@ -53,7 +56,13 @@ export function managedStatus(state, now = Date.now()) {
     };
   }
   if (state === 'paused') {
-    return { ...base, reason: 'codex-b.json is 10' };
+    return {
+      ...base,
+      reason_values: { card_name: 'codex-b.json', current_priority: 10, last_set_priority: 20 },
+    };
+  }
+  if (state === 'failed') {
+    return { ...base, reason_values: { error_code: 'readback_mismatch' } };
   }
   return base;
 }
@@ -86,6 +95,7 @@ export function managedOverview(state, { now = Date.now(), poolCount = 2, writeE
     ...base.pools[0],
     managed_state: state,
     managed_reason_code: STATE_REASON[state] ?? '',
+    managed_eligible: true,
   };
   const pools = poolCount === 1 ? [first] : [first, secondPool(first)];
   return { ...base, write_enabled: writeEnabled, managed_enabled: true, pools };
@@ -142,7 +152,7 @@ export function createManagedClock(state = 'running') {
     poolCount: 2,
     writeEnabled: true,
     lendingMode: 'lending',
-    settings: { enabled: false, enabled_source: 'web', notification_level: 'all' },
+    settings: { enabled: false, enabled_source: 'web', web_enabled: false, notification_level: 'all' },
     saveBodies: [],
     writes: [],
   };
@@ -187,8 +197,21 @@ export function managedFixtures(clock) {
       (url, method, request) => {
         const body = JSON.parse(request.postData() ?? '{}');
         clock.saveBodies.push(body);
-        clock.settings = { ...clock.settings, ...body };
+        // The web value the operator saved is what the switch reflects back; `enabled` stays the
+        // effective value, which a deployment force-on can override.
+        clock.settings = {
+          ...clock.settings,
+          ...body,
+          web_enabled: body.enabled ?? clock.settings.web_enabled,
+        };
         return clock.settings;
+      },
+    ],
+    [
+      (url, method) => method === 'POST' && /\/management\/quota\/lending\/managed\/providers\/[^/]+$/.test(url.pathname),
+      () => {
+        clock.writes.push('join');
+        return { managed: managedStatus('running', now), applies: [] };
       },
     ],
     [
