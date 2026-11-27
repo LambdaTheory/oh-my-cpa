@@ -545,6 +545,15 @@ prediction source's recovery/provenance projection, SQLite cycle round trips and
 service restart deduplication, conflicting threshold writes, and persisted retry
 outcomes. The existing settings component test covers retry feedback and omission
 of the fixed threshold from save payloads.
+Managed-lending notification claims live in
+`internal/feishu/lending_notify_test.go`: one card per adjustment with every card
+move and the next earliest, one alert per pause episode and a new one after resume,
+the failure card's retry and console lines, quiet-hour hold and per-provider
+time-ordered merge, the 22:59/23:00/07:59/08:00 boundaries, both notification
+levels and a level change taking effect on the next event, unmanaged silence, and a
+failed send staying pending for the ordinary retry. The SQLite round trip of the
+stored lending payload is owned by `internal/api/feishu_lending_store_test.go`.
+These suites inject a fake clock and sender and never reach Feishu.
 
 
 Discovery is automatic wherever it can be, so a test cannot be written and then never
