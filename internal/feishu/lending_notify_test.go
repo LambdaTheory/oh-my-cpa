@@ -194,7 +194,9 @@ func TestLendingFailureCopySeparatesUncertainFromDefinite(t *testing.T) {
 	}{
 		{"readback mismatch", "readback_mismatch", "「卡 A」没写进去，读回来还是旧数字；已自动再试 1 次", "没读到现在的数字", false},
 		{"refused", "refused", "「卡 A」没写进去，网关拒绝了写入；已自动再试 1 次", "没读到现在的数字", false},
-		{"record failed", "record_failed", "「卡 A」记录写不进；已自动再试 1 次", "没写进去", false},
+		{"record failed", "record_failed", "「卡 A」记录写不进，没有改动任何卡；已自动再试 1 次", "没写进去", false},
+		{"record unavailable", "record_unavailable", "「卡 A」记录写不进，没有改动任何卡；已自动再试 1 次", "没写进去", false},
+		{"gateway unavailable", "gateway_unavailable", "「卡 A」连不上 CPA，没有改动任何卡；已自动再试 1 次", "没写进去", false},
 		{"unknown", "unknown", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
 		{"uncertain", "uncertain", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
 		{"interrupted", "interrupted", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
@@ -591,7 +593,9 @@ func TestLendingFailureCopyCoversTheCodeTable(t *testing.T) {
 	definite := []struct{ code, want string }{
 		{"refused", "没写进去，网关拒绝了写入"},
 		{"readback_mismatch", "没写进去，读回来还是旧数字"},
-		{"record_failed", "记录写不进"},
+		{"record_failed", "记录写不进，没有改动任何卡"},
+		{"record_unavailable", "记录写不进，没有改动任何卡"},
+		{"gateway_unavailable", "连不上 CPA，没有改动任何卡"},
 		{"not_attempted", "没轮到就停了"},
 		{"applied", "已生效"},
 		{"brand_new_code", "没成，请到卡详情核对"},
