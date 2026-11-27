@@ -159,7 +159,62 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 
 ## 附录 D　Q4 额度读数的节奏与缺口
 
-待查。
+**一句话结论**：额度读数默认最慢每 30 分钟更新一次（间隔模式；自适应模式闲置档 2 小时；可设到 24 小时或关闭）；拆借建议不缓存，每次请求用「实时读 CPA 凭证列表（含现在的 priority）加库里最近读数」现算，页面每 60 秒重取；按现有代码只有 codex、claude、commandcode（读到套餐编号时）能出建议。
+
+### D.1 自动刷新的节奏
+
+| 项 | 事实 | 出处 |
+|---|---|---|
+| 间隔模式（默认，`OMCPA_QUOTA_SCHEDULER_MODE=interval`） | 每分钟一拍，读偏好 `omc_quota_auto_refresh`；到点的凭证是「最近读数已满 `interval_minutes`」或「窗口回满时刻加 1 分钟宽限」；每遍至多 16 张、并发 4；429 退避中的凭证跳过 | `internal/api/quota_auto_refresh.go` 的 `RunQuotaAutoRefresh`；`internal/quota/auto_refresh.go` 的 `AUTO_REFRESH_RESET_GRACE` |
+| 默认值与范围 | `interval_minutes` 默认 30，可设 5 到 1440，0 为关；`refresh_on_reset` 默认开 | `internal/quota/auto_refresh.go` |
+| 回满触发的重试 | 回满读失败（读数不落库）后，每 10 分钟重试一次，只在回满后 1 小时内（`AUTO_REFRESH_RESET_RETRY_BACKOFF`、`AUTO_REFRESH_RESET_RETRY_WINDOW`）；读成功但库里读数时刻已晚于「回满加宽限」时，`AutoRefreshTrigger` 不再按回满触发，转由间隔触发（看到的）。`meta` 不参与自动刷新（`IsAutoRefreshProvider`）。上游仍给旧回满时刻时会走到这条（推断，没有真实 CPA 验证） | `internal/quota/auto_refresh.go` |
+| 自适应模式（非默认） | 观察 5 分钟（近 15 分钟有请求且窗口用量不低于 80%）、活跃 15 分钟、常规 30 分钟、闲置 2 小时；不读上面那份偏好 | `internal/quota/scheduler.go`；`docs/operations.md` 的 `OMCPA_QUOTA_*_INTERVAL` |
+| 预测 | 请求时现算，没有预测表，也不随刷新顺带刷新 | `internal/operations/quota_prediction.go`（并行查证读到，未复核） |
+| OMC 自有 Ollama 账号 | 采集默认 15 分钟；不在 CPA 名册里，不进拆借 | `docs/operations.md` 的 `OMCPA_OLLAMA_COLLECTOR_INTERVAL` |
+
+### D.2 各来源读数的时刻与新鲜度
+
+| 来源 | 谁读、何时读 | 时刻字段 | 失败时 |
+|---|---|---|---|
+| 内置读数（codex、claude、antigravity、kimi、xai、meta、devin、commandcode、opencode 共 9 家） | `RefreshCredentialQuota` 经 CPA 的 `api-call` 读上游；观测时刻就是读取时刻；Codex 缺 `reset_at` 时按「现在加剩余秒数」推算，窗口的 `reset_accuracy` 记为 `derived` | 快照 `observed_at_ms`；窗口 `reset_at_ms`、`reset_accuracy` | 不落库，只在 `quota_refresh_attempts` 记最近一次结果 |
+| 通用插件（如 ollama 插件凭证） | 走插件读数；插件回「过期」则窗口 `Stale` 为真 | 同上 | 同上 |
+| 被动观测（仅 codex、claude） | 响应头里的用量比库里快照新就覆盖用量与回满时刻 | 同上 | 无 |
+
+出处：`internal/quota/service.go` 的 `RefreshCredentialQuota`、`internal/quota/plugin.go` 的 `builtInQuotaProviders`（commandcode 与 opencode 的直读较晚才进这份清单；类型串为 `openai-compatible-*` 的仍走插件）。
+
+### D.3 拆借建议：随读数现算还是缓存
+
+- **每次请求现算，不缓存、不落库**：`internal/api/management_quota.go` 的 `buildQuotaOverview`、`getCredentialQuotaDetail` 调 `quota.ProjectLendingAdvice`，响应 `no-store`；读库失败时 `lending` 为 null。三处读同一份判断（拆借页、OAuth 页入口、凭证详情）。
+- **输入**：每次请求实时读 CPA `GET /credentials`（含现在的 `priority`）、库里最近快照与刷新结果、关联冷却、被动观测。
+- **页面节奏**：拆借页每 60 秒重取（`web/src/pages/quota/QuotaLendingPage.tsx` 的 `refetchInterval`）。所以「现在是几」在 60 秒内跟 CPA 一致，读数却取自库，最慢 30 分钟一更。
+- **每卡输出**：`priority`、`priority_known`、`priority_is_default`、`can_edit_priority`、`suggested_priority`、`needs_change`、`primary_reason`、`reason_codes`；池级 `state`、`valid_until_ms`（`internal/api/quota_lending.go`）。
+- **「不动」原因枚举**：`needs_reauth`、`cooldown_active`、`reading_failed`（含 429）、`window_exhausted`、`reading_stale`、`reset_time_unknown`、`remaining_unknown`、`no_long_window`、`remaining_below_ten`、`window_type_mismatch`（`internal/quota/lending.go`）。
+
+### D.4 T6 已知的两件事
+
+- **读数过期的卡不动**：`analyzeLendingCard` 把「没有读数时刻、距今超过新鲜窗口、窗口自带 `Stale`、回满时刻不晚于当前时刻」任一条都记为 `reading_stale`，该卡出榜。新鲜窗口是窗口周期的四分之一，夹在 2 小时到 24 小时之间，周窗口与月窗口都取 24 小时（`internal/quota/prediction.go` 的 `predictionFreshWindow`）。
+- **回满那一刻的短暂「暂无建议」**：`buildLendingPool` 要榜内至少 2 张卡才是 `advised`，否则整池 `no_advice`、全卡 hold。回满时刻一过，回满的那张卡先出榜；下一次读到新窗口前，池里只剩一张。间隙长度（推断）：回满加 1 分钟宽限后的下一拍去读，约 1 到 2 分钟加读取耗时；若上游仍给旧回满时刻，刷新也去不掉过期状态（`docs/delivery/2026-11-25-omc-quota-lending-revamp/acceptance/review-backend-r2.md` 记过，未连真实 CPA 验证）。
+- 与 PRD 第 8 节、`contract.md` 的描述无出入（并行查证读过，我只复核了代码一侧）。
+
+### D.5 各 provider 现在能不能成池、能不能设优先级
+
+成池的键是「provider 加套餐类型」，套餐类型读不到或为 unknown 就不成池（`internal/quota/lending.go` 的 `LendingReasonPlanTypeUnknown`）。
+
+| provider | 套餐类型从哪来 | 有 24 小时及以上的标准窗口 | 能成池 | 备注 |
+|---|---|---|---|---|
+| codex | 用量载荷 | 周 | 能 | |
+| claude | profile | `seven_day` 等 | 能 | |
+| commandcode | 订阅的套餐编号，读不到为 unknown | 周、月 | 读到套餐编号时能 | |
+| opencode 兼容条目 | 无 | 周、月 | 不能（`plan_type_unknown`） | `priority_known` 与 `can_edit_priority` 都为假 |
+| ollama 插件凭证 | 固定 unknown | 无（按组） | 不能 | |
+| antigravity | ultra、pro、free 等 | 无（按组） | 能成池，但每张卡 `no_long_window` | |
+| kimi、xai、devin、meta | 固定值 | 标准，周期没核 | 没核实 | |
+
+对照 `research-priority.md` 附录 C：①写入侧的结论（文件凭证与插件认证文件能设、兼容条目的 priority 只在条目级、插件虚拟凭证不能直接改）与 OMC 现在的 `can_edit_priority` 方向一致（见附录 A.5）；②**变了的一处**：T6-S2 时拆借数据里没有现在的优先级，现在每卡都带（`priority`、`priority_known`）；③OMC 代码里检索不到 `plugin_virtual`，所以 `can_edit_priority` 没有专门排除插件虚拟凭证；若 CPA 的凭证列表不把它标成 `runtime_only`，页面会显示可设而写入被 CPA 回 409（推断，见附录 E）。
+
+**复核**：新鲜窗口与过期判断、成池门槛（榜内至少 2 张）、1 分钟宽限与 10 分钟重试、自适应四档、Ollama 15 分钟、页面 60 秒重取、内置读数 9 家的清单、`plan_type_unknown`、OMC 无 `plugin_virtual` 引用，我对照代码核过；其余来自并行查证，没有逐项复核。
+
+**没核实（Q4）**：线上的偏好值与调度模式；线上各卡走插件还是内置读数；旧周期回读的实际概率；kimi、xai、devin、meta 的窗口周期；CPA 列表条目是否带 `plugin_virtual`；预测不随刷新刷新这一条。
 
 ## 附录 E　Q5 CPA 侧写入的行为与限制
 
