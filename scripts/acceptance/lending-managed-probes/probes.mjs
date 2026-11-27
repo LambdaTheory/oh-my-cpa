@@ -63,7 +63,7 @@ export function managedStateScenario(state) {
       check('the log lists writes only, and a timed-out write reads as uncertain',
         (await rows.count()) === 3
           && (await rows.nth(2).getAttribute('data-lending-managed-record')) === '3'
-          && /Uncertain: could not read the current number/.test(await rows.nth(2).innerText()));
+          && /Result uncertain/.test(await rows.nth(2).innerText()));
       check('the log links to the operation audit',
         (await bar.getByRole('link', { name: 'See everything in the operation audit' }).getAttribute('href') ?? '').endsWith('/audit'));
       await bar.getByRole('button', { name: 'Pause' }).click();
@@ -93,13 +93,13 @@ export function managedStateScenario(state) {
         reason_values: { card_name: 'codex-b.json', daily_count: 3 },
       };
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.locator('[data-lending-managed-bar="paused"]').waitFor({ timeout: 20_000 });
+      await page.locator('[data-lending-managed-bar="paused"]').first().waitFor({ timeout: 20_000 });
       const daily = await page.locator('[data-lending-managed-bar="paused"]').first().innerText();
       check('paused at the daily limit names the card and how many times today',
         /codex-b\.json was adjusted 3 times today, which is the limit; adjust it again tomorrow/.test(daily), daily);
       clock.managedOverrides = { reason_code: 'restart_unverified' };
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.locator('[data-lending-managed-bar="paused"]').waitFor({ timeout: 20_000 });
+      await page.locator('[data-lending-managed-bar="paused"]').first().waitFor({ timeout: 20_000 });
       const restarted = await page.locator('[data-lending-managed-bar="paused"]').first().innerText();
       check('a batch interrupted by a restart asks for a check before continuing',
         /The last write stopped partway; check the credential detail before continuing/.test(restarted), restarted);
@@ -118,11 +118,11 @@ export function managedStateScenario(state) {
         reason_values: { card_name: 'codex-a.json', error_code: 'unknown' },
       };
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.locator('[data-lending-managed-bar="failed"]').waitFor({ timeout: 20_000 });
+      await page.locator('[data-lending-managed-bar="failed"]').first().waitFor({ timeout: 20_000 });
       const uncertain = await page.locator('[data-lending-managed-bar="failed"]').first().innerText();
       check('an unreadable outcome is never worded as a failed write',
         /Could not read the current number of codex-a\.json/.test(uncertain)
-          && /retried once automatically/.test(uncertain)
+          && /Retried once automatically/.test(uncertain)
           && !/did not take the new number/.test(uncertain), uncertain);
       clock.managedOverrides = {};
     }

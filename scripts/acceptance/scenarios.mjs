@@ -308,7 +308,18 @@ export const SCENARIOS = [
   {
     id: 'quota-lending',
     name: 'the OAuth entry names only a count and the lending page applies, reads back and undoes its advice',
-    options: { viewport: { width: 1440, height: 900 }, routes: oauthManagementProbeRoutes() },
+    options: {
+      viewport: { width: 1440, height: 900 },
+      // The page always reads the managed list so the header can offer "pause all";
+      // no provider is managed in this scenario.
+      routes: [
+        ...oauthManagementProbeRoutes(),
+        [
+          (url, method) => method === 'GET' && url.pathname.endsWith('/management/quota/lending/managed'),
+          () => ({ providers: [] }),
+        ],
+      ],
+    },
     run: quotaLending,
   },
   {
