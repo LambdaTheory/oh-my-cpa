@@ -27,12 +27,14 @@ export interface LendingApplyRequest {
 /** Stable per-card outcome; the console maps it to copy and never parses `message`. */
 export type LendingWriteCardStatus =
   | 'applied'
+  | 'already_applied'
   | 'skipped_changed'
   | 'skipped_advice_changed'
   | 'skipped_not_eligible'
   | 'refused'
   | 'readback_mismatch'
   | 'record_failed'
+  | 'unknown'
   | 'not_attempted';
 
 export interface LendingWriteCardResult {
@@ -62,8 +64,16 @@ export interface LendingBatchRevert {
   expires_at_ms: number;
 }
 
-/** `success` and `partial` are HTTP 200 too; only the batch-level refusals are HTTP errors. */
-export type LendingBatchResult = 'success' | 'partial' | 'nothing_written';
+/**
+ * `interrupted` only appears in an adjustment record for a batch the startup sweep closed;
+ * `needs_review` is a live response where cards were written but the snapshot was not recorded.
+ */
+export type LendingBatchResult =
+  | 'success'
+  | 'partial'
+  | 'nothing_written'
+  | 'interrupted'
+  | 'needs_review';
 
 export interface LendingWriteResponse {
   batch_id: string;

@@ -2,6 +2,7 @@ import type { LendingCard, LendingOverview, LendingPool } from '../../../types/q
 import type {
   LendingApplyRequest,
   LendingWriteCardResult,
+  LendingWriteCardStatus,
   LendingWriteResponse,
 } from '../../../api/lendingWrite';
 
@@ -76,10 +77,39 @@ export function buildApplyRequest(pool: LendingPool): LendingApplyRequest {
   };
 }
 
-/** The four outcome categories the result screen distinguishes (AC-33, 6.3). */
-export type ApplyOutcomeKind = 'success' | 'partial' | 'nothing' | 'skipped';
+/**
+ * The contract's status for "the write may or may not have landed, and reading it back failed".
+ * The copy map and the outcome both key off this one name, so a contract rename is one line here.
+ */
+export const UNKNOWN_WRITE_STATUS = 'unknown' as const satisfies LendingWriteCardStatus;
+
+/**
+ * The five user-facing result shapes (AC-33 v1.0.1, 6.3) plus two server-side branches:
+ * `needs_review` keeps the half-written buttons and adds a record warning, and `interrupted`
+ * appears only in a stored adjustment record.
+ */
+export type ApplyOutcomeKind =
+  | 'success'
+  | 'partial'
+  | 'unknown'
+  | 'needs_review'
+  | 'interrupted'
+  | 'nothing'
+  | 'skipped';
+
+export function hasUnknownCard(response: LendingWriteResponse): boolean {
+  return response.cards.some((card) => card.status === UNKNOWN_WRITE_STATUS);
+}
+
+/** True when every requested card is in effect (`applied` or `already_applied`). */
+export function isEveryCardInEffect(response: LendingWriteResponse): boolean {
+  return response.counts.requested > 0 && response.counts.applied === response.counts.requested;
+}
 
 export function applyOutcomeKind(response: LendingWriteResponse): ApplyOutcomeKind {
+  if (response.result === 'needs_review') return 'needs_review';
+  if (response.result === 'interrupted') return 'interrupted';
+  if (hasUnknownCard(response)) return 'unknown';
   if (response.result === 'success') return 'success';
   if (response.result === 'partial') return 'partial';
   return response.counts.failed > 0 ? 'nothing' : 'skipped';
@@ -128,7 +158,10 @@ export function writeFailureShape(code: string, status: number): WriteFailureSha
 /** The cards a retry should send again: the one attempted failure, or all of a fresh attempt. */
 export function retryableCards(response: LendingWriteResponse): LendingWriteCardResult[] {
   return response.cards.filter((card) => (
-    card.status === 'refused' || card.status === 'readback_mismatch' || card.status === 'record_failed'
+    card.status === 'refused'
+    || card.status === 'readback_mismatch'
+    || card.status === 'record_failed'
+    || card.status === UNKNOWN_WRITE_STATUS
   ));
 }
 
@@ -153,9 +186,11 @@ function countedPool(pool: LendingPool): LendingPool {
 /**
  * Fold a batch's read-back numbers into the overview the page is showing.
  *
- * Only a card that read back a new number moves, so a refused or skipped row keeps its old value
- * and its "set it" link. The pool's revert fields come from the response, which is what makes the
- * bar appear without a second request (AC-34).
+ * Only a card that is in effect moves, so a refused or skipped row keeps its old value and its
+ * "set it" link. `already_applied` moves too: a retry may learn that the earlier uncertain write
+ * did land, and the held payload must not keep showing the old number until the refetch lands.
+ * The pool's revert fields come from the response, which is what makes the bar appear without a
+ * second request (AC-34).
  */
 export function mergeApplyIntoOverview(
   overview: LendingOverview | null | undefined,
@@ -164,7 +199,9 @@ export function mergeApplyIntoOverview(
   if (!overview) return overview;
   const written = new Map<string, number | null>();
   for (const card of response.cards) {
-    if (card.status === 'applied') written.set(card.auth_index, card.new_priority);
+    if (card.status === 'applied' || card.status === 'already_applied') {
+      written.set(card.auth_index, card.new_priority);
+    }
   }
   if (written.size === 0 && !response.revert) return overview;
   return {
@@ -198,7 +235,9 @@ export function mergeRevertIntoOverview(
   if (!overview) return overview;
   const written = new Map<string, number | null>();
   for (const card of response.cards) {
-    if (card.status === 'applied') written.set(card.auth_index, card.new_priority);
+    if (card.status === 'applied' || card.status === 'already_applied') {
+      written.set(card.auth_index, card.new_priority);
+    }
   }
   if (written.size === 0) return overview;
   return {

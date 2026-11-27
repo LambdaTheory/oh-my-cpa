@@ -26,6 +26,7 @@ export function createLendingWriteProbe(options = {}) {
   let batch = null;
   let gate = null;
   let refusal = null;
+  let unknownApply = false;
 
   const decorate = () => {
     payload.write_enabled = writeEnabled;
@@ -52,6 +53,7 @@ export function createLendingWriteProbe(options = {}) {
     batch = null;
     gate = null;
     refusal = null;
+    unknownApply = false;
     return decorate();
   };
 
@@ -68,6 +70,12 @@ export function createLendingWriteProbe(options = {}) {
   /** Refuse the next write at the batch level, before it mutates anything. */
   const failNext = (code, status = 409) => { refusal = { code, status }; };
 
+  /**
+   * Make the next apply land in the contract's "uncertain" shape: the first card may or may not
+   * have been written and cannot be read back, and the cards behind it are not attempted.
+   */
+  const unknownNextApply = () => { unknownApply = true; };
+
   const apply = async (body) => {
     if (refusal) {
       const { code, status } = refusal;
@@ -81,6 +89,42 @@ export function createLendingWriteProbe(options = {}) {
     }
     const pool = payload.pools.find((entry) => entry.id === body.pool_id);
     if (!pool) return { status: 404, json: { code: 'pool_not_found', error: 'pool_not_found' } };
+    if (unknownApply) {
+      unknownApply = false;
+      const [first, ...rest] = body.cards;
+      if (!first) return { status: 400, json: { code: 'invalid_request', error: 'invalid_request' } };
+      return {
+        batch_id: 'batch-probe-unknown',
+        pool_id: pool.id,
+        provider: pool.provider,
+        source: 'manual',
+        result: 'nothing_written',
+        counts: { requested: body.cards.length, applied: 0, failed: 1, skipped: 0, not_attempted: rest.length },
+        cards: [
+          {
+            auth_index: first.auth_index,
+            name: first.name,
+            status: 'unknown',
+            old_priority: first.current_priority,
+            target_priority: first.target_priority,
+            new_priority: null,
+            error_code: 'readback_unknown',
+            message: '',
+          },
+          ...rest.map((entry) => ({
+            auth_index: entry.auth_index,
+            name: entry.name,
+            status: 'not_attempted',
+            old_priority: entry.current_priority,
+            target_priority: entry.target_priority,
+            new_priority: null,
+            error_code: '',
+            message: '',
+          })),
+        ],
+        revert: null,
+      };
+    }
     const cards = body.cards.map((entry) => {
       const card = pool.cards.find((candidate) => candidate.auth_index === entry.auth_index);
       if (card) {
@@ -187,6 +231,7 @@ export function createLendingWriteProbe(options = {}) {
     reset,
     holdApply,
     failNext,
+    unknownNextApply,
     apply,
     preview,
     revert,

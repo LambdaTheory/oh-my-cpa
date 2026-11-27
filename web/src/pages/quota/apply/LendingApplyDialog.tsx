@@ -11,6 +11,8 @@ import { lendingCardName, lendingHoldLabel, lendingPriorityText } from '../lendi
 import {
   applyOutcomeKind,
   buildApplyRequest,
+  hasUnknownCard,
+  isEveryCardInEffect,
   retryableCards,
   skippedRewriteCards,
   writableCards,
@@ -129,6 +131,23 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
   const title = (() => {
     if (step === 'result' && response) {
       if (outcome === 'success') return t('quota.lending.apply.result.success_title');
+      if (outcome === 'unknown' || (outcome === 'needs_review' && hasUnknownCard(response))) {
+        return response.counts.applied > 0
+          ? t('quota.lending.apply.result.unknown_title', {
+            written: response.counts.applied,
+            next: response.counts.applied + 1,
+          })
+          : t('quota.lending.apply.result.unknown_title_first');
+      }
+      if (outcome === 'needs_review') {
+        return isEveryCardInEffect(response)
+          ? t('quota.lending.apply.result.success_title')
+          : t('quota.lending.apply.result.partial_title', {
+            written: response.counts.applied,
+            next: response.counts.applied + 1,
+          });
+      }
+      if (outcome === 'interrupted') return t('quota.lending.apply.result.interrupted_title');
       if (outcome === 'partial') {
         return t('quota.lending.apply.result.partial_title', {
           written: response.counts.applied,
@@ -172,7 +191,7 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
         ) : null,
       ];
     }
-    if (outcome === 'partial') {
+    if (outcome === 'partial' || outcome === 'unknown' || outcome === 'needs_review') {
       const retry = retryableCards(response);
       return [
         <Button key="leave" onClick={onClose}>{t('quota.lending.apply.result.leave')}</Button>,
@@ -197,7 +216,9 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
               });
             }}
           >
-            {t('quota.lending.apply.result.retry_one')}
+            {t(outcome === 'unknown' || hasUnknownCard(response)
+              ? 'quota.lending.apply.result.retry_this'
+              : 'quota.lending.apply.result.retry_one')}
           </Button>
         ) : null,
       ];
@@ -266,6 +287,11 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
         <>
           {response.result === 'nothing_written' && response.reason_code && BATCH_REASON_KEYS[response.reason_code] && (
             <p className={styles.lead}>{t(BATCH_REASON_KEYS[response.reason_code])}</p>
+          )}
+          {outcome === 'needs_review' && (
+            <p className={styles.note} data-lending-apply-needs-review="true">
+              {t('quota.lending.apply.result.needs_review_note')}
+            </p>
           )}
           {outcome === 'partial' && (
             <p className={styles.note} data-lending-apply-order-note="true">

@@ -1,6 +1,7 @@
 import type { TFunc } from '../../../i18n';
 import type { LendingWriteCardResult, LendingWriteCardStatus } from '../../../api/lendingWrite';
 import { lendingPriorityText } from '../lendingAdvice';
+import { UNKNOWN_WRITE_STATUS } from './lendingWriteModel';
 import styles from './LendingApply.module.css';
 
 /**
@@ -15,18 +16,21 @@ export type WriteFlow = 'apply' | 'revert';
 
 const APPLY_STATUS_KEYS: Record<LendingWriteCardStatus, string> = {
   applied: 'quota.lending.apply.card.applied',
+  already_applied: 'quota.lending.apply.card.already',
   skipped_changed: 'quota.lending.apply.card.changed',
   skipped_advice_changed: 'quota.lending.apply.card.advice',
   skipped_not_eligible: 'quota.lending.apply.card.eligible',
   refused: 'quota.lending.apply.card.refused',
   readback_mismatch: 'quota.lending.apply.card.readback',
   record_failed: 'quota.lending.apply.card.record_failed',
+  [UNKNOWN_WRITE_STATUS]: 'quota.lending.apply.card.unknown',
   not_attempted: 'quota.lending.apply.card.not_attempted',
 };
 
 const REVERT_STATUS_KEYS: Record<LendingWriteCardStatus, string> = {
   ...APPLY_STATUS_KEYS,
   applied: 'quota.lending.revert.card.applied',
+  already_applied: 'quota.lending.revert.card.restored',
   skipped_changed: 'quota.lending.revert.card.changed',
 };
 
@@ -34,7 +38,11 @@ export function writeCardStatusText(
   card: LendingWriteCardResult,
   t: TFunc,
   flow: WriteFlow,
+  hasUnknown = false,
 ): string {
+  if (hasUnknown && card.status === 'not_attempted') {
+    return t('quota.lending.apply.card.not_attempted_unknown');
+  }
   const key: string | undefined = (flow === 'revert' ? REVERT_STATUS_KEYS : APPLY_STATUS_KEYS)[card.status];
   // A status this console has not learned yet is the backend's own new word. Show the sentence it
   // sent rather than the literal key, which the dictionary would hand back as "undefined".
@@ -46,6 +54,7 @@ export function writeCardStatusText(
 }
 
 export function WriteResultRows({ cards, t, flow }: { cards: LendingWriteCardResult[]; t: TFunc; flow: WriteFlow }) {
+  const hasUnknown = cards.some((card) => card.status === UNKNOWN_WRITE_STATUS);
   return (
     <div className={styles.rows} data-lending-result-rows="true">
       {cards.map((card) => (
@@ -62,7 +71,7 @@ export function WriteResultRows({ cards, t, flow }: { cards: LendingWriteCardRes
             {lendingPriorityText(card.new_priority ?? undefined)}
           </span>
           <span className={styles.status}>
-            {writeCardStatusText(card, t, flow)}
+            {writeCardStatusText(card, t, flow, hasUnknown)}
           </span>
         </div>
       ))}
