@@ -44,6 +44,7 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 | 路由 | `PATCH /management/auth-files/fields` 挂在 `/api/v1` 下，先过 `requireConsoleOrCapability` | `internal/api/handler.go` 路由表 |
 | 鉴权 | 控制台是带过期的签名会话 cookie，只有「有效 / 无效」两态，没有角色字段；非 GET 请求还要求同源，否则 403 | `internal/auth/session.go` 的 `Manager.Valid`；`internal/api/handler.go` 的 `requireAuthentication`、`sameOrigin` |
 | 写锁 | 进程内容量为 1 的许可，凭证字段、凭证删除、配置写与备份恢复、OAuth 排除模型与别名、插件及其设置、MCP 的写入（经 `Service.Acquire`）共用；等许可最多 5 秒，等不到回 503 `management write busy`，此时没有写 CPA | `internal/api/management_provider_writes.go` 的 `providerWriteGate`、`providerWriteAcquireTimeout` |
+| 审计 | 写前记 attempt，写后记 success 或 failure；事件名 `auth_file.fields_update`，对象类型 `auth_file`，对象 ID 是凭证名；details 只有字段名列表（success 另带 `verified: true`，failure 是错误文本），**不含新旧值**；来源只有掩码后的 IP 与精简的 User-Agent，没有操作人；调用方带的 `X-Request-ID`（128 字以内）写进 `client_request_id`。attempt 写不进就中止；failure 记录的返回值被丢弃（尽力而为） | `internal/api/management_auth_file_fields.go` 的 `patchManagementAuthFileFields`；`internal/api/handler.go` 的 `recordAudit`、`requestSourceSummary`、`clientRequestID` |
 | 发给 CPA | `PatchAuthFileFields` 发 `PATCH /credentials/fields`，体里是 `name` 加字段，不带 `auth_index`；与 `PatchAuthFileStatus` 不同，它写前不做 CPA 配置备份（`keepStoredConfig`） | `internal/cpa/management/client_auth_files.go` |
 | 调用点 | 全仓只有三处会写凭证字段：控制台处理函数、MCP 的 `UpdateCredentialFields`、客户端函数本身；没有循环或批量调用 | `internal/api/management_auth_file_fields.go`、`internal/api/agent_wiring.go`、`internal/operations/oauth.go` |
 
@@ -88,11 +89,12 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 - 出处：PRD 风险节「CPA 写盘失败也会回成功」，原话是「写优先级时内存里立刻生效，落盘失败返回值被丢弃」（`docs/delivery/2026-11-25-omc-quota-lending-revamp/prd.md` 第 8 节）；T6 调研同样写「看到的」（`research-priority.md` 附录 B 的 f 项）。CPA 侧由附录 E 重新核对。
 - OMC 侧：priority 的读回只读列表投影（A.2），不读磁盘文件。（推断）CPA 若只改内存、落盘失败，读回仍一致，页面照报成功；是否真如此取决于 CPA 的列表读的是内存还是磁盘，见附录 E。
 
-### A.7 另一条会写 priority 的路径（只确认存在）
+### A.7 另外两条可能写到 priority 的路径（只确认存在）
 
-供应商条目（API key 类、兼容条目）自己的 `priority` 走供应商配置写：`internal/api/management_providers.go` 的 `Priority`，MCP 工具 `providers_update`（`internal/operations/provider_mutations.go`）。它是整份供应商列表的写入，与凭证字段写不是同一接口；本次没有展开读它的校验与回读。
+- **供应商条目**（API key 类、兼容条目）自己的 `priority` 走供应商配置写：`internal/api/management_providers.go` 的 `Priority`，MCP 工具 `providers_update`（`internal/operations/provider_mutations.go`）。它是整份供应商列表的写入，与凭证字段写不是同一接口。
+- **插件宿主的原生路由代理**：对 `/v8/management/` 前缀下任何非 GET 请求，按「原生写」处理（取同一把写锁，成功后触发写后回调），再原样转给 CPA；审计只记事件 `plugin.route_call`、对象是固定前缀、details 只有方法与状态码，不记路径后段与请求体。出处：`internal/api/management_plugin_host.go` 的 `servePluginRoute`、`serveAuditedPluginCall`；`internal/cpa/management/client_plugin_host.go` 的 `IsPluginHostNativeWrite`。它能不能被用来写 `/credentials/fields`、有没有字段白名单，本次没有核实。
 
-**没核实（Q1）**：CPA 回的状态码与错误体的逐项形态（只读了 OMC 侧的映射）；请求体超过 256 KiB 时的状态码；`oauthWorkspaceLogic.ts` 里 `canEditFile` 的完整条件；供应商条目写通路的校验。
+**没核实（Q1）**：CPA 回的状态码与错误体的逐项形态（只读了 OMC 侧的映射）；请求体超过 256 KiB 时的状态码；`oauthWorkspaceLogic.ts` 里 `canEditFile` 的完整条件；供应商条目写通路的校验；插件宿主代理对凭证字段写的实际可达性。
 
 ## 附录 B　Q2 审计、快照与撤回
 
@@ -100,7 +102,60 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 
 ## 附录 C　Q3 后台自动化
 
-待查。
+**一句话结论**：四个对象里只有 `internal/automation`（账号自动管理）会在后台改 CPA，改的是启用与停用（`disabled`），不是 priority；没有任何后台循环写过 priority 或 weight，也没有「上次写入值」的记录。形态最贴近「按开关、OMC 自己定时去改凭证」的是 `internal/automation`；「按供应商默认、按凭证继承或覆盖」的设置结构只有预热有。
+
+### C.1 各自做什么、怎么调度
+
+| 对象 | 做什么 | 调度（间隔、锁、启停） |
+|---|---|---|
+| `internal/automation` 账号自动管理 | claude、codex 凭证的 7 天额度耗尽就自动停用，重置时刻到了自动启用（`Decide`、`Service.RunOnce`） | `Manager.Run` 启动即跑一遍，之后每 `OMCPA_ACCOUNT_AUTOMATION_INTERVAL`（默认 1 分钟）一遍；`RunOnce` 持 `runMu`、按账号串行，每账号每遍至多一次写，没有每遍总写数上限；演示模式或环境变量显式 false 时不创建；以裸 `go func` 启动，关机不等它 |
+| `internal/warmup` 加 `internal/api/warmup.go` | codex、claude 的窗口空闲时发一个极小请求「激活」窗口，不改 CPA 字段 | 每分钟一个 tick，每遍最多处理 16 张；启动时先把 `executing` 的状态记成 `uncertain` |
+| `internal/api/quota_auto_refresh.go` 与 `internal/quota/scheduler.go` | 只读：按偏好间隔或自适应分级重读额度。`internal/operations/quota_auto_refresh.go` 只是 MCP 读写这份偏好的入口 | 每分钟一个 tick（`QUOTA_AUTO_REFRESH_TICK`），每遍最多 16 张（`QUOTA_AUTO_REFRESH_ROUND_LIMIT`）、并发 4（`QUOTA_AUTO_REFRESH_CONCURRENCY`）；`adaptive` 模式才分级 |
+| `internal/operations/account_automation.go` | 只读摘要，给 MCP 用 | 无循环 |
+
+单副本只是约定（`AGENTS.md`、`internal/feishu/doc.go`），代码里没有进程间锁；写锁都在进程内。启停入口在 `internal/app/app.go` 的 `App.Run`。
+
+### C.2 设置存在哪、默认值、总开关
+
+| 对象 | 存放 | 默认与开关 |
+|---|---|---|
+| 账号自动管理 | 表 `account_automation_settings`（单行网页开关 `web_enabled`）；名单表 `account_automation_accounts` 按 `auth_index`（`is_adopted`、`is_enabled`、计划与重试字段、`intent_version`） | 网页开关默认 0（关）；环境变量 `OMCPA_ACCOUNT_AUTOMATION_ENABLED` 三态：未设听网页，false 网页改不了，true 强开。**没有按供应商的设置，只有按凭证「接管」** |
+| 预热 | 表 `credential_warmup_policies`（`scope` 为 provider 或 credential）等三张表（`migrations/046_credential_warmup.sql`） | 默认 off；这是现有唯一「按供应商给默认、按凭证继承或覆盖」的结构，写入要 `revision` 与 `confirmed` |
+| 额度自动刷新 | 偏好 `omc_quota_auto_refresh`（`interval_minutes`、`refresh_on_reset`），全局 | 后端默认 30 分钟、可设 5 到 1440、重置时刷新默认开；**前端 `DEFAULT_QUOTA_AUTO_REFRESH` 是 360 分钟**，没存过偏好时设置页显示 6 小时、循环实际按 30 分钟跑 |
+
+出处：`internal/quota/auto_refresh.go`、`web/src/types/quotaAutoRefresh.ts`、`migrations/043_account_automation.sql`、`docs/operations.md`。
+
+### C.3 出错怎么退避或停（有没有熔断先例）
+
+- 自动管理：失败写进库（`last_error`、`attempt_count` 加 1、`next_attempt_at_ms`），退避从 5 分钟起每次翻倍、封顶 6 小时（`NextBackoff`，`DefaultPolicyConfig`）；**没有最大次数，没有连续失败停机**。写 CPA 成功但本地记账失败只记日志，下一遍按网关实际状态重判。
+- 其它先例：预热限流退避 1、5、15 分钟（`internal/api/warmup.go`），协议被拒用 `ProtocolPause` 暂停该模型（最接近熔断）；额度读 429 经 `quota.Backoff` 暂停凭证或供应商（内存，5 分钟到 6 小时）。
+- 人在别处改了的处理：凭证被人重新启用就清掉计划、不推断意图（`ReasonExternallyReEnabled`）。**priority 没有这种机制**，因为没有「上次写入值」可比。
+
+### C.4 通知与控制台显示
+
+- 飞书（`internal/feishu`）每分钟评估最新额度报告，只出凭证失效、通道不可用、监控中断、额度低或耗尽、每日与预测摘要和重新授权卡片；同问题只提醒一次，免打扰 23:00 到 08:00。**自动管理、预热、额度刷新都没接飞书**（`internal/feishu` 里检索不到 automation、warmup），启停与失败只进审计表。
+- 控制台：OAuth 页的「账号自动管理」抽屉（`web/src/components/automation/AccountAutomationDrawer.tsx`，接口 `GET /account-automation`）显示开关来源、状态与原因、下次重试、失败次数、`last_error`；预热在 `web/src/components/authFiles/CredentialWarmup.tsx`；额度刷新在 `web/src/pages/OmcSettingsPage.tsx`，只有间隔与重置两项，没有「循环正在跑」的状态。界面用词是「接管 / 未接管」。
+
+### C.5 后台改 CPA 走哪条通路（以自动管理为例）
+
+- 路径：`Service.SetDisabled` → `operations.SetCredentialStatus` → `PatchAuthFileStatus` → CPA `PATCH /credentials/status`，体里只有 `name`、`auth_index`、`disabled`；不经 fields 接口，不碰 priority。
+- 写前：取全局写锁（单许可，等 5 秒，超时 `write_busy`，与控制台写共用，撞上就计一次失败并退避）；备份 CPA 配置原文（`keepStoredConfig`，原因 `credential_status`，备份不成就拒写；备份的是整份配置文件，不是某张凭证的字段旧值，推断：认证文件型凭证的字段不在其中）；账号锁加 `intent_version` 乐观锁加身份预检（`admitAutomaticWrite`）。
+- 写后：不回读；审计尽力而为（`recordAuditWithoutRequest`，事件 `account_automation.disable`、`enable`、`failure`，无新旧值，写不进只记日志）；名单移除时计划快照与审计同事务，写不进就不移除。
+- 对照控制台的字段写：写前审计 attempt 写不进就中止、写后读回核对、审计只记字段名、`PatchAuthFileFields` 内没有备份；MCP 路径带 `revision`（含 priority 的 `AuthFile` 指纹）做预览、批准、再写，控制台路径没有这一步。
+- 没有批量接口：自动管理逐张串行，每张一次 PATCH，客户端超时默认 15 秒。
+
+### C.6 现有地基里最贴近的是哪个，缺什么（只列事实）
+
+- **最贴近：`internal/automation`**。同形态：后台定时、真改 CPA、三态总开关默认关、逐凭证名单、`intent_version` 防人机互盖、计划与退避落库；另有预热的「按供应商默认、按凭证继承」设置和启动恢复、有界重试。
+- **现有地基里没有的**：①循环写 priority，也没有「上次写入值」；②自动管理没有供应商粒度；③拆借建议只在 API 请求时现算（`internal/api/quota_lending.go`），没有后台调用方；④失败没有次数上限或停机；⑤字段写没有旧值快照、审计没有新旧值、没有撤回；⑥自动管理没有飞书通知；⑦没有批量、没有每遍写数上限；⑧写锁只有一个许可；⑨自动管理关机时不等待。
+
+### C.7 文档对照
+
+对得上：`docs/architecture.md` 的自动管理与预热两节、`docs/operations.md` 的默认值、`docs/cpamc-parity.md` 的 priority 安全整数与 weight 不超过 1000000。对不上：`docs/architecture.md` 第 10 节的循环表没列预热、重新授权（1 秒）、审计推送（10 秒）；`docs/cpamc-parity.md` 的 Scheduler Semantics 讲的是 CPA 选号规则，不是 OMC 的后台调度；前端额度刷新默认 360 与后端 30 不一致。
+
+**复核**：自动管理间隔默认 1 分钟、退避 5 分钟到 6 小时、表迁移、额度刷新默认 30 与前端 360、预热与额度刷新的每遍 16、并发 4、预热退避 1、5、15 分钟，我对照代码逐项核过；其余条目来自并行的只读查证，没有逐项复核。
+
+**没核实（Q3）**：线上是否存过额度刷新偏好、自动管理开关与名单（不读线上）；CPA 对 `PATCH /credentials/status` 的并发与落盘（见附录 E）；配置备份是否包含认证文件内容；MCP 写 `quota_auto_refresh_set` 是否需人批（见附录 B）。
 
 ## 附录 D　Q4 额度读数的节奏与缺口
 
@@ -174,7 +229,30 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 
 ## 附录 H　出处与命令
 
-待查。
+### H.1 基线与读法
+
+- OMC 仓库：本工作区，分支从 `dev` tip `c0b11942ee586c6524fb0cebe09e91700e263343`（合并 PR 131）切出；只读源码与文档，没有改代码、配置或数据。
+- 路径写法：OMC 的路径照写；CPA 仓库的路径前加 `CPA/`（相对 `E:/works/CLIProxyAPI`）；其余绝对路径是本机其它目录。引用代码写「文件加符号」，不写行号。
+- 「看到的」是读到的代码或文档原文；标「（推断）」的是由读到的推出、没有运行验证的结论；没读到的写「没核实」。
+- 没有调用任何真实网关或线上管理接口，没有用 cpa-buddy，没有读真实凭证与密钥，没有读 CPA 的 `auths/` 目录与含密钥的配置。
+
+### H.2 跑过的命令（只读）
+
+| 命令 | 用途与关键输出 |
+|---|---|
+| `rg` 检索 `auth-files/fields`、`PatchAuthFileFields`、`can_edit_priority`、`providerWrites`、`RuntimeOnly` 等 | 定位写通路的全部调用点：只有控制台处理函数、MCP 的 `UpdateCredentialFields`、客户端函数三处 |
+| `node scripts/check-docs.mjs --file docs/delivery/2026-11-27-omc-quota-lending-managed/research-write-path.md` | 0 条（缺路径、退役引用、行号引用、缺文档均为 0） |
+| `docker --version`；`docker images golang`；`docker volume ls` | Docker 29.5.3；有 `golang:1.27.1`、`golang:1.27.1-alpine`；有 `omc-go-mod`、`omc-gocache` 等卷 |
+| `go version`（Git Bash） | `go: command not found` |
+| `node --version`；`pnpm --version` | v24.16.0；11.19.0 |
+| PowerShell `Get-NetTCPConnection -State Listen`，只看 18400 到 18699 与 5173、5180、5181 | 2026-11-27 15:5x：18641、18642、18643、18651、18652、18653、18488、5173 有进程在监听 |
+| `ls` 三份 Q7 旧设计文件 | 三份都在（`strategy-model.md`、`impl-plan-v2.md`、`decide-automation-tier.md`） |
+
+### H.3 主要出处
+
+- Q1：`internal/api/management_auth_file_fields.go`、`internal/api/management_auth_files.go`、`internal/api/management_cpa_facade.go`、`internal/api/management_provider_writes.go`、`internal/api/handler.go`、`internal/api/agent_http.go`、`internal/api/agent_wiring.go`、`internal/api/quota_lending.go`、`internal/auth/session.go`、`internal/cpa/management/client_auth_files.go`、`internal/operations/oauth.go`、`internal/operations/service.go`、`web/src/components/authFiles/AuthFileDetailDrawer.tsx`、`docs/delivery/2026-11-25-omc-quota-lending-revamp/prd.md`、`docs/delivery/2026-11-25-omc-quota-lending-revamp/research-priority.md`。
+- Q6：`scripts/fake-cpa.mjs`、`scripts/acceptance/lending-experience-env.mjs`、`scripts/acceptance/lending-fixtures.mjs`、`scripts/acceptance/auth-files.mjs`、`scripts/browser-acceptance.mjs`、`scripts/check-ui.mjs`、`internal/timezone/timezone.go`、`Dockerfile`、`go.mod`；本机验收记录（Go 容器配方、二进制验收、端口占用）。
+- Q2、Q3、Q4、Q5、Q7：见各自附录的「依据」。
 
 ## 变更范围
 
