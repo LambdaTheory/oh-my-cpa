@@ -109,6 +109,18 @@ describe('the managed status bar', () => {
     expect(container.textContent).not.toContain('OMC 不再动任何一张卡');
   });
 
+  it('leaves out the last-adjustment item before the first adjustment but keeps the next instant', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'running',
+      reason_code: 'joined',
+      last_adjustment: null,
+      next_earliest_ms: NOW + 1_800_000,
+    })] });
+    const { container } = renderBar(pool());
+    await screen.findByText(/下次最早/);
+    expect(container.textContent).not.toContain('最近一次');
+  });
+
   it('says standing by when there is no usable advice', async () => {
     managedMock.mockResolvedValue({ providers: [status({ state: 'idle', reason_code: 'awaiting_next_reading', last_adjustment: null, next_earliest_ms: null })] });
     const { container } = renderBar(pool());
@@ -146,16 +158,43 @@ describe('the managed status bar', () => {
   it('names a half-written batch found at startup', () => {
     managedMock.mockResolvedValue({ providers: [status({ state: 'paused', reason_code: 'restart_unverified' })] });
     renderBar(pool({ managed_state: 'paused', managed_reason_code: 'restart_unverified' }));
-    expect(screen.getByText('上次写到一半时进程停了，先暂停，等人核对')).toBeTruthy();
+    expect(screen.getByText('上次写到一半，请到卡详情核对后再继续')).toBeTruthy();
   });
 
-  it('offers retry and leave after a failed write, with the reason in words', () => {
-    managedMock.mockResolvedValue({ providers: [status({ state: 'failed', reason_code: 'write_failed', last_adjustment: null, next_earliest_ms: null })] });
+  it('reaches the daily limit with the card and how many times it was adjusted today', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'paused',
+      reason_code: 'daily_limit',
+      reason_values: { card_name: 'codex-b.json', daily_count: 3 },
+    })] });
+    renderBar(pool({ managed_state: 'paused', managed_reason_code: 'daily_limit' }));
+    expect(await screen.findByText('codex-b.json 今天已被调节 3 次，到了上限，明天再调')).toBeTruthy();
+  });
+
+  it('offers retry and leave after a definite failed write, naming the card', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'failed',
+      reason_code: 'write_failed',
+      reason_values: { card_name: 'codex-a.json', error_code: 'readback_mismatch' },
+      last_adjustment: null,
+      next_earliest_ms: null,
+    })] });
     renderBar(pool({ managed_state: 'failed', managed_reason_code: 'write_failed' }));
     expect(screen.getByText('已暂停 · 出错')).toBeTruthy();
-    expect(screen.getByText('写入失败，某卡没写进去，读回来还是旧数字；已自动再试 1 次')).toBeTruthy();
+    expect(await screen.findByText('codex-a.json 没写进去，读回来还是旧数字')).toBeTruthy();
     expect(screen.getByRole('button', { name: /重\s*试/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '继续托管' })).toBeNull();
+  });
+
+  it('does not say a write failed when its outcome could not be read', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'failed',
+      reason_code: 'write_failed',
+      reason_values: { card_name: 'codex-a.json', error_code: 'unknown' },
+    })] });
+    const { container } = renderBar(pool({ managed_state: 'failed', managed_reason_code: 'write_failed' }));
+    expect(await screen.findByText('codex-a.json 没读到现在的数字，请到卡详情核对；已自动再试 1 次')).toBeTruthy();
+    expect(container.textContent).not.toContain('没写进去');
   });
 
   it('renders nothing for a pool that is not managed', () => {

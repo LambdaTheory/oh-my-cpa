@@ -11,6 +11,12 @@ function recordName(item: LendingAdjustmentItem): string {
   return item.display_name || item.name || item.auth_index;
 }
 
+const RESULT_KEYS: Record<LendingAdjustmentItem['result'], string> = {
+  success: 'quota.lending.managed.record_applied',
+  uncertain: 'quota.lending.managed.record_uncertain',
+  failure: 'quota.lending.managed.record_failed',
+};
+
 /**
  * The adjustment log behind the status bar's "Records" control.
  *
@@ -30,7 +36,10 @@ export function LendingManagedRecords({ provider }: { provider: string }) {
     initialPageParam: '',
     getNextPageParam: (page) => page.next_cursor || undefined,
   });
-  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+  // This list answers "what did the loop change"; a revert is a separate action read from its own
+  // response, so it stays out even though the endpoint can return it (PRD 6.4, Q-19).
+  const items = (query.data?.pages.flatMap((page) => page.items) ?? [])
+    .filter((item) => item.action === 'write');
 
   if (query.isLoading) {
     return <p className={styles['records-empty']}>{t('common.loading')}</p>;
@@ -72,9 +81,7 @@ export function LendingManagedRecords({ provider }: { provider: string }) {
               {' → '}
               {item.new_priority ?? '—'}
               {' · '}
-              {t(item.result === 'success'
-                ? 'quota.lending.managed.record_applied'
-                : 'quota.lending.managed.record_failed')}
+              {t(RESULT_KEYS[item.result])}
             </span>
             <span className={styles['record-reason']}>
               {item.reason

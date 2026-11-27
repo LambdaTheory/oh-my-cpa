@@ -170,6 +170,25 @@ test('a reason code is named in words, with reason_values carrying the numbers',
   assert.equal(managedReasonText('master_switch_off', '', undefined, false, t), 'quota.lending.managed.reason.master_switch_off');
   assert.equal(managedReasonText('master_switch_off', '', undefined, true, t), 'quota.lending.managed.reason.master_switch_off_was');
   assert.equal(managedReasonText('restart_unverified', '', undefined, true, t), 'quota.lending.managed.reason.restart_unverified');
+  assert.equal(
+    managedReasonText('daily_limit', '', { card_name: 'codex-b.json', daily_count: 3 }, true, t),
+    'quota.lending.managed.reason.daily_limit_card(name=codex-b.json,count=3)',
+  );
+  assert.equal(
+    managedReasonText('daily_limit', '', { card_name: 'codex-b.json' }, true, t),
+    'quota.lending.managed.reason.daily_limit',
+    'a payload without the count keeps the generic sentence instead of inventing 3',
+  );
+  assert.equal(
+    managedReasonText('write_failed', '', { card_name: 'codex-a.json', error_code: 'readback_mismatch' }, true, t),
+    'quota.lending.managed.reason.write_failed_card(name=codex-a.json)',
+  );
+  assert.equal(
+    managedReasonText('write_failed', '', { card_name: 'codex-a.json', error_code: 'unknown' }, true, t),
+    'quota.lending.managed.reason.write_failed_uncertain(name=codex-a.json)',
+    'an unreadable outcome is not worded as a failed write',
+  );
+  assert.equal(managedReasonText('write_failed', '', undefined, true, t), 'quota.lending.managed.reason.write_failed');
   assert.equal(managedReasonText('a_new_code', 'backend sentence', undefined, true, t), 'backend sentence');
   assert.equal(managedReasonText(undefined, undefined, undefined, true, t), undefined);
 });

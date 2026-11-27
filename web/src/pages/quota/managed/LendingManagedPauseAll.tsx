@@ -4,24 +4,26 @@ import { apiErrorCode } from '../../../api/client';
 import { pauseAllLendingManaged } from '../../../api/lendingManaged';
 import { useToast } from '../../../components/feedback';
 import { useT } from '../../../i18n';
-import type { LendingOverview } from '../../../types/quota';
-import { isManagedState, managedErrorText, managedStateOf } from './managedCopy';
+import { managedErrorText } from './managedCopy';
+import { LENDING_MANAGED_QUERY_KEY, useLendingManagedList } from './useLendingManagedList';
 
 /**
  * The page header's emergency stop.
  *
  * It exists only while something is managed - a page with nothing under management has nothing to
  * stop - and it stays available while the web master switch is off, because pausing writes nothing.
+ * It reads the managed list itself so a failed or missing lending payload cannot hide it.
  */
-export function LendingManagedPauseAll({ lending }: { lending?: LendingOverview | null }) {
+export function LendingManagedPauseAll() {
   const t = useT();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const managedQuery = useLendingManagedList();
   const mutation = useMutation({
     mutationFn: pauseAllLendingManaged,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
-      void queryClient.invalidateQueries({ queryKey: ['lending-managed'] });
+      void queryClient.invalidateQueries({ queryKey: LENDING_MANAGED_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ['lending-managed-adjustments'] });
       toast.success(t('quota.lending.managed.action_paused_all'));
     },
@@ -34,7 +36,7 @@ export function LendingManagedPauseAll({ lending }: { lending?: LendingOverview 
       toast.error(t('quota.lending.managed.action_failed'), { error });
     },
   });
-  const hasManaged = Boolean(lending?.pools.some((pool) => isManagedState(managedStateOf(pool))));
+  const hasManaged = (managedQuery.data?.providers.length ?? 0) > 0;
   if (!hasManaged) return null;
   return (
     <Button

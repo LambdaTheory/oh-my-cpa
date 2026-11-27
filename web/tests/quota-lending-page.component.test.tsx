@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../src/api/client';
+import { fetchLendingManaged } from '../src/api/lendingManaged';
 import { I18nProvider } from '../src/i18n';
 import { QuotaLendingPage } from '../src/pages/quota/QuotaLendingPage';
 import { QUOTA_LENDING_BACK_LABEL_KEY, QUOTA_LENDING_PATH } from '../src/types/quotaLendingMount';
@@ -10,6 +11,11 @@ import type { LendingCard, LendingOverview, LendingPool, QuotaOverviewResponse }
 
 vi.mock('../src/api/client', () => ({
   api: { getQuotaOverview: vi.fn() },
+}));
+
+vi.mock('../src/api/lendingManaged', () => ({
+  fetchLendingManaged: vi.fn(),
+  pauseAllLendingManaged: vi.fn(),
 }));
 
 const NOW = Date.parse('2026-11-23T12:00:00Z');
@@ -114,6 +120,7 @@ beforeEach(() => {
   }));
   window.localStorage.setItem('omc-lang', 'en');
   vi.mocked(api.getQuotaOverview).mockResolvedValue(overview(lending()));
+  vi.mocked(fetchLendingManaged).mockResolvedValue({ providers: [] });
 });
 
 describe('quota lending page shell', () => {
@@ -158,5 +165,26 @@ describe('quota lending page shell', () => {
     expect(container.querySelector('[data-lending-view="page"]')).toBeTruthy();
     expect(container.querySelector('[data-lending-absent="true"]')).toBeTruthy();
     expect(container.querySelector('[data-lending-unpooled-section]')).toBeNull();
+  });
+
+  it('keeps the emergency stop when the lending payload is missing but a provider is managed', async () => {
+    vi.mocked(api.getQuotaOverview).mockResolvedValue(overview(null));
+    vi.mocked(fetchLendingManaged).mockResolvedValue({
+      providers: [{
+        provider: 'codex',
+        state: 'running',
+        reason_code: 'joined',
+        reason: '',
+        reason_values: {},
+        since_ms: NOW,
+        last_adjustment: null,
+        next_earliest_ms: null,
+        daily_limit_reached: false,
+      }],
+    });
+    window.history.replaceState({ idx: 0 }, '', '/omc/quota-lending');
+    renderPage();
+    expect(await screen.findByText('Lending advice could not be read')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Pause all' })).toBeTruthy();
   });
 });

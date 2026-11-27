@@ -4,13 +4,18 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiErrorCode } from '../../../api/client';
 import {
   joinLendingManaged,
+  type LendingApplyResponse,
   type LendingManagedJoinResponse,
 } from '../../../api/lendingManaged';
 import { useToast } from '../../../components/feedback';
 import { useIsNarrowViewport } from '../../../hooks/useIsNarrowViewport';
 import { useT, type TFunc } from '../../../i18n';
 import type { LendingPool } from '../../../types/quota';
-import { applyOutcomeKind, type ApplyOutcomeKind } from '../apply/lendingWriteModel';
+import {
+  applyOutcomeKind,
+  hasUnknownCard,
+  isEveryCardInEffect,
+} from '../apply/lendingWriteModel';
 import { WriteResultRows } from '../apply/LendingWriteResult';
 import { collectJoinCards, findJoinCardPool, joinRowText, managedErrorText } from './managedCopy';
 import styles from './LendingManaged.module.css';
@@ -23,15 +28,34 @@ interface LendingManagedJoinDialogProps {
 }
 
 /**
- * A pool's outcome in the four categories the manual apply dialog names (AC-33, 6.3), worded with
- * that dialog's own copy so one write reads the same whichever surface started it.
+ * A pool's outcome in the five categories the manual apply dialog names (AC-33, 6.3), worded with
+ * that dialog's own copy so one write reads the same whichever surface started it - including the
+ * uncertain batch, which must not be called a failure.
  */
-function applyResultTitle(kind: ApplyOutcomeKind, counts: { applied: number }, t: TFunc): string {
+function applyResultTitle(entry: LendingApplyResponse, t: TFunc): string {
+  const kind = applyOutcomeKind(entry);
   if (kind === 'success') return t('quota.lending.apply.result.success_title');
+  if (kind === 'unknown' || (kind === 'needs_review' && hasUnknownCard(entry))) {
+    return entry.counts.applied > 0
+      ? t('quota.lending.apply.result.unknown_title', {
+        written: entry.counts.applied,
+        next: entry.counts.applied + 1,
+      })
+      : t('quota.lending.apply.result.unknown_title_first');
+  }
+  if (kind === 'needs_review') {
+    return isEveryCardInEffect(entry)
+      ? t('quota.lending.apply.result.success_title')
+      : t('quota.lending.apply.result.partial_title', {
+        written: entry.counts.applied,
+        next: entry.counts.applied + 1,
+      });
+  }
+  if (kind === 'interrupted') return t('quota.lending.apply.result.interrupted_title');
   if (kind === 'partial') {
     return t('quota.lending.apply.result.partial_title', {
-      written: counts.applied,
-      next: counts.applied + 1,
+      written: entry.counts.applied,
+      next: entry.counts.applied + 1,
     });
   }
   if (kind === 'skipped') return t('quota.lending.apply.result.skipped_title');
@@ -181,7 +205,7 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
                 >
                   <p className={styles['join-heading']}>{pool?.plan_label ?? entry.pool_id}</p>
                   <p className={styles['result-head']} data-lending-managed-result-title={kind}>
-                    {applyResultTitle(kind, entry.counts, t)}
+                    {applyResultTitle(entry, t)}
                   </p>
                   <WriteResultRows cards={entry.cards} t={t} flow="apply" />
                 </section>

@@ -1,10 +1,9 @@
 import React from 'react';
 import { Button } from 'antd';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiErrorCode } from '../../../api/client';
 import {
   exitLendingManaged,
-  fetchLendingManaged,
   pauseLendingManaged,
   resumeLendingManaged,
   type LendingManagedStatus,
@@ -26,6 +25,7 @@ import {
 } from './managedCopy';
 import { LendingManagedExitDialog } from './LendingManagedExitDialog';
 import { LendingManagedRecords } from './LendingManagedRecords';
+import { LENDING_MANAGED_QUERY_KEY, useLendingManagedList } from './useLendingManagedList';
 import styles from './LendingManaged.module.css';
 
 interface LendingManagedStatusBarProps {
@@ -68,12 +68,7 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
   const [isRecordsOpen, setIsRecordsOpen] = React.useState(false);
   const [isExitOpen, setIsExitOpen] = React.useState(false);
   const [revertBatchId, setRevertBatchId] = React.useState<string | null>(null);
-  const managedQuery = useQuery({
-    queryKey: ['lending-managed'],
-    queryFn: fetchLendingManaged,
-    staleTime: 15_000,
-    refetchInterval: 60_000,
-  });
+  const managedQuery = useLendingManagedList();
   const status: LendingManagedStatus | undefined = managedQuery.data?.providers
     .find((entry) => entry.provider === pool.provider);
   // The managed list is per provider, the pool carries the same state; preferring the list keeps
@@ -89,7 +84,7 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
     },
     onSuccess: (_response, action) => {
       void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
-      void queryClient.invalidateQueries({ queryKey: ['lending-managed'] });
+      void queryClient.invalidateQueries({ queryKey: LENDING_MANAGED_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ['lending-managed-adjustments', pool.provider] });
       toast.success(t(ACTION_SUCCESS_KEYS[action]));
       if (action === 'exit') setIsExitOpen(false);
@@ -99,7 +94,7 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
       if (code === 'lending_disabled' || code === 'lending_not_managed') {
         toast.warning(managedErrorText(code, t) ?? t('quota.lending.managed.action_failed'));
         void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
-        void queryClient.invalidateQueries({ queryKey: ['lending-managed'] });
+        void queryClient.invalidateQueries({ queryKey: LENDING_MANAGED_QUERY_KEY });
         return;
       }
       const text = managedErrorText(code, t);
@@ -117,6 +112,8 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
   const reasonText = isHaltedState(state)
     ? managedReasonText(reasonCode, status?.reason, status?.reason_values, writeEnabled, t)
     : undefined;
+  // The newest reading is the bar's answer to "what did it last change". Before the first
+  // adjustment there is no such answer, and an empty "Last: none" row would be noise (PRD 6.4).
   const lastText = last
     ? t('quota.lending.managed.last', {
       time: formatShortDateTime(last.occurred_at_ms),
@@ -126,7 +123,7 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
         newPriority: card.new_priority,
       }, t)).join(t('quota.lending.list_separator')),
     })
-    : t('quota.lending.managed.last_none');
+    : null;
 
   return (
     <section className={styles.bar} data-lending-managed-bar={state} data-lending-managed-provider={pool.provider}>
@@ -137,10 +134,10 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
         <span className={styles['bar-summary']}>
           {state === 'idle' ? t('quota.lending.managed.idle_note') : (
             <>
-              {state === 'running' && <span className={styles.moves}>{lastText}</span>}
+              {state === 'running' && lastText && <span className={styles.moves}>{lastText}</span>}
               {state === 'running' && status?.next_earliest_ms != null && (
                 <span>
-                  {' · '}
+                  {lastText ? ' · ' : null}
                   {t('quota.lending.managed.next_earliest', { time: formatShortDateTime(status.next_earliest_ms) })}
                 </span>
               )}
@@ -222,7 +219,7 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
           onClose={() => setRevertBatchId(null)}
           onReverted={() => {
             void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
-            void queryClient.invalidateQueries({ queryKey: ['lending-managed'] });
+            void queryClient.invalidateQueries({ queryKey: LENDING_MANAGED_QUERY_KEY });
           }}
         />
       )}

@@ -14,7 +14,8 @@ import { mergeApplyIntoOverview, mergeRevertIntoOverview } from './apply/lending
 import { LendingManagedJoinButton } from './managed/LendingManagedJoinButton';
 import { LendingManagedPauseAll } from './managed/LendingManagedPauseAll';
 import { LendingManagedStatusBar } from './managed/LendingManagedStatusBar';
-import { isManagedState, managedStateOf, providerPools } from './managed/managedCopy';
+import { providerPools } from './managed/managedCopy';
+import { useLendingManagedList } from './managed/useLendingManagedList';
 import type { LendingWriteResponse } from '../../api/lendingWrite';
 import type { LendingOverview, QuotaOverviewResponse } from '../../types/quota';
 import { QUOTA_LENDING_BACK_LABEL_KEY, hasPreviousHistoryEntry } from '../../types/quotaLendingMount';
@@ -48,7 +49,10 @@ export const QuotaLendingPage: React.FC<{ headerExtra?: React.ReactNode }> = ({ 
     [key],
   );
   const lending = quotaQuery.data?.lending;
-  const hasManaged = Boolean(lending?.pools.some((pool) => isManagedState(managedStateOf(pool))));
+  // "Pause all" is the page's only emergency stop: it must exist even when the lending payload
+  // failed or is missing, so its presence comes from the managed list and not from `lending`.
+  const managedQuery = useLendingManagedList();
+  const hasManaged = (managedQuery.data?.providers.length ?? 0) > 0;
   const patchLending = (merge: (old: LendingOverview | null | undefined) => LendingOverview | null | undefined) => {
     queryClient.setQueryData<QuotaOverviewResponse>(['management-quota'], (old) => (
       old ? { ...old, lending: merge(old.lending) } : old
@@ -67,7 +71,7 @@ export const QuotaLendingPage: React.FC<{ headerExtra?: React.ReactNode }> = ({ 
               </Button>
             )}
             {headerExtra}
-            <LendingManagedPauseAll lending={lending} />
+            <LendingManagedPauseAll />
           </>
         ) : undefined}
       />

@@ -93,6 +93,21 @@ describe('the managed adjustment records', () => {
     expect(screen.queryByRole('button', { name: '看更早的' })).toBeNull();
   });
 
+  it('lists writes only and says an uncertain attempt is uncertain', async () => {
+    fetchMock.mockResolvedValue(page([
+      item({ id: 1, result: 'uncertain', new_priority: null, error_code: 'timeout' }),
+      item({ id: 2, action: 'revert' }),
+      item({ id: 3, result: 'failure' }),
+    ]));
+    const { container } = renderRecords();
+    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(2));
+    const rows = [...container.querySelectorAll('[data-lending-managed-record]')];
+    expect(rows.map((row) => row.getAttribute('data-lending-managed-record'))).toEqual(['1', '3']);
+    expect(rows[0].textContent).toContain('结果不确定');
+    expect(rows[0].textContent).not.toContain('没写进去');
+    expect(rows[1].textContent).toContain('没写进去');
+  });
+
   it('states an empty log instead of an empty box', async () => {
     fetchMock.mockResolvedValue(page([]));
     renderRecords();

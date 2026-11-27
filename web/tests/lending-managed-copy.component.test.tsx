@@ -91,7 +91,8 @@ beforeEach(() => {
 describe('managed copy with the real catalog', () => {
   it('states a managed provider that has never adjusted without leaving a placeholder', async () => {
     const { container } = wrap(<LendingManagedStatusBar pool={pool()} writeEnabled />);
-    await screen.findByText('最近一次：还没有调节过');
+    await waitFor(() => expect(statusMock).toHaveBeenCalled());
+    expect(container.textContent).not.toContain('最近一次');
     expect(container.textContent).not.toContain('{');
   });
 

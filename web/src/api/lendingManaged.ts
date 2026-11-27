@@ -1,4 +1,9 @@
 import { requestResponse } from './client';
+import type {
+  LendingWriteCardResult,
+  LendingWriteCardStatus,
+  LendingWriteResponse,
+} from './lendingWrite';
 import type { LendingManagedState } from '../types/quota';
 
 /**
@@ -73,44 +78,13 @@ export interface LendingManagedJoinRequest {
   cards: LendingManagedCardRequest[];
 }
 
-export type LendingApplyCardStatus =
-  | 'applied'
-  | 'skipped_changed'
-  | 'skipped_advice_changed'
-  | 'skipped_not_eligible'
-  | 'refused'
-  | 'readback_mismatch'
-  | 'record_failed'
-  | 'not_attempted';
-
-export interface LendingApplyCardResult {
-  auth_index: string;
-  name: string;
-  status: LendingApplyCardStatus;
-  old_priority: number | null;
-  target_priority: number;
-  new_priority: number | null;
-  error_code: string;
-  message: string;
-}
-
-export interface LendingApplyResponse {
-  batch_id: string;
-  pool_id: string;
-  provider: string;
-  source: 'manual' | 'auto';
-  result: 'success' | 'partial' | 'nothing_written';
-  reason_code?: string;
-  counts: {
-    requested: number;
-    applied: number;
-    failed: number;
-    skipped: number;
-    not_attempted: number;
-  };
-  cards: LendingApplyCardResult[];
-  revert?: { available: boolean; batch_id: string; expires_at_ms: number } | null;
-}
+/**
+ * Contract 5.3 says a join's `applies[]` entry has the batch-response shape from 2.2, so this is
+ * that one type rather than a copy that can drift when a result class is added.
+ */
+export type LendingApplyCardStatus = LendingWriteCardStatus;
+export type LendingApplyCardResult = LendingWriteCardResult;
+export type LendingApplyResponse = LendingWriteResponse;
 
 export interface LendingManagedJoinResponse {
   managed: LendingManagedStatus;
@@ -139,7 +113,7 @@ export interface LendingAdjustmentItem {
   old_priority: number | null;
   new_priority: number | null;
   reason: string;
-  result: 'success' | 'failure';
+  result: 'success' | 'failure' | 'uncertain';
   error_code: string;
   batch_id: string;
 }

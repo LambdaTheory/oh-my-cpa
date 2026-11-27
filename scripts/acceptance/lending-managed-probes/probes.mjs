@@ -55,16 +55,27 @@ export function managedStateScenario(state) {
           && (await bar.getByRole('button', { name: 'Leave managed mode' }).count()) === 1);
       await bar.getByRole('button', { name: 'Records' }).click();
       const rows = page.locator('[data-lending-managed-record]');
-      await until(async () => (await rows.count()) === 2, { label: 'the adjustment records to load' });
+      await until(async () => (await rows.count()) === 3, { label: 'the adjustment records to load' });
       const first = (await rows.first().innerText()).replace(/\s+/g, ' ');
       check('the newest adjustment is read first, with its source, move and reason',
         /automatic/i.test(first) && first.includes('10 → -10') && first.includes('Applied')
           && first.includes('a card refilled and the order flipped'), first);
+      check('the log lists writes only, and a timed-out write reads as uncertain',
+        (await rows.count()) === 3
+          && (await rows.nth(2).getAttribute('data-lending-managed-record')) === '3'
+          && /Uncertain: could not read the current number/.test(await rows.nth(2).innerText()));
       check('the log links to the operation audit',
         (await bar.getByRole('link', { name: 'See everything in the operation audit' }).getAttribute('href') ?? '').endsWith('/audit'));
       await bar.getByRole('button', { name: 'Pause' }).click();
       await until(() => clock.writes.includes('pause'), { label: 'the pause request' });
       check('pausing is one request for the provider', clock.writes.filter((entry) => entry === 'pause').length === 1);
+      clock.managedOverrides = { last_adjustment: null };
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator('[data-lending-view="page"]').waitFor({ state: 'visible', timeout: 20_000 });
+      const withoutLast = await stateBars(page, 'running').first().innerText();
+      check('running without an adjustment omits that item but keeps the next instant',
+        !/Last:/.test(withoutLast) && /No earlier than/.test(withoutLast), withoutLast);
+      clock.managedOverrides = {};
     } else if (state === 'idle') {
       check('idle: the bar says there is no usable advice', /No usable advice right now/.test(text), text);
       check('idle: pausing is still offered', (await bar.getByRole('button', { name: 'Pause' }).count()) === 1);
@@ -77,15 +88,43 @@ export function managedStateScenario(state) {
           && await bar.getByRole('button', { name: 'Leave managed mode' }).isEnabled());
       await bar.getByRole('button', { name: 'Resume' }).click();
       await until(() => clock.writes.includes('resume'), { label: 'the resume request' });
+      clock.managedOverrides = {
+        reason_code: 'daily_limit',
+        reason_values: { card_name: 'codex-b.json', daily_count: 3 },
+      };
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator('[data-lending-managed-bar="paused"]').waitFor({ timeout: 20_000 });
+      const daily = await page.locator('[data-lending-managed-bar="paused"]').first().innerText();
+      check('paused at the daily limit names the card and how many times today',
+        /codex-b\.json was adjusted 3 times today, which is the limit; adjust it again tomorrow/.test(daily), daily);
+      clock.managedOverrides = { reason_code: 'restart_unverified' };
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator('[data-lending-managed-bar="paused"]').waitFor({ timeout: 20_000 });
+      const restarted = await page.locator('[data-lending-managed-bar="paused"]').first().innerText();
+      check('a batch interrupted by a restart asks for a check before continuing',
+        /The last write stopped partway; check the credential detail before continuing/.test(restarted), restarted);
+      clock.managedOverrides = {};
     } else {
-      check('failed: the bar states the failed write and the automatic retry',
-        /The write failed/.test(text) && /retried once automatically/.test(text), text);
+      check('failed: the bar names the card that still reads the old number',
+        /codex-a\.json did not take the new number and still reads the old one/.test(text), text);
       check('failed: retry and leave are offered, resume is not',
         (await bar.getByRole('button', { name: 'Retry' }).count()) === 1
           && (await bar.getByRole('button', { name: 'Resume' }).count()) === 0
           && (await bar.getByRole('button', { name: 'Leave managed mode' }).count()) === 1);
       await bar.getByRole('button', { name: 'Retry' }).click();
       await until(() => clock.writes.includes('resume'), { label: 'the retry request' });
+      clock.managedOverrides = {
+        reason_code: 'write_failed',
+        reason_values: { card_name: 'codex-a.json', error_code: 'unknown' },
+      };
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator('[data-lending-managed-bar="failed"]').waitFor({ timeout: 20_000 });
+      const uncertain = await page.locator('[data-lending-managed-bar="failed"]').first().innerText();
+      check('an unreadable outcome is never worded as a failed write',
+        /Could not read the current number of codex-a\.json/.test(uncertain)
+          && /retried once automatically/.test(uncertain)
+          && !/did not take the new number/.test(uncertain), uncertain);
+      clock.managedOverrides = {};
     }
 
     // Leaving is confirmed, and the confirmation can be closed from the keyboard.
@@ -140,12 +179,17 @@ export function managedEntryScenario() {
       (await entry.getAttribute('data-lending-entry-managed')) === null
         && !(await entry.innerText()).includes('Managed'), await entry.innerText());
 
+    clock.state = 'running';
     clock.lendingMode = 'null';
     await page.goto(`${base}/oauth-management`, { waitUntil: 'domcontentloaded' });
     await page.locator('.terminal-page-head').first().waitFor({ timeout: 20_000 });
     check('a missing lending body leaves no entry and no bar',
       (await page.locator('[data-lending-entry]').count()) === 0
         && (await page.locator('[data-lending-managed-bar]').count()) === 0);
+    await page.goto(`${base}/quota-lending`, { waitUntil: 'domcontentloaded' });
+    await page.locator('[data-lending-view="page"]').waitFor({ state: 'visible', timeout: 20_000 });
+    check('the emergency stop survives a missing lending body',
+      (await page.locator('[data-lending-managed-pause-all]').count()) === 1);
   };
   return { clock, run };
 }
@@ -186,9 +230,23 @@ export function managedSettingsScenario() {
     await page.locator('.omc-settings-page').waitFor({ state: 'visible', timeout: 20_000 });
     const forced = page.locator('.settings-toggle-row').filter({ hasText: 'Apply recommendations and managed mode' });
     await until(async () => (await forced.innerText()).includes('Disabled by deployment settings'), { label: 'the deployment force-off to be named' });
-    check('a deployment force-off disables the switch and says why',
+    const forcedLevel = page.locator('.settings-toggle-row').filter({ hasText: 'Feishu notifications for managed mode' });
+    check('a deployment force-off greys out both rows and says why on each',
       await forced.getByRole('switch').isDisabled()
-        && (await forced.innerText()).includes('Disabled by deployment settings'));
+        && (await forced.innerText()).includes('Disabled by deployment settings')
+        && await forcedLevel.locator('input[type="radio"]').first().isDisabled()
+        && (await forcedLevel.innerText()).includes('Disabled by deployment settings'));
+
+    clock.settings = { ...clock.settings, enabled: true, enabled_source: 'env_force_on', web_enabled: false };
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('.omc-settings-page').waitFor({ state: 'visible', timeout: 20_000 });
+    const forcedOn = page.locator('.settings-toggle-row').filter({ hasText: 'Apply recommendations and managed mode' });
+    await until(async () => (await forcedOn.innerText()).includes('Enabled by deployment settings'), { label: 'the deployment force-on to be named' });
+    const forcedOnLevel = page.locator('.settings-toggle-row').filter({ hasText: 'Feishu notifications for managed mode' });
+    check('a deployment force-on greys out only the switch, and the level stays editable',
+      await forcedOn.getByRole('switch').isDisabled()
+        && (await forcedOn.innerText()).includes('Enabled by deployment settings')
+        && !(await forcedOnLevel.locator('input[type="radio"]').first().isDisabled()));
   };
   return { clock, run };
 }
@@ -236,7 +294,7 @@ export function managedNarrowScenario() {
 
     await page.getByRole('button', { name: 'Records' }).click();
     const rows = page.locator('[data-lending-managed-record]');
-    await until(async () => (await rows.count()) === 2, { label: 'the records to load' });
+    await until(async () => (await rows.count()) === 3, { label: 'the records to load' });
     const stacked = await rows.first().evaluate((row) => {
       const tops = [...row.children].map((child) => Math.round(child.getBoundingClientRect().top));
       return tops.length === 3 && tops[0] < tops[1] && tops[1] < tops[2];

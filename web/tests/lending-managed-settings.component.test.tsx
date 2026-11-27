@@ -75,20 +75,25 @@ describe('the managed-lending settings group', () => {
     expect(saveMock.mock.calls[0][0]).toEqual({ enabled: false, notification_level: 'pause_failure' });
   });
 
-  it('cannot be turned on when the deployment forced it off, and says why', async () => {
+  it('greys out both rows when the deployment forced it off, and says why on each', async () => {
     fetchMock.mockResolvedValue(settings({ enabled_source: 'env_force_off' }));
     renderGroup();
     const toggle = await screen.findByRole('switch') as HTMLButtonElement;
-    await screen.findByText('已被部署设置关闭');
+    expect(await screen.findAllByText('已被部署设置关闭')).toHaveLength(2);
     expect(toggle.disabled).toBe(true);
+    const level = screen.getByRole('radio', { name: '只在暂停或出错时发' }) as HTMLInputElement;
+    expect(level.disabled).toBe(true);
   });
 
-  it('shows the web-saved value while a deployment forces the feature on', async () => {
+  it('greys out the switch while a deployment forces the feature on, leaving the level editable', async () => {
     fetchMock.mockResolvedValue(settings({ enabled: true, enabled_source: 'env_force_on', web_enabled: false }));
     renderGroup();
     const toggle = await screen.findByRole('switch') as HTMLButtonElement;
     await waitFor(() => expect(toggle.disabled).toBe(true));
+    expect(await screen.findByText('已被部署设置开启')).toBeTruthy();
     expect(toggle.getAttribute('aria-checked')).toBe('false');
+    const level = screen.getByRole('radio', { name: '只在暂停或出错时发' }) as HTMLInputElement;
+    expect(level.disabled).toBe(false);
   });
 
   it('names a deployment force-off when a save is refused', async () => {
@@ -99,6 +104,16 @@ describe('the managed-lending settings group', () => {
     await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(toggle);
     expect(await screen.findByText('部署设置已强关，网页改不了')).toBeTruthy();
+  });
+
+  it('saves the stored web switch value when only the level changes under a force-on', async () => {
+    fetchMock.mockResolvedValue(settings({ enabled: true, enabled_source: 'env_force_on', web_enabled: false }));
+    renderGroup();
+    const level = await screen.findByRole('radio', { name: '只在暂停或出错时发' }) as HTMLInputElement;
+    await waitFor(() => expect(level.disabled).toBe(false));
+    fireEvent.click(screen.getByText('只在暂停或出错时发'));
+    await waitFor(() => expect(saveMock).toHaveBeenCalled());
+    expect(saveMock.mock.calls[0][0]).toEqual({ enabled: false, notification_level: 'pause_failure' });
   });
 
   it('states a failed read and offers a retry', async () => {

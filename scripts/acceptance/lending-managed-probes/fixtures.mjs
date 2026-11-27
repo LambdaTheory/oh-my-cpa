@@ -27,13 +27,13 @@ export const STATE_REASON = {
  * sentence; `idle` has neither an adjustment nor a next instant, which is what makes the bar say
  * "standing by" instead of keeping a stale promise.
  */
-export function managedStatus(state, now = Date.now()) {
+export function managedStatus(state, now = Date.now(), overrides = {}) {
   const base = {
     provider: MANAGED_PROVIDER,
     state,
-    reason_code: STATE_REASON[state] ?? '',
-    reason: '',
-    reason_values: {},
+    reason_code: overrides.reason_code ?? STATE_REASON[state] ?? '',
+    reason: overrides.reason ?? '',
+    reason_values: overrides.reason_values ?? {},
     since_ms: now - 2 * HOUR,
     last_adjustment: null,
     next_earliest_ms: null,
@@ -42,27 +42,29 @@ export function managedStatus(state, now = Date.now()) {
   if (state === 'running') {
     return {
       ...base,
-      last_adjustment: {
-        occurred_at_ms: now - HOUR,
-        batch_id: 'probe-batch-1',
-        source: 'auto',
-        reason: 'The recommended order changed',
-        cards: [
-          { name: 'codex-a.json', old_priority: 0, new_priority: 10 },
-          { name: 'codex-b.json', old_priority: 10, new_priority: 20 },
-        ],
-      },
-      next_earliest_ms: now + HOUR / 2,
+      last_adjustment: overrides.last_adjustment === undefined
+        ? {
+          occurred_at_ms: now - HOUR,
+          batch_id: 'probe-batch-1',
+          source: 'auto',
+          reason: 'The recommended order changed',
+          cards: [
+            { name: 'codex-a.json', old_priority: 0, new_priority: 10 },
+            { name: 'codex-b.json', old_priority: 10, new_priority: 20 },
+          ],
+        }
+        : overrides.last_adjustment,
+      next_earliest_ms: overrides.next_earliest_ms ?? now + HOUR / 2,
     };
   }
-  if (state === 'paused') {
+  if (state === 'paused' && overrides.reason_code === undefined) {
     return {
       ...base,
       reason_values: { card_name: 'codex-b.json', current_priority: 10, last_set_priority: 20 },
     };
   }
-  if (state === 'failed') {
-    return { ...base, reason_values: { error_code: 'readback_mismatch' } };
+  if (state === 'failed' && overrides.reason_code === undefined) {
+    return { ...base, reason_values: { card_name: 'codex-a.json', error_code: 'readback_mismatch' } };
   }
   return base;
 }
@@ -98,7 +100,7 @@ export function managedOverview(state, { now = Date.now(), poolCount = 2, writeE
     managed_eligible: true,
   };
   const pools = poolCount === 1 ? [first] : [first, secondPool(first)];
-  return { ...base, write_enabled: writeEnabled, managed_enabled: true, pools };
+  return { ...base, write_enabled: writeEnabled, pools };
 }
 
 export function managedAdjustments(now = Date.now()) {
@@ -140,6 +142,42 @@ export function managedAdjustments(now = Date.now()) {
         error_code: 'readback_mismatch',
         batch_id: 'probe-batch-1',
       },
+      {
+        id: 3,
+        occurred_at_ms: now - 4 * HOUR,
+        completed_at_ms: now - 4 * HOUR + 30_000,
+        source: 'auto',
+        action: 'write',
+        pool_id: 'codex:pro',
+        provider: MANAGED_PROVIDER,
+        auth_index: 'auth-03',
+        name: 'codex-c.json',
+        display_name: 'credential-03',
+        old_priority: -10,
+        new_priority: null,
+        reason: 'the write timed out and the read-back did not finish',
+        result: 'uncertain',
+        error_code: 'timeout',
+        batch_id: 'probe-batch-3',
+      },
+      {
+        id: 4,
+        occurred_at_ms: now - 5 * HOUR,
+        completed_at_ms: now - 5 * HOUR + 2_000,
+        source: 'manual',
+        action: 'revert',
+        pool_id: 'codex:pro',
+        provider: MANAGED_PROVIDER,
+        auth_index: 'auth-04',
+        name: 'codex-d.json',
+        display_name: 'credential-04',
+        old_priority: 10,
+        new_priority: 0,
+        reason: 'undone from the revert bar',
+        result: 'success',
+        error_code: '',
+        batch_id: 'probe-batch-4',
+      },
     ],
     next_cursor: '',
   };
@@ -153,6 +191,7 @@ export function createManagedClock(state = 'running') {
     writeEnabled: true,
     lendingMode: 'lending',
     settings: { enabled: false, enabled_source: 'web', web_enabled: false, notification_level: 'all' },
+    managedOverrides: {},
     saveBodies: [],
     writes: [],
   };
@@ -182,7 +221,11 @@ export function managedFixtures(clock) {
     ],
     [
       (url, method) => method === 'GET' && url.pathname.endsWith('/management/quota/lending/managed'),
-      () => ({ providers: clock.state === 'not_managed' ? [] : [managedStatus(clock.state, now)] }),
+      () => ({
+        providers: clock.state === 'not_managed'
+          ? []
+          : [managedStatus(clock.state, now, clock.managedOverrides)],
+      }),
     ],
     [
       (url, method) => method === 'GET' && url.pathname.endsWith('/management/quota/lending/adjustments'),

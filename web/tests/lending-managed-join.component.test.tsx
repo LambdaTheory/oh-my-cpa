@@ -227,4 +227,30 @@ describe('the join-managed control', () => {
     expect(screen.getByText('codex · Plus')).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('shows a fifth, uncertain class when the configure-first outcome could not be read', async () => {
+    const value = pool();
+    joinMock.mockResolvedValue({
+      managed: { provider: 'codex', state: 'not_managed' },
+      applies: [apply({
+        result: 'nothing_written',
+        counts: { requested: 1, applied: 0, failed: 0, skipped: 0, not_attempted: 1 },
+        cards: [{
+          auth_index: 'a1',
+          name: 'codex-a.json',
+          status: 'unknown',
+          old_priority: 0,
+          target_priority: 10,
+          new_priority: null,
+          error_code: 'unknown',
+          message: '',
+        }],
+      })],
+    } as unknown as LendingManagedJoinResponse);
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    expect(await screen.findByText('第 1 张结果不确定')).toBeTruthy();
+    expect(screen.getByText(/结果不确定\s*没读到现在的数字，请到卡详情核对/)).toBeTruthy();
+    expect(screen.queryByText('没写成功，没有改动任何卡')).toBeNull();
+  });
 });

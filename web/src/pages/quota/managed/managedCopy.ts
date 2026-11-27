@@ -61,6 +61,19 @@ const MANAGED_ERROR_KEYS: Record<string, string> = {
   lending_batch_busy: 'quota.lending.managed.write_busy',
 };
 
+/**
+ * Error codes where the write's outcome could not be read back: whether the number landed is
+ * unknown. Every other failure is definite (CPA refused, or the read showed the old number), and
+ * the two classes must not share a sentence (PRD Q-21).
+ */
+const UNCERTAIN_WRITE_ERROR_CODES = new Set([
+  'unknown',
+  'uncertain',
+  'timeout',
+  'readback_unreadable',
+  'read_failed',
+]);
+
 export function managedErrorText(code: string, t: TFunc): string | null {
   const key = MANAGED_ERROR_KEYS[code];
   return key ? t(key) : null;
@@ -111,6 +124,17 @@ export function managedReasonText(
       current: lendingPriorityText(values.current_priority),
       last: lendingPriorityText(values.last_set_priority),
     });
+  }
+  if (reasonCode === 'daily_limit' && values?.card_name != null && values.daily_count != null) {
+    return t('quota.lending.managed.reason.daily_limit_card', {
+      name: values.card_name,
+      count: values.daily_count,
+    });
+  }
+  if (reasonCode === 'write_failed' && values?.card_name != null) {
+    return UNCERTAIN_WRITE_ERROR_CODES.has(values.error_code ?? '')
+      ? t('quota.lending.managed.reason.write_failed_uncertain', { name: values.card_name })
+      : t('quota.lending.managed.reason.write_failed_card', { name: values.card_name });
   }
   const key = reasonCode ? MANAGED_REASON_KEYS[reasonCode] : undefined;
   if (key) {

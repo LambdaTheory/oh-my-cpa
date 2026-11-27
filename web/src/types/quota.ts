@@ -404,8 +404,6 @@ export interface LendingOverview {
    * not forced it off. Absent on a payload from before the feature, which must show neither.
    */
   write_enabled?: boolean;
-  /** The deployment allows managed hosting at all; absent means no. */
-  managed_enabled?: boolean;
   pools: LendingPool[];
   unpooled_count: number;
   unpooled: LendingUnpooled[];
@@ -415,7 +413,6 @@ export interface LendingDetail {
   generated_at_ms: number;
   /** Same meaning as on the overview: the drawer never writes, but shares the payload. */
   write_enabled?: boolean;
-  managed_enabled?: boolean;
   pool: LendingPool | null;
   unpooled_reason_codes: string[];
 }

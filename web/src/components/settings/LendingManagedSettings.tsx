@@ -80,6 +80,11 @@ export const LendingManagedSettingsGroup: React.FC = () => {
   // The switch's own position is the web-saved value: with a deployment force-on, `enabled` is
   // true while `web_enabled` keeps what the operator last saved here.
   const isWebOn = settings ? (settings.web_enabled ?? settings.enabled) === true : false;
+  // A deployment value overrides the web switch in both directions. Its sentence goes on every row
+  // it freezes: force-off also refuses the notification level, force-on leaves that row editable.
+  const forcedLabel = isForcedOff
+    ? t('omc.lending_forced_off')
+    : isForcedOn ? t('omc.lending_forced_on') : null;
 
   return (
     <div className="settings-group omc-settings-group">
@@ -99,7 +104,14 @@ export const LendingManagedSettingsGroup: React.FC = () => {
               }}
               aria-label={t('omc.lending_enabled')}
             />
-            {isForcedOff && <Tag data-lending-forced-off="true">{t('omc.lending_forced_off')}</Tag>}
+            {forcedLabel && (
+              <Tag
+                data-lending-forced-off={isForcedOff ? 'true' : undefined}
+                data-lending-forced-on={isForcedOn ? 'true' : undefined}
+              >
+                {forcedLabel}
+              </Tag>
+            )}
           </Space>
         )}
       />
@@ -108,20 +120,24 @@ export const LendingManagedSettingsGroup: React.FC = () => {
         control={(
           <Segmented
             value={settings?.notification_level ?? 'all'}
-            disabled={isLoading || isWriting}
+            disabled={isLoading || isWriting || isForcedOff}
             options={[
               { value: 'all', label: t('omc.lending_notification_all') },
               { value: 'pause_failure', label: t('omc.lending_notification_pause_failure') },
             ]}
             onChange={(next) => {
               if (!settings) return;
-              save({ enabled: settings.enabled, notification_level: next as LendingManagedNotificationLevel });
+              // A deployment force-on makes `enabled` true without the operator ever flipping the
+              // web switch; the level must save the web value, or it would silently turn the
+              // stored switch on (contract 5.4 keeps the two apart).
+              save({ enabled: isWebOn, notification_level: next as LendingManagedNotificationLevel });
             }}
             aria-label={t('omc.lending_notification')}
             vertical={isNarrow}
             block={isNarrow}
           />
         )}
+        description={isForcedOff ? t('omc.lending_forced_off') : undefined}
       />
     </div>
   );
