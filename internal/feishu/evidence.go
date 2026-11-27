@@ -210,6 +210,9 @@ func (s *Service) revalidateNewNotifications(state *State, resolved Resolved, re
 }
 
 func notificationHasContent(notification Notification) bool {
+	if len(notification.Lending) > 0 {
+		return true
+	}
 	if notification.Kind == KindQuery || notification.Kind == KindMorning || notification.Kind == KindSummary {
 		return true
 	}
