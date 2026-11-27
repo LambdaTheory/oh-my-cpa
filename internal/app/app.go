@@ -23,6 +23,8 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/demo"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/feishu"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/lending"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/managed"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/ollama"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/release"
@@ -57,6 +59,9 @@ type App struct {
 	// automation runs account-level auto-management (weekly-exhaustion disable and
 	// reset-time enable). Nil in demo mode, which performs no external write.
 	automation *automation.Manager
+	// managed runs quota-lending managed hosting. Nil in demo mode, which never
+	// writes a gateway credential.
+	managed *managed.Manager
 	// ollama scrapes the configured Ollama accounts. Nil in demo mode, which must not
 	// make an outbound request.
 	ollama *ollama.Collector
@@ -179,6 +184,43 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 	automationService := handler.BuildAutomationService()
 	handler.SetAutomation(automationService)
 
+	// Quota-lending managed hosting shares one service between the HTTP routes and
+	// the background pass, so a pause and a pass cannot interleave. The advice comes
+	// from the handler's own projection, which is the same one the lending page reads.
+	managedService := managed.New(managed.Deps{
+		Store:    repo,
+		Writer:   nil,
+		Notifier: lending.NopNotifier{},
+		Audit:    handler.ManagedAudit(),
+		Advice:   handler.LendingAdvice,
+		Now:      time.Now,
+		Location: repo.Timezone().Location,
+		Enabled: func(webEnabled bool) bool {
+			if cfg.Lending.Enabled != nil {
+				return *cfg.Lending.Enabled
+			}
+			return webEnabled
+		},
+		EnabledSource: func(webEnabled bool) string {
+			if cfg.Lending.Enabled == nil {
+				return "web"
+			}
+			if *cfg.Lending.Enabled {
+				return "env_force_on"
+			}
+			return "env_force_off"
+		},
+		LoopAllowed: cfg.Lending.Enabled == nil || *cfg.Lending.Enabled,
+		Options: managed.Options{
+			PoolInterval:   cfg.Lending.PoolInterval,
+			CardDailyLimit: cfg.Lending.CardDailyLimit,
+			WriteRetry:     cfg.Lending.WriteRetry,
+			LoopInterval:   cfg.Lending.LoopInterval,
+		},
+		Logger: logger,
+	})
+	handler.SetManaged(managedService)
+
 	// Feishu notifications. The bot is built here so its authenticated settings
 	// routes exist; the long connection is started by Run under the process
 	// lifetime context and stopped on shutdown. A failure to build it is logged and
@@ -291,6 +333,17 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		}
 	}
 
+	// Managed lending's loop is joined on shutdown like the warmup and quota loops:
+	// a pass in flight updates the baseline and the ledger the caller closes next.
+	var managedManager *managed.Manager
+	if !cfg.IsDemoMode {
+		managedManager = &managed.Manager{
+			Service:  managedService,
+			Interval: cfg.Lending.LoopInterval,
+			Logger:   logger,
+		}
+	}
+
 	// The Ollama collector scrapes ollama.com with each account's cookie, so a demo
 	// never builds it. An operator may also switch it off without removing accounts.
 	// The same instance is handed to the handler, so the console's manual refresh and
@@ -342,6 +395,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		release:     releaseService,
 		maintenance: maintenanceService,
 		automation:  automationManager,
+		managed:     managedManager,
 		ollama:      ollamaCollector,
 		feishu:      feishuService,
 		prediction:  predictionJob,
@@ -558,6 +612,20 @@ func (a *App) Run(ctx context.Context) error {
 		}()
 	}
 
+	// Managed lending is best-effort in the same way, but its pass is transactional
+	// with the database, so it is joined before the caller closes the store.
+	managedDone := make(chan struct{})
+	if a.managed == nil {
+		close(managedDone)
+	} else {
+		go func() {
+			defer close(managedDone)
+			if err := a.managed.Run(runCtx); err != nil && !errors.Is(err, context.Canceled) {
+				a.logger.Warn("managed lending loop stopped", "error", err)
+			}
+		}()
+	}
+
 	// The Ollama collector scrapes ollama.com. Best-effort and never built in a demo;
 	// a failed pass leaves the previous reading and a persisted backoff behind.
 	if a.ollama != nil {
@@ -716,6 +784,11 @@ func (a *App) Run(ctx context.Context) error {
 	case <-quotaRefreshDone:
 	case <-shutdownContext.Done():
 		a.logger.Warn("automatic quota refresh did not stop before the shutdown deadline")
+	}
+	select {
+	case <-managedDone:
+	case <-shutdownContext.Done():
+		a.logger.Warn("managed lending loop did not stop before the shutdown deadline")
 	}
 	// Maintenance writes in bounded batches, so it is joined like the pipeline: a
 	// batch still in flight must not find the database closed underneath it.
