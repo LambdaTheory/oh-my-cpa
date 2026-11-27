@@ -161,28 +161,39 @@ func pauseLines(event lending.NotifyEvent) []string {
 			lines = append(lines, fmt.Sprintf("「%s」现在是 %s，不是 OMC 上次设的 %s", name, priorityText(card.NewPriority), priorityText(card.OldPriority)))
 		}
 	} else {
-		lines = append(lines, "原因："+pauseReason(event.ReasonCode))
+		lines = append(lines, "原因："+pauseReason(event))
 	}
 	lines = append(lines, "去控制台点「继续托管」")
 	return lines
 }
 
 func failureLines(event lending.NotifyEvent) []string {
-	reason := failureReason(event.ErrorCode)
+	uncertain := isUncertainFailure(event.ErrorCode)
 	var lines []string
 	if len(event.Cards) == 0 {
-		lines = append(lines, reason)
+		if uncertain {
+			lines = append(lines, "没读到现在的数字，请到卡详情核对")
+		} else {
+			lines = append(lines, definiteFailureReason(event.ErrorCode))
+		}
 	} else {
 		for _, card := range event.Cards {
 			name := strings.TrimSpace(card.Name)
 			if name == "" {
 				name = "凭证"
 			}
-			lines = append(lines, "「"+name+"」"+reason)
+			if uncertain {
+				lines = append(lines, "「"+name+"」没读到现在的数字，请到卡详情核对")
+			} else {
+				lines = append(lines, "「"+name+"」"+definiteFailureReason(event.ErrorCode))
+			}
 		}
 	}
 	if event.Retried > 0 {
-		lines = append(lines, fmt.Sprintf("已自动再试 %d 次", event.Retried))
+		// One retry count for the event, on the line it qualifies, so the sentence
+		// reads as the single statement the operator sees for one card.
+		last := len(lines) - 1
+		lines[last] += fmt.Sprintf("；已自动再试 %d 次", event.Retried)
 	}
 	lines = append(lines, "去控制台处理")
 	return lines
@@ -205,8 +216,8 @@ func adjustmentReason(code string) string {
 	}
 }
 
-func pauseReason(code string) string {
-	switch code {
+func pauseReason(event lending.NotifyEvent) string {
+	switch event.ReasonCode {
 	case lendingReasonManualPriorityChange:
 		return "有人改过某张卡"
 	case "operator_paused":
@@ -218,7 +229,16 @@ func pauseReason(code string) string {
 	case "write_failed":
 		return "写入失败"
 	case "daily_limit":
-		return "到了每日上限"
+		// The engine's default limit is three writes per card per day; the PRD
+		// fixes that number in the copy an operator reads.
+		if len(event.Cards) > 0 {
+			if name := strings.TrimSpace(event.Cards[0].Name); name != "" {
+				return "「" + name + "」今天已被调节 3 次，到了上限"
+			}
+		}
+		return "今天已被调节 3 次，到了上限"
+	case "restart_unverified":
+		return "上次写到一半，请到卡详情核对后再继续"
 	case "no_advice":
 		return "暂时没有建议"
 	case "reading_stale":
@@ -240,26 +260,37 @@ func pauseReason(code string) string {
 	}
 }
 
-func failureReason(code string) string {
+// isUncertainFailure separates "the write may have landed but the current number
+// could not be read" from a definite failure. Saying "not written" for the
+// former would be wrong, and the operator would look for the wrong thing.
+func isUncertainFailure(code string) bool {
+	switch code {
+	case "unknown", "uncertain":
+		return true
+	}
+	return false
+}
+
+func definiteFailureReason(code string) string {
 	switch code {
 	case "cpa_rejected":
-		return "网关拒绝了写入"
+		return "没写进去，网关拒绝了写入"
 	case "readback_mismatch":
-		return "读回来还是旧数字"
+		return "没写进去，读回来还是旧数字"
 	case "record_unavailable", "record_failed":
 		return "记录写不进"
 	case "identity_changed":
-		return "这张卡换人了"
+		return "没写进去，这张卡换人了"
 	case "interrupted":
-		return "写入被打断"
+		return "没写进去，写入被打断"
 	case "refused":
-		return "网关不接受这个数"
+		return "没写进去，网关不接受这个数"
 	case "not_attempted":
 		return "没轮到就停了"
 	case "applied":
 		return "已生效"
 	default:
-		return "写入没成功"
+		return "没写进去"
 	}
 }
 

@@ -178,7 +178,91 @@ func TestLendingFailureExplainsTheCardTheRetryAndWhereToGo(t *testing.T) {
 	if !waitSignal(t, env.sender.signal) {
 		t.Fatal("a failure must be announced")
 	}
-	assertCardContains(t, env.sender.lastCard(), "Codex 出错", "「卡 A」读回来还是旧数字", "已自动再试 1 次", "去控制台处理")
+	assertCardContains(t, env.sender.lastCard(), "Codex 出错",
+		"「卡 A」没写进去，读回来还是旧数字；已自动再试 1 次", "去控制台处理")
+}
+
+// An unreadable result must not be described as a failed write: the write may
+// have landed, so the operator is sent to check the current number instead.
+func TestLendingFailureCopySeparatesUncertainFromDefinite(t *testing.T) {
+	cases := []struct {
+		name      string
+		errorCode string
+		want      string
+		notWant   string
+	}{
+		{"definite", "readback_mismatch", "「卡 A」没写进去，读回来还是旧数字；已自动再试 1 次", "没读到现在的数字"},
+		{"unknown", "unknown", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去"},
+		{"uncertain", "uncertain", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newTestEnv(t, Report{}, false)
+			now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+			*env.clock = now
+			if err := env.service.Notify(context.Background(), lending.NotifyEvent{
+				ID: "fail-" + tc.name, Kind: lending.NotifyFailed, Provider: "codex", OccurredAtMS: now.UnixMilli(),
+				Source: lending.SourceAuto, ReasonCode: "write_failed", ErrorCode: tc.errorCode, Retried: 1,
+				Cards: []lending.NotifyCard{{Name: "卡 A", OldPriority: intPtr(10), NewPriority: intPtr(4)}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !waitSignal(t, env.sender.signal) {
+				t.Fatal("a failure must be announced")
+			}
+			text := assertCardContains(t, env.sender.lastCard(), "Codex 出错", tc.want, "去控制台处理")
+			if strings.Contains(text, tc.notWant) {
+				t.Fatalf("card text %q must not contain %q", text, tc.notWant)
+			}
+		})
+	}
+}
+
+func TestLendingPauseCopyForRestartAndDailyLimit(t *testing.T) {
+	t.Run("restart unverified", func(t *testing.T) {
+		env := newTestEnv(t, Report{}, false)
+		now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+		*env.clock = now
+		if err := env.service.Notify(context.Background(), lending.NotifyEvent{
+			ID: "pause-restart", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: now.UnixMilli(),
+			Source: lending.SourceAuto, ReasonCode: "restart_unverified",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !waitSignal(t, env.sender.signal) {
+			t.Fatal("expected a pause message")
+		}
+		assertCardContains(t, env.sender.lastCard(), "Codex 已暂停",
+			"上次写到一半，请到卡详情核对后再继续", "继续托管")
+	})
+
+	t.Run("daily limit names the card", func(t *testing.T) {
+		env := newTestEnv(t, Report{}, false)
+		now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+		*env.clock = now
+		pause := lending.NotifyEvent{
+			ID: "pause-daily", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: now.UnixMilli(),
+			Source: lending.SourceAuto, ReasonCode: "daily_limit",
+			Cards: []lending.NotifyCard{{Name: "卡 A"}},
+		}
+		if err := env.service.Notify(context.Background(), pause); err != nil {
+			t.Fatal(err)
+		}
+		if !waitSignal(t, env.sender.signal) {
+			t.Fatal("expected a pause message")
+		}
+		assertCardContains(t, env.sender.lastCard(), "Codex 已暂停", "「卡 A」今天已被调节 3 次，到了上限")
+
+		// The same reason does not announce again while the episode lasts, even
+		// with a fresh event id.
+		pause.ID = "pause-daily-again"
+		if err := env.service.Notify(context.Background(), pause); err != nil {
+			t.Fatal(err)
+		}
+		if waitSignal(t, env.sender.signal) {
+			t.Fatal("the same daily-limit reason must not send twice")
+		}
+	})
 }
 
 func TestLendingQuietHoursHoldAndMergeAdjustmentsPerProvider(t *testing.T) {
@@ -229,7 +313,7 @@ func TestLendingQuietHoursHoldAndMergeAdjustmentsPerProvider(t *testing.T) {
 	}
 	findCardText(t, env, "Claude 已调节 1 张卡")
 	findCardText(t, env, "Codex 已暂停")
-	findCardText(t, env, "原因：到了每日上限")
+	findCardText(t, env, "原因：今天已被调节 3 次，到了上限")
 	state, _ = env.store.Load(context.Background())
 	if queued := countState(state.Outbox, NotifyQueued); queued != 0 {
 		t.Fatalf("queued events should be promoted, got %+v", state.Outbox)

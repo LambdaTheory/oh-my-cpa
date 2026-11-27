@@ -276,11 +276,17 @@ unmanaged provider never reaches storage.
 
 One `adjusted` event is one card listing every changed credential (`name old → new`),
 the pool labels, the reason and the next earliest instant. A `paused` event turns
-its reason code into one short sentence; when the cause is `manual_priority_change`
+its reason code into one short sentence: `restart_unverified` says the last write
+stopped half-way and to check the card before resuming, `daily_limit` says the
+card was adjusted three times today, and when the cause is `manual_priority_change`
 and the event carries the card, the message names that credential and both the
-number OMC set and the number read back. A `failed` event names the credential,
-the stable error code, the automatic retry count and where to fix it. Titles are
-short (`托管 · 已调节`, `托管 · 已暂停`, `托管 · 出错`, `托管 · 夜间汇总`), and a
+number OMC set and the number read back.
+
+A `failed` event splits by outcome. `unknown` or `uncertain` means the current
+number could not be read, so the card sends the operator to the credential detail
+and never claims the write failed; any other code names the credential, the
+definite failure, the automatic retry count and where to fix it. Titles are short
+(`托管 · 已调节`, `托管 · 已暂停`, `托管 · 出错`, `托管 · 夜间汇总`), and a
 credential is named by the event's `Name`, the console's primary name.
 
 Idempotence is the outbox identity. The event `ID` is the identity; when it is
