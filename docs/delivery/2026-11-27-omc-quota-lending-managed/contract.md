@@ -54,7 +54,12 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | 409 | `lending_batch_busy` | 同一个池已有一个批次在写；响应带 `active_batch_id` | 没有 |
 | 409 | `revert_expired` | 批次超过撤回有效期 | 没有 |
 | 409 | `revert_not_allowed` | 撤回批次本身不能再撤回 | 没有 |
-| 409 | `lending_not_managed` | 对未托管的供应商执行暂停 / 继续 | 没有 |
+| 409 | `lending_disabled` | 总开关关着（网页关或部署侧强关）：本功能的一切写入，含撤回，都被拒绝；只允许暂停、全部暂停、退出托管与读取 | 没有 |
+| 409 | `lending_env_forced` | 部署侧强关时改网页设置或通知级别 | 没有 |
+| 409 | `lending_already_managed` | 对一个已在托管的供应商再次加入 | 没有 |
+| 400 | `lending_provider_not_manageable` | 供应商不能出建议（AC-39），或请求里的池 / 卡不属于它 | 没有 |
+| 503 | `lending_engine_unavailable` | 写入引擎还没有装配 | 没有 |
+| 503 | `lending_advice_unavailable` | 加入托管时读不到建议 | 没有 |
 | 409 | `lending_managed_active` | 供应商处于 running / idle 时撤回；提示先暂停 | 没有 |
 | 503 | `write_busy` | 全局管理写锁 5 秒内拿不到；什么都没写，可重试 | 没有 |
 | 500 | `lending_record_failed` | 批次或快照记录写不进；什么都没写 | 没有 |
@@ -292,9 +297,9 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 - 「谁」只有 `source`（自动 / 手动），没有操作人。
 - 记录长期保留，与操作审计同口径；不返回凭证密钥、令牌或文件内容。
 
-## 5. 托管（S10 契约初稿）
+## 5. 托管
 
-S10 在自己的分支上实现，可以补充字段；下面这些名字与取值先定下来，前端按此开发。
+S10 已按本节实现。下面这些名字与取值是定稿：前端按此开发，实现只补充了本节明确写出的字段。
 
 ### 5.1 状态对象
 
@@ -302,12 +307,15 @@ S10 在自己的分支上实现，可以补充字段；下面这些名字与取�
 {
   "provider": "codex",
   "state": "idle",
-  "reason_code": "awaiting_reading",
+  "reason_code": "awaiting_next_reading",
   "reason": "",
+  "reason_values": {},
   "since_ms": 1795224000000,
   "last_adjustment": {
     "occurred_at_ms": 1795220400000,
     "batch_id": "b9d1f0e0-4f4e-4c0e-9d64-2f5d4f0a6a11",
+    "source": "auto",
+    "reason": "The recommended order changed",
     "cards": [{"name": "codex-a.json", "old_priority": 0, "new_priority": 10}]
   },
   "next_earliest_ms": 1795222200000,
@@ -321,8 +329,9 @@ S10 在自己的分支上实现，可以补充字段；下面这些名字与取�
 | `state` | string | `not_managed` / `running` / `idle` / `paused` / `failed` |
 | `reason_code` | string | 稳定枚举，见 5.2 |
 | `reason` | string | 可展示的补充说明；不用它做判断 |
+| `reason_values` | object | 翻译原因需要的数字：`card_name`、`auth_index`、`current_priority`、`last_set_priority`、`target_priority`、`daily_count`、`error_code`；没有的字段省略 |
 | `since_ms` | int64 | 进入当前状态的时刻 |
-| `last_adjustment` | object \| null | 最近一次自动或手动调节（含来源）；没有为 `null` |
+| `last_adjustment` | object \| null | 最近一次自动或手动调节；含 `batch_id`、`source`（`manual` / `auto`）、`reason` 与逐张 `cards`；没有为 `null` |
 | `next_earliest_ms` | int64 \| null | 下次最早可能调节的时刻；待命 / 暂停时为 `null` |
 | `daily_limit_reached` | bool | 是否已到每卡每日上限 |
 
@@ -330,9 +339,13 @@ S10 在自己的分支上实现，可以补充字段；下面这些名字与取�
 
 ### 5.2 原因码
 
-`not_managed`、`no_advice`、`reading_stale`、`pool_too_small`、`awaiting_next_reading`、`pool_interval`、`write_busy`、`manual_priority_change`、`operator_paused`、`operator_pause_all`、`master_switch_off`、`write_failed`、`daily_limit`、`joined`。
+`not_managed`、`no_advice`、`reading_stale`、`pool_too_small`、`awaiting_next_reading`、`pool_interval`、`write_busy`、`manual_priority_change`、`operator_paused`、`operator_pause_all`、`master_switch_off`、`write_failed`、`daily_limit`、`restart_unverified`、`joined`、`adjusted`。
 
 暂停 / 出错的 `reason_code` 必须是稳定枚举；状态条把 `reason_code` 翻成文案，`reason` 只作补充。
+
+- `restart_unverified`：启动时发现上次进程停在一个写到一半的批次上；先暂停，等人核对，不接着写。
+- `joined`：刚加入托管时的待命原因。
+- `adjusted`：循环自己写完一批之后的运行中原因。
 
 ### 5.3 接口
 
@@ -349,9 +362,9 @@ S10 在自己的分支上实现，可以补充字段；下面这些名字与取�
 }
 ```
 
-- `configure_first` 默认 `true`：按 2.1 的形状先写这个供应商下所有池「要改」且「能改」的卡，全部成功才开启托管；没有全部成功时不开启，返回 `apply` 结果。
+- `configure_first` 默认 `true`：按 2.1 的形状先写这个供应商下所有池「要改」且「能改」的卡，全部成功才开启托管；没有全部成功时不开启，返回 `applies` 结果。
 - `cards` 与 `/apply` 同形，可以包含多个池的卡；每个池分别成批。
-- 响应：`{"managed": <状态对象>, "apply": <批次响应> | null}`。`apply` 为 `null` 表示没有要配的卡。
+- 响应：`{"managed": <状态对象>, "applies": [<批次响应>...]}`。一个供应商可能有多个池，所以这里是**列表**：每个实际尝试的池一条，形状与 2.2 的批次响应相同，另带 `pool_id`、`provider`、`source`；没有要配的卡时 `applies: []`。一个池失败就停止后面的池，`managed.state` 保持 `not_managed`，已写的卡保留可撤回。
 
 `DELETE /management/quota/lending/managed/providers/{provider}` → `{"managed": <状态对象>}`；`state` 变 `not_managed`。退出不改已设的数字。
 
@@ -364,7 +377,7 @@ S10 在自己的分支上实现，可以补充字段；下面这些名字与取�
 `GET /management/quota/lending/settings`
 
 ```json
-{"enabled": false, "enabled_source": "web", "notification_level": "all"}
+{"enabled": false, "enabled_source": "web", "web_enabled": false, "notification_level": "all"}
 ```
 
 `PUT /management/quota/lending/settings`
@@ -377,9 +390,34 @@ S10 在自己的分支上实现，可以补充字段；下面这些名字与取�
 |---|---|---|
 | `enabled` | bool | 网页总开关；上线默认 `false`。关着时两个按钮都不出现；已托管的供应商进入「已暂停」，原因 `master_switch_off`，循环不写。部署侧强关同理 |
 | `enabled_source` | `web` / `env_force_on` / `env_force_off` | 部署侧环境值压过网页；强关时网页打不开、托管全部暂停 |
+| `web_enabled` | bool | 网页保存的原始值；部署侧强开时 `enabled` 为 true 而它仍是 false，设置页据此显示网页开关的真实状态 |
 | `notification_level` | `all` / `pause_failure` | 飞书通知级别；默认 `all` |
 
 总开关关过再打开，托管不自动恢复：每个供应商停在 `paused`，原因 `master_switch_off`，要逐个「继续托管」（PRD AC-45）。
+### 5.5 托管通知事件
+
+形状唯一定义在 `internal/lending/notify.go`（`NotifyKind`、`NotifyLevel`、`NotifyEvent`、`NotifyCard`、`Notifier`、`NopNotifier`）；S10 与 S11 都不另定。S10 是发件方：
+
+1. 只为已托管的供应商发；没托管的绝不发。
+2. 只在状态变化时发：每写成一批发一条 `adjusted`，每进入一次 `paused` / `failed` 发一条；同一个状态里循环的每一拍不重复发。
+3. `adjusted` 只为循环自己（`source: auto`）写的批次发；操作员按钮产生的写入（按推荐配置、加入托管时先配好、撤回）不发。
+4. `paused` 与 `failed` 不论谁引起都发；事件里的 `source` 区分循环与人。
+5. 一批写了几张卡之后又失败：先发一条 `adjusted`（实际写成的那几张），再发一条 `failed`。
+6. 总开关关掉导致 N 个供应商进入已暂停，就发 N 条 `paused`（每个供应商一条）。
+7. `id` 稳定且唯一：`adjusted` 用批次号；`paused` / `failed` 用「种类 + 供应商 + 进入该状态的毫秒时刻」。
+8. 在写锁之外调用 `Notify`；`Notify` 返回错误只记日志，不影响循环、不回滚写入。
+
+`cards` 的填法：
+
+| 事件 | `cards` |
+|---|---|
+| `adjusted` | 这次实际写进去的卡，按写入顺序；Old 是写前的数，New 是写后读回的数 |
+| `paused`，原因 `manual_priority_change` | 那张被动过的卡；Old = OMC 上次设的数，New = 现在读到的数 |
+| `paused`，其它原因 | 空 |
+| `failed` | 写失败的那张卡；Old = 它原来的数，New = 要设成的数 |
+
+`adjusted` 另带 `next_earliest_ms` 与 `batch_id`；`failed` 另带 `error_code`、`retried`、`batch_id`。通知级别 `all` / `pause_failure` 由接收方过滤，发件方始终发。
+
 ## 6. 服务端校验（写入目标数字的唯一来源）
 
 PM 在派发里补的规则，S8 按此实现：
@@ -409,6 +447,8 @@ PM 在派发里补的规则，S8 按此实现：
 |---|---|---|---|
 | `managed_state` | string | 是 | `not_managed` / `running` / `idle` / `paused` / `failed`；该池所在供应商的托管状态 |
 | `managed_reason_code` | string | 否 | 暂停 / 出错 / 待命的原因码，见 5.2 |
+| `managed_eligible` | bool | 是 | AC-39：该池所在供应商能否加入托管（能否出建议） |
+| `managed_eligibility_reason` | string | 否 | 不能托管时的稳定原因：`no_pool`、`no_long_window` |
 | `revert_batch_id` | string | 否 | 可以一键撤回的最近一个手动批次；没有则省略 |
 | `revert_expires_at_ms` | int64 | 否 | 该批次的撤回到期时刻；`revert_batch_id` 有值时才有 |
 | `revert_available` | bool | 是 | 现在是否可以显示撤回条（有效期内且至少一张可恢复） |
@@ -422,7 +462,7 @@ PM 在派发里补的规则，S8 按此实现：
 - 网页总开关关着：`write_enabled == false`，前端不显示「按推荐配置」「加入托管」；读取字段仍返回，便于设置页显示。
 - 新字段是增量；S8 只实现撤回相关的引擎方法，`write_enabled` / `managed_*` 由 S10/S11 接到响应上，字段名与取值按本节固定。
 
-## 8. 数据模型（迁移 069）
+## 8. 数据模型（迁移 069 与 070）
 
 迁移编号分配：**S8 用 `069_*`；托管用 `070_*`；通知用 `071_*`**，不要互相占用。S8 只建下表；托管状态表由 S10 在 `070` 里补。
 
@@ -514,6 +554,18 @@ PM 在派发里补的规则，S8 按此实现：
 - 批次 + 快照：撤回有效期（默认 7 天）之后仍保留一段时间供查看，`OMCPA_LENDING_SNAPSHOT_RETENTION` 默认 30 天；过期由维护循环删除批次与快照（调节记录不动）。
 - 调节记录、审计：长期保留；不提供删除接口。
 - 基线：每张卡一行，随写入覆盖。
+
+### 8.6 `070` 托管状态（S10）
+
+| 表 | 内容 |
+|---|---|
+| `quota_lending_managed_providers` | 每个托管供应商一行：`provider` PK、`state`、`reason_code`、`reason`、`reason_values_json`、`since_ms`、`last_adjustment_json`、`next_earliest_ms`、`daily_limit_reached`、`rebaseline`、`updated_at_ms` |
+| `quota_lending_managed_pools` | 每个池一行：`pool_id` PK、`provider`、`last_adjustment_at_ms`、`last_batch_id`、`updated_at_ms`；同池间隔取这里的时刻 |
+| `quota_lending_managed_proposals` | 待确认的提议：`pool_id` PK、`provider`、`cards_json`、`confirmed`、`created_at_ms`、`updated_at_ms` |
+| `quota_lending_daily_counts` | 每张卡每天被调次数：`(auth_index, day)` PK、`count`、`updated_at_ms` |
+| `quota_lending_settings` | 单行 `id = 1`：`web_enabled`（默认 0）、`notification_level`（默认 `all`）、`updated_at_ms` |
+
+`quota_lending_priority_baseline` 仍以 069 为准（S8 的引擎写）；070 只按同一形状 `IF NOT EXISTS` 兜底，保证先合 S10 时也能跑测试。设置表归 S10；S11 通过 `Service.NotifyLevel` 读通知级别，不直接读表。
 ## 9. 审计
 
 新事件名：
@@ -675,6 +727,8 @@ type PoolBusyError struct {
 ```
 
 HTTP 层把 `ErrWriteBusy` 映射为 503，把 `*PoolBusyError` 映射为 409 `lending_batch_busy`，把 `ErrManagedActive` 映射为 409 `lending_managed_active`，把 `ErrRecordUnavailable` 映射为 500 `lending_record_failed`。
+
+S10 提供 `Session.ManagedState`（`managed.Service.ManagedState`），并由自己的设置表加 `OMCPA_LENDING_ENABLED` 三态实现总开关（`managed.Service.WriteEnabled` / `NotifyLevel`）。引擎在拿写锁前调用的 `Enabled` 接口由 S8 补，形状以 S8 提交为准；S10 不另写一份开关判定。
 ## 13. 验收对照
 
 | PRD | 本契约/实现 |
@@ -686,6 +740,15 @@ HTTP 层把 `ErrWriteBusy` 映射为 503，把 `*PoolBusyError` 映射为 409 `l
 | AC-35 改前快照与撤回 | 3、8.2 |
 | AC-36 只写优先级 | 2.5 第 7 条；测试断言 PATCH 体只有 `name`、`priority` |
 | AC-37 调节记录 | 4、8.3、9 |
+| AC-38 加入托管 | 5.3；先配好全部成功才开启，逐池 `applies[]`，失败保留可撤回 |
+| AC-39 可托管判定 | 7.2 `managed_eligible` / `managed_eligibility_reason`；`managed.ProviderEligibility` |
+| AC-40 托管状态条 | 5.1、5.2；`reason_values` 提供文案里的数字 |
+| AC-41 后台自动调节（D3） | `internal/managed` 循环；提案等下一次读数确认后才写 |
+| AC-42 被动过暂停（D4） | 5.2 `manual_priority_change`；`reason_values` 写明现在是几、上次设的几 |
+| AC-43 保护线与出错 | `OMCPA_LENDING_POOL_INTERVAL` / `OMCPA_LENDING_CARD_DAILY_LIMIT` / `OMCPA_LENDING_WRITE_RETRY`；`pool_interval`、`daily_limit`、`write_failed` |
+| AC-44 退出托管 | 5.3 的 `DELETE`；不写、不改已设数字、不碰撤回条 |
+| AC-45 紧急停止与总开关 | 5.4；关着时一切写入 409 `lending_disabled`，只允许停下来与读取；关过再开不自动恢复 |
+| AC-46 通知（S11） | 5.5；`notification_level` 只影响飞书，不影响页面调节记录 |
 | AC-50 降级 | 7.3 |
 
 ## 14. 已确认（2026-11-27，PM 代产品定）

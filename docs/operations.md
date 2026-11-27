@@ -226,6 +226,55 @@ clears the consumed cycle instant; historical timestamps on completed rows are n
 displayed nor acted on. The loop performs a CPA write, so it never runs in demo mode.
 See ADR 0105.
 
+### Quota-lending managed hosting
+
+Quota-lending managed hosting keeps a provider's credential priorities at the value the
+lending projection recommends, from a background pass rather than an operator click.
+The write goes through the same engine as "apply the recommended order"; this process
+decides when to write, enforces the guard rails, and stores what the console reads. It
+is off by default: the web switch ("OMC Settings" -> "Quota lending" -> "Apply the
+recommended order and managed hosting") and the deployment switch below both start
+closed, and a deployment that never turns them on is unaffected. See ADR 0122.
+
+The master switch is one-way. While it is off - the web switch off, or the deployment
+forcing it off - the server refuses every write this feature would make, including a
+revert, with HTTP 409 and `code: lending_disabled`. Only the actions that stop something
+remain available: pause one provider, pause all, exit managed hosting, and the reads. The
+background pass pauses every managed provider with reason `master_switch_off` and writes
+nothing. Turning the switch back on does not resume anything: every provider stays
+paused and has to be resumed one by one.
+
+| Variable | Default | Range | Purpose |
+| --- | --- | --- | --- |
+| `OMCPA_LENDING_ENABLED` | unset | `true` / `false` / unset | Deployment-side master switch. Unset follows the web switch; `false` forces it off and makes the web switch read-only (`409 lending_env_forced`); `true` forces it on |
+| `OMCPA_LENDING_POOL_INTERVAL` | `1h` | 1m-24h | Minimum time between two automatic adjustments of one pool |
+| `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | 0-100 (0 = no cap) | Most automatic adjustments of one card per calendar day; reaching it pauses the provider |
+| `OMCPA_LENDING_WRITE_RETRY` | `1` | 0-5 | Extra attempts after a failed write before the provider enters `failed` |
+| `OMCPA_LENDING_LOOP_INTERVAL` | `30s` | 5s-10m | Background pass cadence |
+| `OMCPA_LENDING_REVERT_RETENTION` | `168h` | 1h-720h | How long a batch stays revertible |
+| `OMCPA_LENDING_SNAPSHOT_RETENTION` | `720h` | 24h-8760h | How long batch and snapshot rows survive for inspection after the revert window |
+
+The calendar day for the per-card cap is the deployment's configured time zone. Both
+halves of the master switch are read through one function, so the console's
+`write_enabled`, the loop and the write engine cannot disagree about whether writing is
+allowed.
+
+A join first writes the cards that need a change through the engine and starts the loop
+only when every one came back applied; a partial result leaves the written cards in
+place and revertible, and does not start hosting. A provider can be hosted only when the
+projection can produce advice for it (currently codex, claude and commandcode with a
+known plan); opencode-compatible entries and Ollama plugin credentials cannot, and a
+provider whose cards all hold only for lack of a long-window reading is shown with that
+reason. Once hosted, the loop writes a change only after a second, newer reading agrees
+with it. Before each write it compares every card with the value OMC last set and pauses
+the whole provider when one differs, because that can be an operator edit or a gateway
+restart that lost the write. A write-busy answer is a wait, not a failure. The loop never
+runs in demo mode.
+
+The notification level (`all` or `pause_failure`) is an S11 setting read through
+`managed.Service.NotifyLevel`; it filters Feishu delivery only, never the console's
+adjustment records.
+
 ### Ollama monitoring
 
 The Ollama collector stores several accounts and reads each one's quota from the
