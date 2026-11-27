@@ -81,13 +81,13 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 ### A.5 为什么插件虚拟凭证不能改，`can_edit_priority` 从哪来
 
 - `can_edit_priority` 在 `lendingCardInputs` 里算：该卡能按 `auth_index` 匹配到 CPA 的凭证，类型不是 `openai-compatibility`，`runtime_only` 为假，名称非空且在全部凭证里唯一（CPA 按名称寻址）。四条缺一条即为假；匹配不到凭证时也为假（`internal/api/quota_lending.go`）。
-- `runtime_only` 是 CPA 凭证列表里的字段，OMC 只透传（`internal/cpa/management/client_auth_files.go` 的 `AuthFile.RuntimeOnly`）。CPA 侧对插件虚拟凭证回 409，出自 T6 调研读的 CPA 代码，本次由附录 E 核对。
+- `runtime_only` 是 CPA 凭证列表里的字段，OMC 只透传（`internal/cpa/management/client_auth_files.go` 的 `AuthFile.RuntimeOnly`）。CPA 侧对插件虚拟凭证回 409，本次读 CPA 源码已核实（附录 E.2）。
 - 前端另有一层：`runtime_only` 凭证抽屉整表禁用，能否编辑取决于 `canEditFile`（`web/src/pages/oauthManagement/oauthWorkspaceLogic.ts`）。
 
 ### A.6 「CPA 写盘失败也回成功」的 OMC 侧细节
 
-- 出处：PRD 风险节「CPA 写盘失败也会回成功」，原话是「写优先级时内存里立刻生效，落盘失败返回值被丢弃」（`docs/delivery/2026-11-25-omc-quota-lending-revamp/prd.md` 第 8 节）；T6 调研同样写「看到的」（`research-priority.md` 附录 B 的 f 项）。CPA 侧由附录 E 重新核对。
-- OMC 侧：priority 的读回只读列表投影（A.2），不读磁盘文件。（推断）CPA 若只改内存、落盘失败，读回仍一致，页面照报成功；是否真如此取决于 CPA 的列表读的是内存还是磁盘，见附录 E。
+- 出处：PRD 风险节「CPA 写盘失败也会回成功」，原话是「写优先级时内存里立刻生效，落盘失败返回值被丢弃」（`docs/delivery/2026-11-25-omc-quota-lending-revamp/prd.md` 第 8 节）；T6 调研同样写「看到的」（`research-priority.md` 附录 B 的 f 项）。CPA 侧已在附录 E.2、E.6 重新读源码核实：属实。
+- OMC 侧：priority 的读回只读列表投影（A.2），不读磁盘文件；CPA 的列表项由内存里的凭证管理器组装，`priority` 取运行时属性（`CPA/internal/api/handlers/management/auth_files.go` 的列表组装，我读过）。所以 CPA 只改内存、落盘失败时，读回仍然一致，页面照报成功（由这两点推出，未复现）。
 
 ### A.7 另外两条可能写到 priority 的路径（只确认存在）
 
@@ -218,7 +218,54 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 
 ## 附录 E　Q5 CPA 侧写入的行为与限制
 
-待查。
+**一句话结论**：CPA 写 priority 是一次一张、不带前置条件的 PATCH，成功只回 `{"status":"ok"}`（不带新值）；内存里立刻生效；落盘失败仍回成功；没有版本号与乐观锁。
+
+### E.1 读的是哪个版本
+
+- 本机 `E:/works/CLIProxyAPI`，只读。`git branch --show-current` 为 `codex/v8-dokploy-update`；`git log -1` 为 `c3ce22a28ffe810d7257b9d6b238651f8f9d0750`（2026-09-30，标题 Revert 开头）；`git describe --tags --always` 为 `v8.0.4-32-gc3ce22a2`。与 `research-priority.md` 附录 A 读的是同一份。以下称「HEAD」。
+- 对照版本 `v7.3.5` 与 `v8.0.74`：来自并行查证用 `git show`、`git grep` 读的结论（写字段这一段 HEAD 与 v7.3.5 实质相同，v8.0.74 重写过）；我只亲自复核了 HEAD，没有复核两个 tag。
+- 没有打开 `auths/` 目录，没有读含密钥的配置；没有运行 CPA 与它的测试。路径相对 `CPA/`。
+
+### E.2 写入的行为（HEAD，我读过源码）
+
+| 项 | 事实 | 出处 |
+|---|---|---|
+| 入口 | OMC 发的是 v8 树的 `PATCH /credentials/fields`；处理函数只认一个 `name`（先按认证 ID，再按 `FileName` 找，找不到回 404）；没有批量 | `CPA/internal/api/handlers/management/auth_files_fields.go` 的 `PatchAuthFileFields` |
+| 字段校验 | 没有字段白名单（`setAuthFileMetadataValue`）；`weight` 必须是 JSON 整数；`priority` 无专门校验，能转成整数才写进运行属性，否则删属性（按 0）；负数合法；0 也是删属性（`syncAuthFilePriorityAttribute`，前一份调研读到，本次未再读）；非法值照样回 200 | 同上；`research-priority.md` 附录 B |
+| 插件虚拟凭证 | 回 409（`errPluginVirtualAuth`） | 同上 |
+| 写序 | 取副本、改副本，调 `Manager.Update`：在 `m.mu` 下把内存里的凭证换成新的，随即 `scheduler.upsertAuth`，最后 `_ = m.persist(ctx, auth)`，**落盘的返回值被丢弃** | `CPA/sdk/cliproxy/auth/conductor_lifecycle.go` 的 `updateInternal` |
+| 不落盘的情形 | `persist` 在这些情形直接返回 nil：没有存储、配置文件来源的凭证（`IsConfigAPIKeyAuth`）、`runtime_only` 属性为真、插件虚拟凭证、没有元数据 | 同上的 `persist` |
+| 回应 | 成功只回 `{"status":"ok"}`；`Update` 返回错误才回 500；`postAuthPersistHook` 失败回 500 | `PatchAuthFileFields` |
+| 并发、重复写 | 处理函数不持锁；`updateModeReplace` 不比对基线，只拒「注册代次更旧」；同时改同一张卡的不同字段，后到的副本会盖掉先到的（推断，未复现）。v8.0.74 改走 `Manager.Modify`（逐凭证互斥、先落盘再发布、失败只记 WARN），此条来自并行查证 | `CPA/sdk/cliproxy/auth/conductor_lifecycle.go` 的 `updateInternal` |
+| 版本号、乐观锁 | 请求体里没有前置条件字段，响应不带版本；管理列表的每项带 `updated_at` 与 `modtime`（凭证的更新时间，文件型另有文件修改时间），可作线索（推断） | `CPA/internal/api/handlers/management/auth_files.go` 的列表组装 |
+| 版本响应头 | 每个管理响应带 `X-CPA-VERSION`、`X-CPA-COMMIT`；**OMC 在读**：`safeVersionHeader` 读 `X-CPA-Version`，用于总览，所以线上版本可经 OMC 只读核对（本次没做） | `CPA/internal/api/handlers/management/handler.go` 的 `Middleware`；`internal/api/management_overview.go` 的 `safeVersionHeader` |
+
+### E.3 写了以后何时生效
+
+HEAD 在请求返回之前，内存里的凭证已换新，选号调度器的索引随 `scheduler.upsertAuth` 重建，下一次选号就用新档，不重启、不等文件监听（调度器里 priority 变了就重建索引的细节来自并行查证）。写文件后文件监听器会再重读并 `Update` 一次（不回写）。落盘失败则没有文件事件，新值只在内存，下次由文件驱动的重载或重启后会回到旧值（推断，未复现）。
+
+### E.4 与 `routing.strategy`、会话亲和的关系
+
+对照 `research-priority.md` 附录 B：**结论一致**。数大先选、只有最高就绪档有流量，三种内置策略都在该档内选；多个 provider 登记同一模型时比各自最高就绪档；亲和默认关、TTL 1 小时，已绑定且仍就绪的凭证盖过优先级；`session-affinity-rebind-on` 只有 v8.0.74 有。**有一处差别**：旧文写「没有会话标识的请求不走绑定」偏窄，实际开亲和后，没有显式会话头的请求仍会取得标识并绑定：先用元数据里派生的标识，再用首条系统、用户、助手消息的截断哈希（`CPA/sdk/cliproxy/auth/selector.go` 的 `extractSessionIDs`、`extractMessageHashIDs`，我读过）。
+
+### E.5 写了没效果或不持久的情形
+
+| 情形 | 依据 |
+|---|---|
+| 凭证不就绪，或没登记请求的模型 | `isAuthBlockedForModel`（并行查证） |
+| 同模型有更高档的就绪凭证，含别的 provider 里的 | `highestReadyPriorityLocked`、`pickMixedWithStrategy`（并行查证；前一份调研也读过） |
+| 亲和已绑定且绑定的凭证仍就绪 | `SessionAffinitySelector.Pick` |
+| 固定凭证的续接：Responses websocket 连接内、xAI 视频任务 | `WithPinnedAuthID`（并行查证） |
+| 插件调度钩子先于原生选号 | `pluginScheduler`（并行查证） |
+| 配置文件来源的凭证、`runtime_only` 凭证：HEAD 不拦，只改内存、不落盘，重载后（推断）回到配置里的值 | `persist` 的早退条件（我读过） |
+| 插件虚拟凭证 | 回 409（我读过） |
+| 落盘失败 | 重启或重载后回旧值（推断） |
+
+### E.6 「写盘失败也回成功」的 CPA 侧细节
+
+`updateInternal` 用 `_ = m.persist(ctx, auth)` 丢弃错误，所以落盘各失败分支（建目录、开文件、写、关）都是 200；v8.0.74 加了 WARN 日志，仍回 200（并行查证）。另有两处静默成功：文件存储的 `Save` 对「已禁用且文件已不在」不写、返回成功；`persist` 对注册代次更旧的写直接返回 nil（并行查证，我只读了 `persist` 一侧）。既有出处：`docs/delivery/2026-11-25-omc-quota-lending-revamp/prd.md` 第 8 节。触发条件没有复现。
+
+**没核实（Q5）**：线上 CPA 的版本、策略、亲和开关、有无调度类插件、是否 Home 模式（`CPA/sdk/cliproxy/auth/conductor_home.go` 没读）；`v7.3.5`、`v8.0.74` 的写入行为只有并行查证的转述；丢更新与落盘失败均读代码所得，没有运行；`syncAuthFilePriorityAttribute` 本次未再读；配置文件来源凭证在 OMC 的 `can_edit_priority` 里是否为真（取决于 CPA 列表是否把它标 `runtime_only`）。
 
 ## 附录 F　Q6 假 CPA 与验证条件
 
