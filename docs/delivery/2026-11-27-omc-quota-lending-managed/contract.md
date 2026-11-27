@@ -12,8 +12,8 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 
 本文分三块，责任不同：
 
-- **S1（本切片，已实现）**：`/apply`、撤回预览与执行、调节记录、069 数据模型、审计、配置项、写入引擎。
-- **S10（契约初稿）**：托管状态、加入 / 退出 / 暂停 / 继续 / 全部暂停、设置。S10 可以在自己的分支上完善字段并通知，不改 S1 已定的形状。
+- **S8（本切片负责）**：`/apply`、撤回预览与执行、调节记录、069 数据模型、审计、配置项、写入引擎。
+- **S10（契约初稿）**：托管状态、加入 / 退出 / 暂停 / 继续 / 全部暂停、设置。S10 可以在自己的分支上完善字段并通知，不改 S8 已定的形状。
 - **S11（契约初稿）**：网页总开关与通知级别。S10 实现后端，S11 接页面。
 
 所有路径挂在 `/api/v1` 下，沿用现有控制台会话 cookie、同源要求与 `requireConsoleOrCapability`，**不新增身份、不新增角色**。非 GET 请求必须同源；写入与读取同一权限，与现有「去设置」保存优先级相同。
@@ -24,10 +24,10 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 
 | 方法 | 路径 | 归属 | 作用 |
 |---|---|---|---|
-| `POST` | `/management/quota/lending/apply` | S1 | 按推荐配置，一个池逐张写 |
-| `GET` | `/management/quota/lending/batches/{batch_id}/revert` | S1 | 撤回预览：会恢复什么、不会动什么 |
-| `POST` | `/management/quota/lending/batches/{batch_id}/revert` | S1 | 执行撤回 |
-| `GET` | `/management/quota/lending/adjustments` | S1 | 调节记录，分页 |
+| `POST` | `/management/quota/lending/apply` | S8 | 按推荐配置，一个池逐张写 |
+| `GET` | `/management/quota/lending/batches/{batch_id}/revert` | S8 | 撤回预览：会恢复什么、不会动什么 |
+| `POST` | `/management/quota/lending/batches/{batch_id}/revert` | S8 | 执行撤回 |
+| `GET` | `/management/quota/lending/adjustments` | S8 | 调节记录，分页 |
 | `GET` | `/management/quota/lending/managed` | S10 | 各供应商托管状态 |
 | `POST` | `/management/quota/lending/managed/providers/{provider}` | S10 | 加入托管（可先配好） |
 | `DELETE` | `/management/quota/lending/managed/providers/{provider}` | S10 | 退出托管 |
@@ -53,7 +53,9 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | 404 | `lending_batch_not_found` | 批次不存在 | 没有 |
 | 409 | `lending_batch_busy` | 同一个池已有一个批次在写；响应带 `active_batch_id` | 没有 |
 | 409 | `revert_expired` | 批次超过撤回有效期 | 没有 |
+| 409 | `revert_not_allowed` | 撤回批次本身不能再撤回 | 没有 |
 | 409 | `lending_not_managed` | 对未托管的供应商执行暂停 / 继续 | 没有 |
+| 409 | `lending_managed_active` | 供应商处于 running / idle 时撤回；提示先暂停 | 没有 |
 | 503 | `write_busy` | 全局管理写锁 5 秒内拿不到；什么都没写，可重试 | 没有 |
 | 500 | `lending_record_failed` | 批次或快照记录写不进；什么都没写 | 没有 |
 
@@ -155,6 +157,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 |---|---|
 | `all_changed` | 所有卡都在写前核对时发现被人改过 |
 | `none_eligible` | 所有卡在服务端重算后都不需要 / 不能改 |
+| `advice_changed` | 池仍在，但部分卡的建议值已变；没有任何一张可写 |
 | `advice_unavailable` | 拆借建议读不到，或池已不存在；一张都没写 |
 | `gateway_unavailable` | 读不到 CPA 凭证列表；一张都没写 |
 | `refused` | 第一张就被 CPA 拒绝 |
@@ -203,6 +206,8 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | `skipped_changed` | 现值既不是本批次写的值，也不是写前的值（被别人改过） | 否 |
 | `already_restored` | 现值已经等于写前的值 | 否 |
 | `skipped_missing` | 凭证已不存在或名称 / `auth_index` 对不上 | 否 |
+| `skipped_not_written` | 这一批没有实际写这张（写前被跳过或没轮到） | 否 |
+| `skipped_expired` | 撤回已过期 | 否 |
 
 `expired == true` 时预览仍返回 200 和全部卡片，`restorable_count == 0`，页面只显示记录、不显示「撤回」按钮。执行接口此时回答 409 `revert_expired`。
 
@@ -237,6 +242,11 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 6. 撤回批次本身不能再一键撤回；原批次在有效期内可以再次点撤回，但已经恢复过的卡会显示 `already_restored`，不会重复写。
 7. 撤回占用同一个全局写锁与同池守卫。
 
+### 3.3 托管中的供应商不能撤回
+
+供应商处于 `running` / `idle` 时，托管循环可能正在写，撤回会和它抢同一张卡。预览与执行都在拿写锁之前拒绝：HTTP 409，`code: lending_managed_active`，响应带 `provider` 与 `state`，提示「先暂停托管再撤回」。`paused` / `failed` / `not_managed`（含退出之后）允许撤回；出错态状态条本身有「撤回上次调节」，退出后最近一次调节仍在有效期内可撤回。
+
+引擎从 `Session.ManagedState` 取这个状态；S8 没有接托管时视为 `not_managed`，S10 接自己的状态表。撤回成功后基线更新为恢复值，所以「继续托管」从现在的数字重新算。
 ## 4. 调节记录
 
 `GET /api/v1/management/quota/lending/adjustments?limit=50&cursor=&source=&provider=&pool_id=`
@@ -365,14 +375,14 @@ S10 在自己的分支上实现，可以补充字段；下面这些名字与取�
 
 | 字段 | 取值 | 说明 |
 |---|---|---|
-| `enabled` | bool | 网页总开关；上线默认 `false`。关着时两个按钮都不出现，托管不动 |
+| `enabled` | bool | 网页总开关；上线默认 `false`。关着时两个按钮都不出现；已托管的供应商进入「已暂停」，原因 `master_switch_off`，循环不写。部署侧强关同理 |
 | `enabled_source` | `web` / `env_force_on` / `env_force_off` | 部署侧环境值压过网页；强关时网页打不开、托管全部暂停 |
-| `notification_level` | `all` / `pause_failure` / `off` | 飞书通知级别；默认 `all` |
+| `notification_level` | `all` / `pause_failure` | 飞书通知级别；默认 `all` |
 
 总开关关过再打开，托管不自动恢复：每个供应商停在 `paused`，原因 `master_switch_off`，要逐个「继续托管」（PRD AC-45）。
 ## 6. 服务端校验（写入目标数字的唯一来源）
 
-PM 在派发里补的规则，S1 已按此实现：
+PM 在派发里补的规则，S8 按此实现：
 
 1. 写入值永远取**服务端在写的那一刻**用同一份建议（`quota.ProjectLendingAdvice`）重算出的 `suggested_priority`；请求里的 `target_priority` 只用来核对。
 2. 不一致 → 这张卡 `skipped_advice_changed`，不写；不是 400，因为其余卡可能仍然可写。
@@ -410,11 +420,11 @@ PM 在派发里补的规则，S1 已按此实现：
 - 拆借数据缺失或读取失败：`lending` 整个对象不出现（现有行为），不出现两个按钮、状态条、撤回条（PRD AC-50）。
 - 旧网关没有建议数据：`lending` 不出现；页面不出现新元素。
 - 网页总开关关着：`write_enabled == false`，前端不显示「按推荐配置」「加入托管」；读取字段仍返回，便于设置页显示。
-- 新字段是增量；S1 只实现撤回相关的引擎方法，`write_enabled` / `managed_*` 由 S10/S11 接到响应上，字段名与取值按本节固定。
+- 新字段是增量；S8 只实现撤回相关的引擎方法，`write_enabled` / `managed_*` 由 S10/S11 接到响应上，字段名与取值按本节固定。
 
 ## 8. 数据模型（迁移 069）
 
-迁移编号分配：**S1 用 `069_*`；托管用 `070_*`；通知用 `071_*`**，不要互相占用。S1 只建下表；托管状态表由 S10 在 `070` 里补。
+迁移编号分配：**S8 用 `069_*`；托管用 `070_*`；通知用 `071_*`**，不要互相占用。S8 只建下表；托管状态表由 S10 在 `070` 里补。
 
 ### 8.1 `quota_lending_write_batches`
 
@@ -566,68 +576,105 @@ PM 在派发里补的规则，S1 已按此实现：
 
 ## 12. Go 接口骨架（S10 按此编译）
 
-包 `internal/lending`：
+骨架已经在 `internal/lending` 提交为可编译的 Go 文件（`types.go`、`engine.go`），下面是公开面。接口以文件为准；S10 只依赖这些类型，不直接写 SQL。
 
 ```go
+package lending
+
 type Source string
 const (
     SourceManual Source = "manual"
     SourceAuto   Source = "auto"
 )
 
+type ManagedState string
+const (
+    ManagedNotManaged ManagedState = "not_managed"
+    ManagedRunning    ManagedState = "running"
+    ManagedIdle       ManagedState = "idle"
+    ManagedPaused     ManagedState = "paused"
+    ManagedFailed     ManagedState = "failed"
+)
+
 type Options struct {
-    RevertRetention   time.Duration // default 168h
-    SnapshotRetention time.Duration // default 720h
-    PoolInterval      time.Duration // default 1h; S10 guard
-    CardDailyLimit    int           // default 3; S10 guard
-    WriteRetry        int           // default 1; S10 loop
-    LoopInterval      time.Duration // default 30s; S10 loop
+    RevertRetention   time.Duration
+    SnapshotRetention time.Duration
+    PoolInterval      time.Duration
+    CardDailyLimit    int
+    WriteRetry        int
+    LoopInterval      time.Duration
 }
 
-// Gateway is the slice of *management.Client the engine may use. The engine
-// never sends a field other than priority, and the PATCH body it builds is
-// exactly {"name": ..., "priority": ...}.
-type Gateway interface {
-    AuthFiles(context.Context) (management.AuthFilesResponse, error)
-    PatchAuthFileFields(context.Context, string, map[string]any) (map[string]any, error)
-}
-
-// AdviceFunc returns the current advice from the same pure projection the page
-// reads. The engine calls it inside the write window, so the target it writes is
-// not the client's number.
-type AdviceFunc func(context.Context) (quota.LendingResult, error)
-
-// Session binds one engine call to a gateway and the advice computed from the
-// same live roster. Background callers construct it without an HTTP request.
-type Session struct {
-    Gateway Gateway
-    Advice  AdviceFunc
-    Audit   AuditMeta
-}
-
-type AuditMeta struct {
-    RequestID       string
-    SourceSummary   string
-    ClientRequestID string
-}
-
-type Engine struct{ /* Store, Gate, Now, Options */ }
 func New(store Store, gate Gate, now func() time.Time, options Options) *Engine
+func (e *Engine) Options() Options
 
 func (e *Engine) Apply(ctx context.Context, session Session, request ApplyRequest) (ApplyResult, error)
 func (e *Engine) PreviewRevert(ctx context.Context, session Session, batchID string) (RevertPreview, error)
 func (e *Engine) Revert(ctx context.Context, session Session, batchID string) (ApplyResult, error)
 func (e *Engine) Adjustments(ctx context.Context, query AdjustmentQuery) (AdjustmentPage, error)
 func (e *Engine) LatestRevertableBatch(ctx context.Context, poolID string) (*Batch, error)
+func (e *Engine) PruneBatches(ctx context.Context, beforeMS int64) (int64, error)
 
 // S10 helpers.
 func (e *Engine) LastSet(ctx context.Context, authIndex string) (Baseline, bool, error)
 func (e *Engine) LastAdjustmentAt(ctx context.Context, poolID string) (*int64, error)
 func (e *Engine) CardAdjustmentCounts(ctx context.Context, authIndexes []string, sinceMS int64) (map[string]int, error)
+
+type Gateway interface {
+    AuthFiles(context.Context) (management.AuthFilesResponse, error)
+    PatchAuthFileFields(context.Context, string, map[string]any) (map[string]any, error)
+}
+type AdviceFunc func(context.Context) (quota.LendingResult, error)
+type Gate interface {
+    Acquire(context.Context) error
+    Release()
+}
+type Session struct {
+    Gateway      Gateway
+    Advice       AdviceFunc
+    Audit        AuditMeta
+    ManagedState func(context.Context, string) (ManagedState, error) // nil = not managed
+}
+type AuditMeta struct {
+    RequestID       string
+    SourceSummary   string
+    ClientRequestID string
+}
+
+type Store interface {
+    CreateBatch(context.Context, Batch, []Snapshot) error
+    CompleteBatch(context.Context, string, BatchSummary, int64) error
+    Batch(context.Context, string) (Batch, error)
+    Snapshots(context.Context, string) ([]Snapshot, error)
+    MarkSnapshotWritten(context.Context, string, string, int64) error
+    BeginAdjustment(context.Context, Adjustment, AuditMeta) (int64, error)
+    CompleteAdjustment(context.Context, int64, string, string, AuditMeta, int64) error
+    LatestRevertableBatch(context.Context, string, int64) (*Batch, error)
+    Adjustments(context.Context, AdjustmentQuery) (AdjustmentPage, error)
+    UpsertBaseline(context.Context, Baseline) error
+    Baseline(context.Context, string) (Baseline, bool, error)
+    LastAdjustmentAt(context.Context, string) (*int64, error)
+    AdjustmentCounts(context.Context, []string, int64) (map[string]int, error)
+    DeleteBatchesBefore(context.Context, int64) (int64, error)
+}
+
+var (
+    ErrWriteBusy         = errors.New("lending write busy")
+    ErrPoolBusy          = errors.New("lending batch already running for this pool")
+    ErrBatchNotFound     = errors.New("lending batch not found")
+    ErrRevertExpired     = errors.New("lending revert expired")
+    ErrRevertNotAllowed  = errors.New("lending batch cannot be reverted")
+    ErrRecordUnavailable = errors.New("lending record unavailable")
+    ErrManagedActive     = errors.New("lending managed loop is active; pause it before reverting")
+)
+
+type PoolBusyError struct {
+    PoolID        string
+    ActiveBatchID string
+}
 ```
 
-`Store` 与 `Gate` 也用接口，实现分别在 `internal/repository` 与 `internal/api`。S10 只依赖 `Engine`、`Session`、`ApplyRequest`、结果类型与枚举；不直接写 SQL。
-
+HTTP 层把 `ErrWriteBusy` 映射为 503，把 `*PoolBusyError` 映射为 409 `lending_batch_busy`，把 `ErrManagedActive` 映射为 409 `lending_managed_active`，把 `ErrRecordUnavailable` 映射为 500 `lending_record_failed`。
 ## 13. 验收对照
 
 | PRD | 本契约/实现 |
@@ -641,12 +688,13 @@ func (e *Engine) CardAdjustmentCounts(ctx context.Context, authIndexes []string,
 | AC-37 调节记录 | 4、8.3、9 |
 | AC-50 降级 | 7.3 |
 
-## 14. 待产品确认
+## 14. 已确认（2026-11-27，PM 代产品定）
 
-1. **撤回条的批次选择**：7 天内点过多次「按推荐配置」时，撤回条只指向最近一次手动批次（当前契约）。是否要保留多次历史、让用户挑？
-2. **跳过的卡是否进调节记录**：当前只有实际尝试写入的卡进记录；写前核对跳过的卡只在批次结果里。PRD AC-37 的「每次写入每张卡一条」按「写入」理解。
-3. **同池 1 小时间隔是否也约束手动按钮**：当前只约束托管自动调节；人工点「按推荐配置」只受同池并发与写锁约束。若要约束手动，改为 409 `pool_interval`。
-4. **每卡每日 3 次上限是否把人工写入算进去**：当前只作为托管保护线（S10）。人工写入不计入，避免运营连续修正时被锁住。
-5. **「没设」在确认单上的写法**：契约用 `current_priority: null` 表示没设、显示 0；若产品要在确认单写「没设」而不是 0，只需前端文案，不影响接口。
-6. **撤回后基线**：撤回成功后把「上次设成几」更新为恢复值（当前契约）。这样托管不会把撤回当成「有人改过」；如果产品希望撤回后托管保持暂停，需要改 S10 的判定。
-7. **托管加入时的来源记录**：加入时「先配好」当前记为 `manual`（运营触发），托管循环记为 `auto`。是否需要单独的 `onboarding` 来源？契约枚举只有 `manual`/`auto`（PRD AC-37）。
+1. **撤回条的批次选择**：只指向最近一次手动批次。7 天内点过多次时，更早的批次在调节记录里仍可查，不再给一键撤回。
+2. **跳过的卡是否进调节记录**：不进；写前核对跳过的卡留在批次结果里，批次记录本身可查。AC-37 的「写入」按实际尝试写入理解。
+3. **同池 1 小时间隔是否约束手动按钮**：不约束。间隔只写在托管规则里（6.5、AC-41、AC-43）。
+4. **每卡每日 3 次上限是否把人工写入算进去**：不算，只作托管保护线。
+5. **「没设」在确认单上的写法**：显示 0（AC-20：没设按 0 显示，不另写字）；接口仍用 `current_priority: null` 表示没设。
+6. **撤回后基线**：撤回成功后把「上次设成几」更新为恢复值（见 3.3），托管继续时从现在的数字重新算。
+
+契约与最终代码不一致时以代码为准，并在提交前回头改这份契约，保证 S10/S11 按它写不会落空。

@@ -29,6 +29,7 @@ type Config struct {
 	Usage          UsageConfig
 	Quota          QuotaConfig
 	Automation     AutomationConfig
+	Lending        LendingConfig
 	Feishu         FeishuConfig
 	Ollama         OllamaConfig
 	PublicURL      string
@@ -513,6 +514,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	lendingConfig, err := loadLendingConfig()
+	if err != nil {
+		return Config{}, err
+	}
 	feishuConfig, err := loadFeishuConfig()
 	if err != nil {
 		return Config{}, err
@@ -577,6 +582,7 @@ func Load() (Config, error) {
 		Usage:             usage,
 		Quota:             quotaConfig,
 		Automation:        automationConfig,
+		Lending:           lendingConfig,
 		Feishu:            feishuConfig,
 		Ollama:            ollamaConfig,
 		BasePath:          basePath,
@@ -710,6 +716,94 @@ func deriveUsageAddr(rawBaseURL string) string {
 	return parsed.Hostname() + ":" + port
 }
 
+// LendingConfig is the quota-lending write engine's window and protection
+// settings. The PRD's numbers are illustrative, so each one is an environment
+// variable with a documented range rather than a compiled constant; the engine
+// receives the parsed values and never reads the environment itself.
+type LendingConfig struct {
+	RevertRetention   time.Duration
+	SnapshotRetention time.Duration
+	PoolInterval      time.Duration
+	CardDailyLimit    int
+	WriteRetry        int
+	LoopInterval      time.Duration
+	// Enabled is the deployment-side master switch: nil follows the web switch,
+	// true forces it on and false forces it off.
+	Enabled *bool
+}
+
+const (
+	DefaultLendingRevertRetention   = 168 * time.Hour
+	DefaultLendingSnapshotRetention = 720 * time.Hour
+	DefaultLendingPoolInterval      = time.Hour
+	DefaultLendingCardDailyLimit    = 3
+	DefaultLendingWriteRetry        = 1
+	DefaultLendingLoopInterval      = 30 * time.Second
+)
+
+func loadLendingConfig() (LendingConfig, error) {
+	revertRetention, err := parseDurationEnv("OMCPA_LENDING_REVERT_RETENTION", DefaultLendingRevertRetention)
+	if err != nil {
+		return LendingConfig{}, err
+	}
+	if revertRetention < time.Hour || revertRetention > 720*time.Hour {
+		return LendingConfig{}, fmt.Errorf("OMCPA_LENDING_REVERT_RETENTION must be between 1h and 720h: %s", revertRetention)
+	}
+	snapshotRetention, err := parseDurationEnv("OMCPA_LENDING_SNAPSHOT_RETENTION", DefaultLendingSnapshotRetention)
+	if err != nil {
+		return LendingConfig{}, err
+	}
+	if snapshotRetention < 24*time.Hour || snapshotRetention > 8760*time.Hour {
+		return LendingConfig{}, fmt.Errorf("OMCPA_LENDING_SNAPSHOT_RETENTION must be between 24h and 8760h: %s", snapshotRetention)
+	}
+	poolInterval, err := parseDurationEnv("OMCPA_LENDING_POOL_INTERVAL", DefaultLendingPoolInterval)
+	if err != nil {
+		return LendingConfig{}, err
+	}
+	if poolInterval < time.Minute || poolInterval > 24*time.Hour {
+		return LendingConfig{}, fmt.Errorf("OMCPA_LENDING_POOL_INTERVAL must be between 1m and 24h: %s", poolInterval)
+	}
+	loopInterval, err := parseDurationEnv("OMCPA_LENDING_LOOP_INTERVAL", DefaultLendingLoopInterval)
+	if err != nil {
+		return LendingConfig{}, err
+	}
+	if loopInterval < 5*time.Second || loopInterval > 10*time.Minute {
+		return LendingConfig{}, fmt.Errorf("OMCPA_LENDING_LOOP_INTERVAL must be between 5s and 10m: %s", loopInterval)
+	}
+	cardDailyLimit := DefaultLendingCardDailyLimit
+	if raw := strings.TrimSpace(os.Getenv("OMCPA_LENDING_CARD_DAILY_LIMIT")); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || parsed < 0 || parsed > 100 {
+			return LendingConfig{}, fmt.Errorf("OMCPA_LENDING_CARD_DAILY_LIMIT must be an integer between 0 and 100: %q", raw)
+		}
+		cardDailyLimit = parsed
+	}
+	writeRetry := DefaultLendingWriteRetry
+	if raw := strings.TrimSpace(os.Getenv("OMCPA_LENDING_WRITE_RETRY")); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || parsed < 0 || parsed > 5 {
+			return LendingConfig{}, fmt.Errorf("OMCPA_LENDING_WRITE_RETRY must be an integer between 0 and 5: %q", raw)
+		}
+		writeRetry = parsed
+	}
+	var enabled *bool
+	if raw := strings.TrimSpace(os.Getenv("OMCPA_LENDING_ENABLED")); raw != "" {
+		parsed, parseErr := strconv.ParseBool(raw)
+		if parseErr != nil {
+			return LendingConfig{}, fmt.Errorf("OMCPA_LENDING_ENABLED must be true or false: %q", raw)
+		}
+		enabled = &parsed
+	}
+	return LendingConfig{
+		RevertRetention:   revertRetention,
+		SnapshotRetention: snapshotRetention,
+		PoolInterval:      poolInterval,
+		CardDailyLimit:    cardDailyLimit,
+		WriteRetry:        writeRetry,
+		LoopInterval:      loopInterval,
+		Enabled:           enabled,
+	}, nil
+}
 func parseBoolEnv(name string, fallback bool) (bool, error) {
 	raw := strings.TrimSpace(os.Getenv(name))
 	if raw == "" {
