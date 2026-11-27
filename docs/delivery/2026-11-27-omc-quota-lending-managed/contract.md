@@ -1,0 +1,652 @@
+---
+type: contract
+slug: 2026-11-27-omc-quota-lending-managed
+status: draft
+updated: 2026-11-27
+summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、写前核对、改前快照与撤回、新旧值记录、上次设成几，以及托管与设置的初稿"
+---
+
+# 契约：额度拆借二期（写入、撤回、托管、设置）
+
+对应 PRD：`docs/delivery/2026-11-27-omc-quota-lending-managed/prd.md`（5.1、5.2、6.3～6.6、AC-31～AC-45、AC-50）。现状依据：同目录 `research-write-path.md` 附录 A、B、C、E。本文是前端、托管后端、通知、测试几条线并行开发的接口基准；PRD 与本文冲突时以 PRD 为准，本文只把 PRD 落成可编码的形状。
+
+本文分三块，责任不同：
+
+- **S1（本切片，已实现）**：`/apply`、撤回预览与执行、调节记录、069 数据模型、审计、配置项、写入引擎。
+- **S10（契约初稿）**：托管状态、加入 / 退出 / 暂停 / 继续 / 全部暂停、设置。S10 可以在自己的分支上完善字段并通知，不改 S1 已定的形状。
+- **S11（契约初稿）**：网页总开关与通知级别。S10 实现后端，S11 接页面。
+
+所有路径挂在 `/api/v1` 下，沿用现有控制台会话 cookie、同源要求与 `requireConsoleOrCapability`，**不新增身份、不新增角色**。非 GET 请求必须同源；写入与读取同一权限，与现有「去设置」保存优先级相同。
+
+---
+
+## 1. 端点总表
+
+| 方法 | 路径 | 归属 | 作用 |
+|---|---|---|---|
+| `POST` | `/management/quota/lending/apply` | S1 | 按推荐配置，一个池逐张写 |
+| `GET` | `/management/quota/lending/batches/{batch_id}/revert` | S1 | 撤回预览：会恢复什么、不会动什么 |
+| `POST` | `/management/quota/lending/batches/{batch_id}/revert` | S1 | 执行撤回 |
+| `GET` | `/management/quota/lending/adjustments` | S1 | 调节记录，分页 |
+| `GET` | `/management/quota/lending/managed` | S10 | 各供应商托管状态 |
+| `POST` | `/management/quota/lending/managed/providers/{provider}` | S10 | 加入托管（可先配好） |
+| `DELETE` | `/management/quota/lending/managed/providers/{provider}` | S10 | 退出托管 |
+| `POST` | `/management/quota/lending/managed/providers/{provider}/pause` | S10 | 暂停一个供应商 |
+| `POST` | `/management/quota/lending/managed/providers/{provider}/resume` | S10 | 继续一个供应商 |
+| `POST` | `/management/quota/lending/managed/pause-all` | S10 | 全部暂停 |
+| `GET` | `/management/quota/lending/settings` | S10/S11 | 读总开关与通知级别 |
+| `PUT` | `/management/quota/lending/settings` | S10/S11 | 写总开关与通知级别 |
+
+现有 `GET /management/quota` 与 `GET /management/quota/{authIndex}` 的 `lending` 对象按第 7 节加字段，**不新增读取请求**。
+
+### 1.1 通用错误形状
+
+所有错误都是现有控制台的形状：
+
+```json
+{"error": "human readable", "code": "stable_machine_code"}
+```
+
+| HTTP | `code` | 含义 | 写了 CPA 吗 |
+|---|---|---|---|
+| 400 | `invalid_request` | 请求体不合法（字段、范围、重复卡、超过 100 张） | 没有 |
+| 404 | `lending_batch_not_found` | 批次不存在 | 没有 |
+| 409 | `lending_batch_busy` | 同一个池已有一个批次在写；响应带 `active_batch_id` | 没有 |
+| 409 | `revert_expired` | 批次超过撤回有效期 | 没有 |
+| 409 | `lending_not_managed` | 对未托管的供应商执行暂停 / 继续 | 没有 |
+| 503 | `write_busy` | 全局管理写锁 5 秒内拿不到；什么都没写，可重试 | 没有 |
+| 500 | `lending_record_failed` | 批次或快照记录写不进；什么都没写 | 没有 |
+
+批次已经建立之后的逐张结果一律 HTTP 200，由 `result` 与 `cards[]` 表达；不把「第 3 张失败」变成 HTTP 错误，因为前两张已经写入。
+
+---
+
+## 2. 按推荐配置
+
+`POST /api/v1/management/quota/lending/apply`
+
+### 2.1 请求
+
+```json
+{
+  "pool_id": "codex:pro",
+  "cards": [
+    {"auth_index": "codex-a", "name": "codex-a.json", "current_priority": 0, "target_priority": 10},
+    {"auth_index": "codex-b", "name": "codex-b.json", "current_priority": 10, "target_priority": 20}
+  ]
+}
+```
+
+| 字段 | 类型 | 必有 | 说明 |
+|---|---|---|---|
+| `pool_id` | string | 是 | 池 id，`provider + ":" + plan_type`，与拆借页 `lending.pools[].id` 完全一致 |
+| `cards` | array | 是 | 确认单上「要写」的卡，**只放 `needs_change == true` 且 `can_edit_priority == true` 的卡**；1～100 张，`auth_index` 不得重复 |
+| `cards[].auth_index` | string | 是 | 凭证索引；用于身份核对与读回定位 |
+| `cards[].name` | string | 是 | CPA 凭证文件名（PATCH 实际寻址用的名字），不是页面主名称 |
+| `cards[].current_priority` | int \| null | 是 | 确认时页面「现在」的数字；`null` 表示页面显示的是「没设」（CPA 侧等价 0）。写入前会与网关现值核对 |
+| `cards[].target_priority` | int | 是 | 确认时页面「设成」的数字；**只用于和服务端当场重算的建议核对**，不直接作为写入值 |
+
+不接受 `source`、操作人、任意 CPA 字段。HTTP 入口的写入来源固定为 `manual`。`target_priority` 与 `current_priority` 必须是安全整数（与现有 priority 校验同一范围：正负 9007199254740991）。
+
+### 2.2 响应
+
+```json
+{
+  "batch_id": "b9d1f0e0-4f4e-4c0e-9d64-2f5d4f0a6a11",
+  "pool_id": "codex:pro",
+  "provider": "codex",
+  "source": "manual",
+  "result": "partial",
+  "reason_code": "",
+  "counts": {"requested": 2, "applied": 1, "failed": 1, "skipped": 0, "not_attempted": 0},
+  "cards": [
+    {"auth_index": "codex-a", "name": "codex-a.json", "status": "applied", "old_priority": 0, "target_priority": 10, "new_priority": 10, "error_code": "", "message": ""},
+    {"auth_index": "codex-b", "name": "codex-b.json", "status": "readback_mismatch", "old_priority": 10, "target_priority": 20, "new_priority": 10, "error_code": "readback_mismatch", "message": "CPA still reports the old priority"}
+  ],
+  "revert": {"available": true, "batch_id": "b9d1f0e0-4f4e-4c0e-9d64-2f5d4f0a6a11", "expires_at_ms": 1795828800000}
+}
+```
+
+| 字段 | 类型 | 必有 | 说明 |
+|---|---|---|---|
+| `batch_id` | string | 是 | 本次批次 id；即使一张都没写也有，用来看记录 |
+| `pool_id` / `provider` | string | 是 | 冗余返回，前端不必回查 |
+| `source` | string | 是 | 本入口固定 `manual` |
+| `result` | string | 是 | `success` / `partial` / `nothing_written`，见 2.4 |
+| `reason_code` | string | 否 | `result == nothing_written` 时给批次级原因，见 2.4 |
+| `counts.requested` | int | 是 | 请求里的卡数 |
+| `counts.applied` | int | 是 | 写入并读回一致的卡数 |
+| `counts.failed` | int | 是 | 已尝试但失败的卡数（`refused`、`readback_mismatch`、`record_failed`） |
+| `counts.skipped` | int | 是 | 写前核对 / 建议已变 / 不具备条件而跳过的卡数 |
+| `counts.not_attempted` | int | 是 | 前面失败后没有写的卡数 |
+| `cards[]` | array | 是 | 与请求同序，每张一张；见 2.3 |
+| `revert` | object \| null | 否 | 有已写入的卡时给；`available == true` 表示撤回条可显示 |
+
+`cards[]` 顺序与请求一致（前端按确认单逐行展示）；实际写入顺序是「建议数字从小到大」，由引擎决定，不改变响应顺序。
+
+### 2.3 逐张结果取值表
+
+`cards[].status` 是稳定枚举；页面文案键由前端自己定，**不要用 `message` 当机器判断**。
+
+| `status` | 何时 | 写了这一张吗 | 是否继续后面的卡 | `message` 口径 |
+|---|---|---|---|---|
+| `applied` | PATCH 成功，且读回是新数字 | 是 | 继续 | 空 |
+| `skipped_changed` | 写前核对：网关现值与 `current_priority` 不同；或名称 / `auth_index` 已对不上 | 否 | 继续 | 如「刚刚有人改过，这次没写」 |
+| `skipped_advice_changed` | 服务端当场重算的建议与 `target_priority` 不同；或池 / 卡已不在建议里 | 否 | 继续 | 如「建议已变，这次没写」 |
+| `skipped_not_eligible` | 服务端重算后该卡不是「要改」或「能改」 | 否 | 继续 | 如「这张卡现在不用改」 |
+| `refused` | CPA 拒绝（非 2xx、连接失败、超时、插件虚拟凭证 409 等） | 否（CPA 未接受） | **停止**，后面的 `not_attempted` | 如「CPA 没有接受这次修改」 |
+| `readback_mismatch` | PATCH 回成功，但读回仍是旧数字或找不到这张卡 | 可能是，但未生效 | **停止** | 如「写进去了，但读回来还是旧数字」 |
+| `record_failed` | 这张卡的「新旧值记录 + 审计 attempt」写不进，按「记不进就不写」中止 | 否 | **停止** | 如「记录写不进，这张没有写」 |
+| `not_attempted` | 前面某张失败，这张没有轮到 | 否 | — | 空；前端显示「没写」 |
+
+`old_priority: int | null`：写前读到的值；`null` 表示 CPA 里没有显式优先级（等价 0，撤回时写 0）。`new_priority: int | null`：读回的实际值；未写入或读不到时为 `null`。
+
+### 2.4 批次结果
+
+| `result` | 条件 | `reason_code` |
+|---|---|---|
+| `success` | 请求里所有卡都 `applied` | 空 |
+| `partial` | 至少一张 `applied`，且至少一张失败 / 未轮到的卡 | 空 |
+| `nothing_written` | 没有任何一张 `applied` | 取下方批次级原因 |
+
+批次级 `reason_code`（`nothing_written` 时）：
+
+| `reason_code` | 含义 |
+|---|---|
+| `all_changed` | 所有卡都在写前核对时发现被人改过 |
+| `none_eligible` | 所有卡在服务端重算后都不需要 / 不能改 |
+| `advice_unavailable` | 拆借建议读不到，或池已不存在；一张都没写 |
+| `gateway_unavailable` | 读不到 CPA 凭证列表；一张都没写 |
+| `refused` | 第一张就被 CPA 拒绝 |
+| `readback_mismatch` | 第一张写完读回不一致 |
+| `record_unavailable` | 第一张的新旧值记录写不进 |
+
+「写入繁忙」与「同池并发」不是批次结果，是 HTTP 503 / 409（1.1），因为这时连批次都不建。
+
+### 2.5 写入规则（引擎行为，测试按此钉）
+
+1. 取全局管理写锁；拿不到 → 503，什么都没写。
+2. 同一个池同时只允许一个批次；已有 → 409 `lending_batch_busy`，响应带 `active_batch_id`。这是进程内守卫，单副本部署成立。
+3. 在锁内读一次 CPA 凭证列表，并让服务端用同一份建议重新计算池与每张卡的建议值。
+4. 逐张校验（第 6 节）；不合格的卡跳过，不改写。
+5. 按 `target_priority` 从小到大写入（最该省着用的卡先写）；同值按 `auth_index` 升序。
+6. 每张写之前，先把「新旧值记录 + 审计 attempt」写进库；写不进就不写这一张，并停止。
+7. PATCH 体**只有 `name` 与 `priority`**；身份核对用 `auth_index`，不放进 PATCH 体。
+8. 写完读回一次凭证列表，核对这张卡是新数字；不一致就停止。
+9. 一张 `refused` / `readback_mismatch` / `record_failed`，后面的卡一律 `not_attempted`；已写的保留。
+10. 整批释放写锁；写批次汇总与审计。
+## 3. 撤回
+
+### 3.1 预览
+
+`GET /api/v1/management/quota/lending/batches/{batch_id}/revert`
+
+```json
+{
+  "batch_id": "b9d1f0e0-4f4e-4c0e-9d64-2f5d4f0a6a11",
+  "pool_id": "codex:pro",
+  "provider": "codex",
+  "expires_at_ms": 1795828800000,
+  "expired": false,
+  "restorable_count": 1,
+  "cards": [
+    {"auth_index": "codex-a", "name": "codex-a.json", "status": "restore", "current_priority": 10, "restore_priority": 0, "message": ""},
+    {"auth_index": "codex-b", "name": "codex-b.json", "status": "skipped_changed", "current_priority": 25, "restore_priority": 10, "message": "写入之后被改成了 25，不动它"},
+    {"auth_index": "codex-c", "name": "codex-c.json", "status": "already_restored", "current_priority": 0, "restore_priority": 0, "message": "现在已经是写之前的数字，不动它"}
+  ]
+}
+```
+
+| 预览 `status` | 何时 | 执行时会写吗 |
+|---|---|---|
+| `restore` | 现值等于本批次写进去的值 | 是 |
+| `skipped_changed` | 现值既不是本批次写的值，也不是写前的值（被别人改过） | 否 |
+| `already_restored` | 现值已经等于写前的值 | 否 |
+| `skipped_missing` | 凭证已不存在或名称 / `auth_index` 对不上 | 否 |
+
+`expired == true` 时预览仍返回 200 和全部卡片，`restorable_count == 0`，页面只显示记录、不显示「撤回」按钮。执行接口此时回答 409 `revert_expired`。
+
+### 3.2 执行
+
+`POST /api/v1/management/quota/lending/batches/{batch_id}/revert`
+
+请求体可以为空或 `{}`。响应与 `/apply` 同形，但卡片用恢复语义：
+
+```json
+{
+  "batch_id": "0b6e1a1e-6b3e-4f3a-9d2e-2b7f4c1e8a22",
+  "revert_of_batch_id": "b9d1f0e0-4f4e-4c0e-9d64-2f5d4f0a6a11",
+  "pool_id": "codex:pro",
+  "provider": "codex",
+  "source": "manual",
+  "result": "success",
+  "counts": {"requested": 1, "applied": 1, "failed": 0, "skipped": 2, "not_attempted": 0},
+  "cards": [
+    {"auth_index": "codex-a", "name": "codex-a.json", "status": "applied", "old_priority": 10, "target_priority": 0, "new_priority": 0, "error_code": "", "message": ""}
+  ]
+}
+```
+
+执行规则：
+
+1. 不覆盖被改过的卡：现值不是本批次写进去的值，就 `skipped_changed` / `already_restored`，单独写明。
+2. 恢复成写前的数字；写前没设的写 0（CPA 里 0 等于删属性）。
+3. 逐张写、按 `target_priority`（恢复值）从小到大；也可能写一半，结果类别与 2.3 相同。
+4. 撤回本身留调节记录（`action: revert`）与审计，来源 `manual`，理由「撤回」。
+5. 撤回也更新「上次设成几」基线，因为卡片现在的值就是 OMC 最后一次写的结果。
+6. 撤回批次本身不能再一键撤回；原批次在有效期内可以再次点撤回，但已经恢复过的卡会显示 `already_restored`，不会重复写。
+7. 撤回占用同一个全局写锁与同池守卫。
+
+## 4. 调节记录
+
+`GET /api/v1/management/quota/lending/adjustments?limit=50&cursor=&source=&provider=&pool_id=`
+
+| 参数 | 说明 |
+|---|---|
+| `limit` | 1～200，默认 50 |
+| `cursor` | 上一页返回的 `next_cursor`，不透明字符串；没有就是第一页 |
+| `source` | `manual` / `auto`，可选 |
+| `provider` | 归一化 provider，可选 |
+| `pool_id` | 池 id，可选 |
+
+```json
+{
+  "items": [
+    {
+      "id": 981,
+      "occurred_at_ms": 1795224000000,
+      "completed_at_ms": 1795224001500,
+      "source": "manual",
+      "action": "write",
+      "pool_id": "codex:pro",
+      "provider": "codex",
+      "auth_index": "codex-a",
+      "name": "codex-a.json",
+      "display_name": "ops@acme-labs.example",
+      "old_priority": 0,
+      "new_priority": 10,
+      "reason": "按推荐配置",
+      "result": "success",
+      "error_code": "",
+      "batch_id": "b9d1f0e0-4f4e-4c0e-9d64-2f5d4f0a6a11"
+    }
+  ],
+  "next_cursor": "1795224000000:981"
+}
+```
+
+- 最近的在最前（`occurred_at_ms` 降序，同毫秒按 `id` 降序）。
+- 一行 = 一次实际尝试写入的卡；跳过的卡不进记录（它们没被写）。批次结果与跳过原因在批次响应里。
+- `action` 取 `write` / `revert`；`result` 取 `success` / `failure`；`error_code` 与 2.3 的失败码一致。
+- `display_name` 是页面主名称（与拆借页大字一致），审计里也用它；`name` 是 CPA 文件名。
+- 「谁」只有 `source`（自动 / 手动），没有操作人。
+- 记录长期保留，与操作审计同口径；不返回凭证密钥、令牌或文件内容。
+
+## 5. 托管（S10 契约初稿）
+
+S10 在自己的分支上实现，可以补充字段；下面这些名字与取值先定下来，前端按此开发。
+
+### 5.1 状态对象
+
+```json
+{
+  "provider": "codex",
+  "state": "idle",
+  "reason_code": "awaiting_reading",
+  "reason": "",
+  "since_ms": 1795224000000,
+  "last_adjustment": {
+    "occurred_at_ms": 1795220400000,
+    "batch_id": "b9d1f0e0-4f4e-4c0e-9d64-2f5d4f0a6a11",
+    "cards": [{"name": "codex-a.json", "old_priority": 0, "new_priority": 10}]
+  },
+  "next_earliest_ms": 1795222200000,
+  "daily_limit_reached": false
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `provider` | string | 归一化 provider |
+| `state` | string | `not_managed` / `running` / `idle` / `paused` / `failed` |
+| `reason_code` | string | 稳定枚举，见 5.2 |
+| `reason` | string | 可展示的补充说明；不用它做判断 |
+| `since_ms` | int64 | 进入当前状态的时刻 |
+| `last_adjustment` | object \| null | 最近一次自动或手动调节（含来源）；没有为 `null` |
+| `next_earliest_ms` | int64 \| null | 下次最早可能调节的时刻；待命 / 暂停时为 `null` |
+| `daily_limit_reached` | bool | 是否已到每卡每日上限 |
+
+`state` 与 PRD 6.4 的四种状态一一对应：`running` 托管中、`idle` 托管中 · 待命、`paused` 已暂停、`failed` 已暂停 · 出错；`not_managed` 表示没加入。
+
+### 5.2 原因码
+
+`not_managed`、`no_advice`、`reading_stale`、`pool_too_small`、`awaiting_next_reading`、`pool_interval`、`write_busy`、`manual_priority_change`、`operator_paused`、`operator_pause_all`、`master_switch_off`、`write_failed`、`daily_limit`、`joined`。
+
+暂停 / 出错的 `reason_code` 必须是稳定枚举；状态条把 `reason_code` 翻成文案，`reason` 只作补充。
+
+### 5.3 接口
+
+`GET /management/quota/lending/managed` → `{"providers": [<状态对象>]}`，只列已托管的供应商；没有时 `providers: []`。
+
+`POST /management/quota/lending/managed/providers/{provider}`
+
+```json
+{
+  "configure_first": true,
+  "cards": [
+    {"auth_index": "codex-a", "name": "codex-a.json", "current_priority": 0, "target_priority": 10}
+  ]
+}
+```
+
+- `configure_first` 默认 `true`：按 2.1 的形状先写这个供应商下所有池「要改」且「能改」的卡，全部成功才开启托管；没有全部成功时不开启，返回 `apply` 结果。
+- `cards` 与 `/apply` 同形，可以包含多个池的卡；每个池分别成批。
+- 响应：`{"managed": <状态对象>, "apply": <批次响应> | null}`。`apply` 为 `null` 表示没有要配的卡。
+
+`DELETE /management/quota/lending/managed/providers/{provider}` → `{"managed": <状态对象>}`；`state` 变 `not_managed`。退出不改已设的数字。
+
+`POST /.../providers/{provider}/pause`、`/resume` → `{"managed": <状态对象>}`；对 `not_managed` 的供应商回答 409 `lending_not_managed`。
+
+`POST /management/quota/lending/managed/pause-all` → `{"providers": [<状态对象>]}`，全部进入 `paused`，原因 `operator_pause_all`。
+
+### 5.4 设置
+
+`GET /management/quota/lending/settings`
+
+```json
+{"enabled": false, "enabled_source": "web", "notification_level": "all"}
+```
+
+`PUT /management/quota/lending/settings`
+
+```json
+{"enabled": true, "notification_level": "pause_failure"}
+```
+
+| 字段 | 取值 | 说明 |
+|---|---|---|
+| `enabled` | bool | 网页总开关；上线默认 `false`。关着时两个按钮都不出现，托管不动 |
+| `enabled_source` | `web` / `env_force_on` / `env_force_off` | 部署侧环境值压过网页；强关时网页打不开、托管全部暂停 |
+| `notification_level` | `all` / `pause_failure` / `off` | 飞书通知级别；默认 `all` |
+
+总开关关过再打开，托管不自动恢复：每个供应商停在 `paused`，原因 `master_switch_off`，要逐个「继续托管」（PRD AC-45）。
+## 6. 服务端校验（写入目标数字的唯一来源）
+
+PM 在派发里补的规则，S1 已按此实现：
+
+1. 写入值永远取**服务端在写的那一刻**用同一份建议（`quota.ProjectLendingAdvice`）重算出的 `suggested_priority`；请求里的 `target_priority` 只用来核对。
+2. 不一致 → 这张卡 `skipped_advice_changed`，不写；不是 400，因为其余卡可能仍然可写。
+3. 池不在重算结果里、卡不在池里、卡不是 `needs_change == true`、`can_edit_priority == false`、`priority_known == false` → 跳过。
+4. `current_priority` 必须等于写前读到的网关现值（`null` 按 0）；不同 → `skipped_changed`。
+5. 只接受 `pool_id` + `cards[]` 的固定形状；未知字段**拒绝**（400 `invalid_request`）。这条防止前端把任意 CPA 字段带进来。
+6. 一次最多 100 张，`auth_index` 不得重复。
+7. 建议算法不改：谁排前面、数字怎么定、哪些卡不动仍由 `internal/quota/lending.go` 唯一决定；三处读取（拆借页、OAuth 入口、凭证详情）继续同源。
+
+## 7. 现有响应的增量字段（页面读取不新增请求）
+
+加在 `GET /management/quota` 的 `lending` 与 `GET /management/quota/{authIndex}` 的 `lending` 上。
+
+### 7.1 `lending` 顶层
+
+| 字段 | 类型 | 必有 | 说明 |
+|---|---|---|---|
+| `write_enabled` | bool | 是（有 `lending` 时） | 两个写入按钮是否可以出现：网页总开关开着，且部署侧没有强关 |
+| `managed_enabled` | bool | 是 | 部署侧是否允许托管；与 `write_enabled` 分开，便于页面区分「总开关关」与「部署禁用」 |
+
+### 7.2 `lending.pools[]` 增量
+
+| 字段 | 类型 | 必有 | 说明 |
+|---|---|---|---|
+| `managed_state` | string | 是 | `not_managed` / `running` / `idle` / `paused` / `failed`；该池所在供应商的托管状态 |
+| `managed_reason_code` | string | 否 | 暂停 / 出错 / 待命的原因码，见 5.2 |
+| `revert_batch_id` | string | 否 | 可以一键撤回的最近一个手动批次；没有则省略 |
+| `revert_expires_at_ms` | int64 | 否 | 该批次的撤回到期时刻；`revert_batch_id` 有值时才有 |
+| `revert_available` | bool | 是 | 现在是否可以显示撤回条（有效期内且至少一张可恢复） |
+
+`lending.detail` 里的 `pool` 用同一组字段；没有池时 `pool` 仍为 `null`，不因新字段改变。
+
+### 7.3 兼容
+
+- 拆借数据缺失或读取失败：`lending` 整个对象不出现（现有行为），不出现两个按钮、状态条、撤回条（PRD AC-50）。
+- 旧网关没有建议数据：`lending` 不出现；页面不出现新元素。
+- 网页总开关关着：`write_enabled == false`，前端不显示「按推荐配置」「加入托管」；读取字段仍返回，便于设置页显示。
+- 新字段是增量；S1 只实现撤回相关的引擎方法，`write_enabled` / `managed_*` 由 S10/S11 接到响应上，字段名与取值按本节固定。
+
+## 8. 数据模型（迁移 069）
+
+迁移编号分配：**S1 用 `069_*`；托管用 `070_*`；通知用 `071_*`**，不要互相占用。S1 只建下表；托管状态表由 S10 在 `070` 里补。
+
+### 8.1 `quota_lending_write_batches`
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `id` | TEXT PK | UUID |
+| `pool_id` | TEXT NOT NULL | `provider:plan_type` |
+| `provider` | TEXT NOT NULL | 归一化 provider |
+| `plan_type` | TEXT NOT NULL | 归一化 plan_type |
+| `source` | TEXT NOT NULL | `manual` / `auto` |
+| `action` | TEXT NOT NULL | `write` / `revert` |
+| `reason` | TEXT NOT NULL | 如「按推荐配置」「撤回」 |
+| `result` | TEXT NOT NULL | `running` / `success` / `partial` / `nothing_written` |
+| `reason_code` | TEXT NOT NULL DEFAULT '' | 批次级原因码 |
+| `revert_of_batch_id` | TEXT NOT NULL DEFAULT '' | 撤回批次的来源批次；写批次为空 |
+| `requested_count` | INTEGER NOT NULL | 请求卡数 |
+| `applied_count` | INTEGER NOT NULL DEFAULT 0 | |
+| `failed_count` | INTEGER NOT NULL DEFAULT 0 | |
+| `skipped_count` | INTEGER NOT NULL DEFAULT 0 | |
+| `not_attempted_count` | INTEGER NOT NULL DEFAULT 0 | |
+| `created_at_ms` | INTEGER NOT NULL | 可注入时钟 |
+| `completed_at_ms` | INTEGER | |
+| `revert_expires_at_ms` | INTEGER NOT NULL DEFAULT 0 | 0 表示不能撤回（如撤回批次） |
+
+索引：`(pool_id, created_at_ms DESC)`、`(created_at_ms DESC)`、`(revert_of_batch_id)`。
+
+### 8.2 `quota_lending_write_snapshots`
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `batch_id` | TEXT NOT NULL | 关联批次 |
+| `auth_index` | TEXT NOT NULL | |
+| `name` | TEXT NOT NULL | CPA 文件名 |
+| `display_name` | TEXT NOT NULL DEFAULT '' | 页面主名称（审计与记录用） |
+| `old_priority` | INTEGER | NULL = 写前没有显式优先级（等价 0） |
+| `new_priority` | INTEGER NOT NULL | 本批次写进去的值 |
+| `written` | INTEGER NOT NULL DEFAULT 0 | 1 = 实际写入过；0 = 已跳过 / 未轮到，撤回不碰 |
+| PRIMARY KEY (`batch_id`, `auth_index`) | | |
+
+快照在第一次 PATCH 之前写入；写成功后把 `written` 置 1。撤回只恢复 `written == 1` 且现值仍等于 `new_priority` 的卡。
+
+### 8.3 `quota_lending_adjustments`
+
+值级记录，一行 = 一次实际尝试写入的卡；先写 attempt 行，写完补结果。审计与它在同一个事务里写，记不进就不写。
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `id` | INTEGER PK AUTOINCREMENT | 分页游标的一部分 |
+| `batch_id` | TEXT NOT NULL | |
+| `occurred_at_ms` | INTEGER NOT NULL | 可注入时钟 |
+| `completed_at_ms` | INTEGER | |
+| `source` | TEXT NOT NULL | `manual` / `auto` |
+| `action` | TEXT NOT NULL | `write` / `revert` |
+| `pool_id` | TEXT NOT NULL | |
+| `provider` | TEXT NOT NULL | |
+| `auth_index` | TEXT NOT NULL | |
+| `name` | TEXT NOT NULL | |
+| `display_name` | TEXT NOT NULL DEFAULT '' | |
+| `old_priority` | INTEGER | NULL = 没设 |
+| `new_priority` | INTEGER NOT NULL | 目标值 |
+| `reason` | TEXT NOT NULL | |
+| `result` | TEXT NOT NULL | `attempt` / `success` / `failure` |
+| `error_code` | TEXT NOT NULL DEFAULT '' | |
+
+索引：`(occurred_at_ms DESC, id DESC)`、`(pool_id, occurred_at_ms DESC)`、`(auth_index, occurred_at_ms DESC)`。
+
+保留：调节记录与操作审计同样长期保留，不做自动清理。
+
+### 8.4 `quota_lending_priority_baseline`
+
+「上次设成几」，供托管判「被动过」。
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `auth_index` | TEXT PK | |
+| `name` | TEXT NOT NULL | |
+| `provider` | TEXT NOT NULL | |
+| `priority` | INTEGER NOT NULL | OMC 最后一次写成的值 |
+| `source` | TEXT NOT NULL | `manual` / `auto` |
+| `batch_id` | TEXT NOT NULL | |
+| `updated_at_ms` | INTEGER NOT NULL | |
+
+每次 OMC 写入（含撤回）成功后 upsert；加入托管时由 S10 用当前值初始化。读取接口在 Go 侧，不直接暴露 SQL。
+
+### 8.5 保留与清理
+
+- 批次 + 快照：撤回有效期（默认 7 天）之后仍保留一段时间供查看，`OMCPA_LENDING_SNAPSHOT_RETENTION` 默认 30 天；过期由维护循环删除批次与快照（调节记录不动）。
+- 调节记录、审计：长期保留；不提供删除接口。
+- 基线：每张卡一行，随写入覆盖。
+## 9. 审计
+
+新事件名：
+
+| 事件 | `target_type` / `target_id` | `result` |
+|---|---|---|
+| `lending.priority_write` | `auth_file` / CPA 文件名 | `attempt` / `success` / `failure` |
+| `lending.priority_revert` | `auth_file` / CPA 文件名 | `attempt` / `success` / `failure` |
+| `lending.batch` | `lending_batch` / 批次 id | 批次结果 |
+
+`details` 固定字段：
+
+```json
+{
+  "batch_id": "b9d1f0e0-…",
+  "pool_id": "codex:pro",
+  "provider": "codex",
+  "source": "manual",
+  "action": "write",
+  "display_name": "ops@acme-labs.example",
+  "old_priority": 0,
+  "new_priority": 10,
+  "reason": "按推荐配置",
+  "error_code": "",
+  "client_request_id": "…"
+}
+```
+
+- 卡的主名称用 `display_name`；`target_id` 用 CPA 文件名，与现有 `auth_file.fields_update` 一致。
+- 不放凭证密钥、令牌、认证文件内容、请求头或 CPA 响应体；details 走 `security.RedactJSON`，文本走 `security.RedactText`。
+- 「记录写不进就不写」对所有实际写入生效：调节记录与审计 attempt 同一事务；失败时这张卡不写。
+- HTTP 触发时带 `request_id` / `source_summary`（IP 掩码与精简 UA）；后台循环没有 HTTP 请求时这两项为空。
+
+## 10. 配置与时间接缝
+
+所有示意数都是环境变量；默认值与范围固定如下。写入 `docs/operations.md`。
+
+| 环境变量 | 默认 | 范围 | 用途 |
+|---|---|---|---|
+| `OMCPA_LENDING_REVERT_RETENTION` | `168h`（7 天） | 1h～720h | 撤回条有效期 |
+| `OMCPA_LENDING_SNAPSHOT_RETENTION` | `720h`（30 天） | 24h～8760h | 批次与快照保留；过期后记录还在、不能撤回 |
+| `OMCPA_LENDING_POOL_INTERVAL` | `1h` | 1m～24h | 同一个池两次自动调节的最小间隔（S10） |
+| `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | 0～100（0 = 不限） | 每张卡每天最多被自动调节的次数（S10） |
+| `OMCPA_LENDING_WRITE_RETRY` | `1` | 0～5 | 写失败自动再试次数（S10） |
+| `OMCPA_LENDING_LOOP_INTERVAL` | `30s` | 5s～10m | 托管后台循环拍长；测试可缩到秒级 |
+| `OMCPA_LENDING_ENABLED` | 未设 | `true` / `false` / 未设 | 部署侧总开关：未设跟随网页；`true` 强开；`false` 强关（S10） |
+
+- 时间一律从可注入的时钟取：引擎的 `Now func() time.Time`，仓储只接收调用方给的毫秒，不自己调 `time.Now()`。
+- 引擎不读环境变量；`internal/config` 解析后注入 `lending.Options`，测试直接构造 `Options`。
+- HTTP 的超时沿用 `OMCPA_REQUEST_TIMEOUT`；写锁等待沿用现有 5 秒。
+
+## 11. 锁与并发语义
+
+- **整批持锁**：引擎在预检、逐张写、读回、记录期间一直持有全局 `providerWriteGate` 的许可；不是逐张取放。理由：逐张取放会让别的管理写插进来，且后面的卡拿不到锁时前面的已经写了，违背「写入繁忙时什么都没写」。
+- **拿不到锁**：5 秒内拿不到 → HTTP 503 `write_busy`，此时还没读、没建批次、没写 CPA。
+- **别的管理写**：批量期间控制台里保存别的设置会等待最多 5 秒，等不到就 503「写入繁忙」；这是 PRD 6.3 已写明的预期行为，不是错误。
+- **同池并发**：进程内 `pool_id` 守卫；第二个请求在拿全局锁之前就被拒绝，HTTP 409 `lending_batch_busy`，带第一个批次的 `active_batch_id`。单副本部署下成立；多副本不在本项目边界内（Tier 1：一份数据目录一个副本）。
+- **不重入**：已经在批量里的代码不再调用 `gatedProviderListWrite` 或再次 `Acquire`，否则单许可会自我死锁。
+- **释放**：`defer` 释放，任何 panic / 提前返回都不得泄漏许可。
+
+## 12. Go 接口骨架（S10 按此编译）
+
+包 `internal/lending`：
+
+```go
+type Source string
+const (
+    SourceManual Source = "manual"
+    SourceAuto   Source = "auto"
+)
+
+type Options struct {
+    RevertRetention   time.Duration // default 168h
+    SnapshotRetention time.Duration // default 720h
+    PoolInterval      time.Duration // default 1h; S10 guard
+    CardDailyLimit    int           // default 3; S10 guard
+    WriteRetry        int           // default 1; S10 loop
+    LoopInterval      time.Duration // default 30s; S10 loop
+}
+
+// Gateway is the slice of *management.Client the engine may use. The engine
+// never sends a field other than priority, and the PATCH body it builds is
+// exactly {"name": ..., "priority": ...}.
+type Gateway interface {
+    AuthFiles(context.Context) (management.AuthFilesResponse, error)
+    PatchAuthFileFields(context.Context, string, map[string]any) (map[string]any, error)
+}
+
+// AdviceFunc returns the current advice from the same pure projection the page
+// reads. The engine calls it inside the write window, so the target it writes is
+// not the client's number.
+type AdviceFunc func(context.Context) (quota.LendingResult, error)
+
+// Session binds one engine call to a gateway and the advice computed from the
+// same live roster. Background callers construct it without an HTTP request.
+type Session struct {
+    Gateway Gateway
+    Advice  AdviceFunc
+    Audit   AuditMeta
+}
+
+type AuditMeta struct {
+    RequestID       string
+    SourceSummary   string
+    ClientRequestID string
+}
+
+type Engine struct{ /* Store, Gate, Now, Options */ }
+func New(store Store, gate Gate, now func() time.Time, options Options) *Engine
+
+func (e *Engine) Apply(ctx context.Context, session Session, request ApplyRequest) (ApplyResult, error)
+func (e *Engine) PreviewRevert(ctx context.Context, session Session, batchID string) (RevertPreview, error)
+func (e *Engine) Revert(ctx context.Context, session Session, batchID string) (ApplyResult, error)
+func (e *Engine) Adjustments(ctx context.Context, query AdjustmentQuery) (AdjustmentPage, error)
+func (e *Engine) LatestRevertableBatch(ctx context.Context, poolID string) (*Batch, error)
+
+// S10 helpers.
+func (e *Engine) LastSet(ctx context.Context, authIndex string) (Baseline, bool, error)
+func (e *Engine) LastAdjustmentAt(ctx context.Context, poolID string) (*int64, error)
+func (e *Engine) CardAdjustmentCounts(ctx context.Context, authIndexes []string, sinceMS int64) (map[string]int, error)
+```
+
+`Store` 与 `Gate` 也用接口，实现分别在 `internal/repository` 与 `internal/api`。S10 只依赖 `Engine`、`Session`、`ApplyRequest`、结果类型与枚举；不直接写 SQL。
+
+## 13. 验收对照
+
+| PRD | 本契约/实现 |
+|---|---|
+| AC-31 确认单 | 前端按 2.1 组装；服务端不写直到 `POST /apply` |
+| AC-32 写前核对与顺序 | 2.5、6、11 |
+| AC-33 结果 | 2.2、2.3、2.4 |
+| AC-34 写完页面 | 前端用响应里的 `new_priority` 更新；不额外读 |
+| AC-35 改前快照与撤回 | 3、8.2 |
+| AC-36 只写优先级 | 2.5 第 7 条；测试断言 PATCH 体只有 `name`、`priority` |
+| AC-37 调节记录 | 4、8.3、9 |
+| AC-50 降级 | 7.3 |
+
+## 14. 待产品确认
+
+1. **撤回条的批次选择**：7 天内点过多次「按推荐配置」时，撤回条只指向最近一次手动批次（当前契约）。是否要保留多次历史、让用户挑？
+2. **跳过的卡是否进调节记录**：当前只有实际尝试写入的卡进记录；写前核对跳过的卡只在批次结果里。PRD AC-37 的「每次写入每张卡一条」按「写入」理解。
+3. **同池 1 小时间隔是否也约束手动按钮**：当前只约束托管自动调节；人工点「按推荐配置」只受同池并发与写锁约束。若要约束手动，改为 409 `pool_interval`。
+4. **每卡每日 3 次上限是否把人工写入算进去**：当前只作为托管保护线（S10）。人工写入不计入，避免运营连续修正时被锁住。
+5. **「没设」在确认单上的写法**：契约用 `current_priority: null` 表示没设、显示 0；若产品要在确认单写「没设」而不是 0，只需前端文案，不影响接口。
+6. **撤回后基线**：撤回成功后把「上次设成几」更新为恢复值（当前契约）。这样托管不会把撤回当成「有人改过」；如果产品希望撤回后托管保持暂停，需要改 S10 的判定。
+7. **托管加入时的来源记录**：加入时「先配好」当前记为 `manual`（运营触发），托管循环记为 `auto`。是否需要单独的 `onboarding` 来源？契约枚举只有 `manual`/`auto`（PRD AC-37）。
