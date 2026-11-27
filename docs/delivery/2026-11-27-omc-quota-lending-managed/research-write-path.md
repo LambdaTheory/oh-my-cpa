@@ -98,7 +98,49 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 
 ## 附录 B　Q2 审计、快照与撤回
 
-待查。
+**一句话结论**：审计只追加、不记新旧值；凭证字段写没有快照、没有撤回；配置文件写有整份备份与整文档恢复；MCP 的「待审批」是单目标、单版本、10 分钟内由人在控制台批准，且预览里的 before/after 不进审计。
+
+### B.1 审计怎么记
+
+- **表与写入**：`audit_events`（`migrations/004_sensitive_data_cleanup.sql`）有 `occurred_at_ms`、`action`、`target_type`、`target_id`、`result`、`request_id`、`source_summary`、`details_json`；只由 `internal/repository/audit.go` 的 `insertAuditEvent` 写入。全仓库没有对它的 UPDATE 或 DELETE，库里也没有防改删触发器（价格版本表有），所以「只追加」靠代码约定（检索结果；并行查证另读了生命周期设置，标永久保留）。
+- **脱敏**：文本经 `security.RedactText`，details 经 `security.RedactJSON`；来源只存打码后的 IP 与精简的 User-Agent；没有操作者列。
+- **出站箱**：`audit_push_events`（`migrations/061_audit_push_events.sql`）与审计同事务写，目前只有仓库自有密钥流程用。
+- **凭证字段写（控制台）**：事件 `auth_file.fields_update`，先记 attempt，记不进就中止；details 只有字段名列表与 `verified` 或 `error`，**没有 priority 数值**；写成功后记 success 若失败，仍回 500，此时 CPA 已改（`internal/api/management_auth_file_fields.go`，见附录 A.1、A.3）。
+- **MCP 的写**：审计事件名是 `capability.<能力名>`，details 只有 `principal_id`、`adapter`（决定时另记 `operation_principal_id`、`operation_adapter`），请求参数与结果永远不记（`internal/capability/executor.go` 的 `auditDetails`）。
+- **没有 `before` 或 `after` 型审计键**；`before/after` 只出现在 MCP 预览 `Preview.Changes` 里（`config_set`、OAuth 别名与排除、`providers_update`），存在操作记录中，不进 `audit_events`；凭证字段的预览只有新值，没有旧值。
+
+### B.2 逐项：有没有写前快照、能不能撤回、新旧值进不进审计
+
+| 功能 | 改前快照 | 撤回 | 新旧值入审计 | 出处 |
+|---|---|---|---|---|
+| 凭证字段（priority、weight 等） | 无 | 无 | 无 | `internal/cpa/management/client_auth_files.go` 的 `PatchAuthFileFields` 不走备份 |
+| 配置写入（含供应商、客户端密钥、OAuth 别名与排除、插件设置、凭证启停） | 有：写前整份配置加密存入 `cpa_config_backups`，存不下就拒写；默认保留 20 份（可设 5 到 100） | 有：控制台整文档恢复（只限 v8 副本；agent 不能用） | 无，只记路径与 revision | `internal/cpa/management/config_backup.go` 的 `keepStoredConfig`；`internal/api/management_config_backups.go` 的 `restoreConfigBackup`；`internal/repository/config_backups.go` 的 `CONFIG_BACKUP_RETENTION_DEFAULT` |
+| 模型组 | 无 | 仅「恢复默认」补回被删的预设空组 | 部分：新顺序入审计，没有旧值 | `internal/repository/model_groups.go` 的 `RestoreDefaultModelGroups` |
+| 价格 | 有：触发器追加不可改的版本行 | 无 | 价格在版本行里，审计里没有 | `migrations/019_request_price_snapshots.sql` |
+| 仓库自有密钥 | 无 | 停用与重启可逆；本地事务失败时回写旧密钥列表 | 审计带仓库、agent、设备 | `internal/operations/repo_keys.go` 的 `restoreRepoKeyGateway` |
+
+### B.3 MCP 的「待审批」是什么、做了什么
+
+- **机制**：`internal/capability/executor.go` 的 `Invoke` 对风险为 `high` 的写能力先 `Prepare`，得到 `Preview{Target, Revision, Changes}`，存成状态 `pending` 的 `Operation`（加密存入 `agent_documents`），返回 `operation_id`；低风险写（如 `quota_auto_refresh_set`）直接执行，不走待审批。一个目标一个 revision；`oauth_set_credential_fields` 一次一张，没有批量写能力。
+- **批准发生在哪**：只在控制台：`POST /api/v1/agent/operations/{id}/decision`（`internal/api/agent_http.go` 的 `decideAgentOperation`，要求同源 `Origin`，不带 `Authorization`），页面 `web/src/pages/agent/AuthorizePage.tsx`；MCP 一侧只能用 `omc_operation_status` 查状态（`wait_seconds` 0 到 30）。
+- **批准之后**：`Decide` 认领后先记审计 attempt，再用预览时的 revision 跑同一个能力，再记结果。待批窗口 10 分钟（`pendingLifetime`；回答类问题 24 小时），过期读出为 `expired` 不执行，记录留 7 天。
+- **revision 守卫**：执行前 `CheckCredential` 重读凭证，比对 revision，不符回 `resource_conflict`。凭证的 revision 是整条 `management.AuthFile`（含 `success`、`recent_requests`、`quota` 等会随流量变的字段）的指纹，所以（推断，未复现）窗口内只要有流量，revision 就可能变。
+- **`uncertain` 的来路**：写失败、超时、取消，输出校验失败，审计写失败，记录停在 `executing` 且没有进程持有。
+- 只回答它是什么、做了什么，不评价它能不能当作「确认之后再写」的做法。
+
+### B.4 缺口表
+
+| 项 | 有 / 没有 / 部分 | 说明与出处 |
+|---|---|---|
+| 批量写入 | **没有**（凭证字段） | priority 一次一张，逐张过全局写锁（`internal/api/management_provider_writes.go` 的 `providerWriteGate`，5 秒拿不到就 503）；有批量的是删凭证（最多 100 个，部分失败回 207，`internal/api/management_auth_file_delete.go`）和刷新额度 |
+| 改前快照 | **部分** | 配置、价格有；凭证字段无（B.2） |
+| 撤回 | **部分** | 配置整文档、密钥停用与重启有；凭证字段无（B.2） |
+| 新旧值审计 | **没有** | 审计不记值；MCP 预览里的 before/after 只在操作记录里，7 天后清除（B.1、B.3） |
+| 批量的原子性 | **部分** | 配置：多路径合并成一次 PATCH，全有或全无，跨请求回 `ErrConfigPartiallyApplied`，带 `If-Match`（`internal/cpa/management/client_config.go` 的 `ApplyConfigChanges`）；模型组单事务；凭证字段无跨卡事务 |
+
+**复核**：审计表的建表迁移与写入入口、全仓无 UPDATE 与 DELETE 检索、备份默认 20 份与范围、待审批 10 分钟与 7 天、批准路由、MCP 审计 details、配置写带 `If-Match` 与部分应用错误、批量删除上限 100，我对照代码核过；其余来自并行查证，没有逐项复核。
+
+**没核实（Q2）**：只读源码，没有跑接口与测试；revision 易变这一条是推断；`plugin.*`、`feishu.*` 审计 details 没有逐一读；价格版本触发器与模型组、仓库密钥的撤回行为只有并行查证的转述。
 
 ## 附录 C　Q3 后台自动化
 
