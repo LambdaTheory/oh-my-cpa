@@ -19,7 +19,7 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 | Q1 写通路 | 只有逐张 PATCH（控制台与 MCP 共用）；priority 可写任意安全整数含负数，null 清空；读回只核对 CPA 列表的运行时值；十张就是十次串行请求，无事务 | A |
 | Q2 审计快照撤回 | 审计只记字段名；凭证字段写无快照无撤回；配置写有整份备份与整文档恢复；MCP 待审批限单张、10 分钟内人在控制台批准 | B |
 | Q3 后台自动化 | 只有账号自动管理会后台改 CPA；有三态总开关（默认关）与持久化退避，无连续失败停机、无供应商粒度；按供应商的设置结构只有预热有 | C |
-| Q4 读数节奏 | 读数最慢 30 分钟一更；建议每次现算，页面 60 秒重取；回满那刻与读数过期会让池暂时「暂无建议」；只有 codex、claude、commandcode 能成池 | D |
+| Q4 读数节奏 | 读数最慢 30 分钟一更；建议每次现算，页面 60 秒重取；回满那刻与读数过期会让池暂时「暂无建议」；只有 codex、claude、commandcode 能出建议 | D |
 | Q5 CPA 侧 | 内存即时生效、落盘失败仍回 200、无版本号与前置条件；亲和已绑定、续接连接、更高档就绪卡会让新值暂时无效 | E |
 | Q6 假 CPA | 能写内存并读回；无失败与延迟注入、落盘失败、版本、可推进时钟；本机无 Go（走 docker），二进制要设 TZ，体验环境默认端口已被占 | F |
 | Q7 二期旧设计 | L2、L3 未落地；快照、乐观锁、回滚、值级审计、熔断的缺口仍在；总开关默认关有范式；「审计写不进不许写」已成立 | G |
@@ -69,7 +69,7 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 | 拿不到写锁 | 503 `management write busy` | 没有 |
 | 审计 attempt 写不进 | 500 `audit log failure; field update aborted` | 没有 |
 | 带 `auth_index` 但与名称对不上 | 409 `auth file changed; reload and try again` | 没有 |
-| CPA 回 404 或 405 | 501 `capability_missing` | 没有 |
+| CPA 回 404 或 405（含 CPA 因凭证不存在回的 404，附录 E.2） | 501 `capability_missing`，信息是「CPA 不支持此操作」 | 没有 |
 | CPA 回 400 或 422 | 502 `cpa_rejected_request`，带 CPA 原话 | 视 CPA 而定 |
 | CPA 其他错误或超时（默认 15 秒） | 502 `cpa_unavailable` | 不确定（推断：超时时 CPA 可能已处理） |
 | 写后读回不一致或读不到 | 502 `field update could not be verified`，不一致时带 `CPA did not persist priority`；审计记 failure | CPA 已受理，可能已改 |
@@ -86,7 +86,7 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 
 ### A.5 为什么插件虚拟凭证不能改，`can_edit_priority` 从哪来
 
-- `can_edit_priority` 在 `lendingCardInputs` 里算：该卡能按 `auth_index` 匹配到 CPA 的凭证，类型不是 `openai-compatibility`，`runtime_only` 为假，名称非空且在全部凭证里唯一（CPA 按名称寻址）。四条缺一条即为假；匹配不到凭证时也为假（`internal/api/quota_lending.go`）。
+- `can_edit_priority` 在 `lendingCardInputs` 里算：该卡能按 `auth_index` 匹配到 CPA 的凭证，类型不是 `openai-compatibility`，`runtime_only` 为假，名称非空且在全部凭证里唯一（CPA 按名称寻址）。四条缺一条即为假（`internal/api/quota_lending.go`）。
 - `runtime_only` 是 CPA 凭证列表里的字段，OMC 只透传（`internal/cpa/management/client_auth_files.go` 的 `AuthFile.RuntimeOnly`）。CPA 侧对插件虚拟凭证回 409，本次读 CPA 源码已核实（附录 E.2）。
 - 前端另有一层：`runtime_only` 凭证抽屉整表禁用，能否编辑取决于 `canEditFile`（`web/src/pages/oauthManagement/oauthWorkspaceLogic.ts`）。
 
@@ -420,7 +420,10 @@ HEAD 在请求返回之前，内存里的凭证已换新，选号调度器的索
 | `go version`（Git Bash） | `go: command not found` |
 | `node --version`；`pnpm --version` | v24.16.0；11.19.0 |
 | PowerShell `Get-NetTCPConnection -State Listen`，只看 18400 到 18699 与 5173、5180、5181 | 2026-11-27 15:5x：18641、18642、18643、18651、18652、18653、18488、5173 有进程在监听 |
-| `ls` 三份 Q7 旧设计文件 | 三份都在（`strategy-model.md`、`impl-plan-v2.md`、`decide-automation-tier.md`） |
+| `ls` 三份 Q7 旧设计文件；`rg` 抽查其中的参数 | 三份都在（`strategy-model.md`、`impl-plan-v2.md`、`decide-automation-tier.md`）；驻留 30 分钟、死区、每日 4 次、熔断连续 3 次、`cas_mismatch`、总开关变量名均在原文 |
+| `git -C E:/works/CLIProxyAPI branch --show-current`、`log -1`、`describe --tags --always`、`status --short` | 分支 `codex/v8-dokploy-update`，提交 `c3ce22a2`，`v8.0.4-32-gc3ce22a2`；工作区只有未跟踪目录 |
+| 读 CPA 源码（只读文件，不运行） | `auth_files_fields.go` 的 `PatchAuthFileFields`、`conductor_lifecycle.go` 的 `updateInternal` 与 `persist`、`auth_files.go` 的列表组装、`selector.go` 的 `extractSessionIDs`、`handler.go` 的版本响应头 |
+| 4 个并行只读查证（后台、读数、审计与旧设计、CPA 侧） | 只用 `rg`、`git show`、`git grep` 与读文件，没有写文件；全程 `git status --short` 只见本报告的改动 |
 
 ### H.3 主要出处
 
