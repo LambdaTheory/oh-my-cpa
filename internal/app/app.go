@@ -178,6 +178,9 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 	// background pass, so the per-account lock and the intent version agree.
 	automationService := handler.BuildAutomationService()
 	handler.SetAutomation(automationService)
+	// Quota-lending writes share the console's global provider-write gate, so a
+	// batch cannot interleave with another whole-list configuration write.
+	handler.SetLendingEngine(handler.BuildLendingEngine())
 
 	// Feishu notifications. The bot is built here so its authenticated settings
 	// routes exist; the long connection is started by Run under the process
