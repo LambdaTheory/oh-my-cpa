@@ -109,16 +109,29 @@ const renderView = (props: React.ComponentProps<typeof LendingAdviceView>) => re
 
 const cardRow = (container: HTMLElement, authIndex: string) => container.querySelector(`[data-lending-card="${authIndex}"]`) as HTMLElement;
 
+/** The exact text a reader sees in each element, so a deleted label cannot hide inside another word. */
+function textNodes(root: HTMLElement): string[] {
+  const found: string[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent?.trim();
+    if (text) found.push(text);
+  }
+  return found;
+}
+
+const DELETED_LABELS = ['default', 'Change', 'No change', 'Not moved', '默认', '要改', '不用改', '不动'];
+
 beforeEach(() => window.localStorage.setItem('omc-lang', 'en'));
 
 describe('lending advice page', () => {
-  it('shows one row per card with the reading, the current number, the suggested number and the verdict', () => {
+  it('shows one row per card with the reading, the current number, the suggested number and the set-it path', () => {
     const { container } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });
     expect(container.querySelector('[data-lending-view="page"]')).toBeTruthy();
     expect(screen.getByText('codex · Pro 200')).toBeTruthy();
     expect(screen.getByText('Weekly limit')).toBeTruthy();
-    expect(screen.getByText('Change 1')).toBeTruthy();
-    expect(screen.getByText('Set synthetic-secondary to -10; leave synthetic-primary alone')).toBeTruthy();
+    expect(screen.getByText('Set synthetic-secondary to -10')).toBeTruthy();
+    expect(container.querySelector('[data-lending-sentence]')?.textContent).not.toContain('synthetic-primary');
 
     const rows = [...container.querySelectorAll('[data-lending-card]')];
     expect(rows.map((entry) => entry.getAttribute('data-lending-card'))).toEqual(['primary', 'secondary']);
@@ -128,31 +141,135 @@ describe('lending advice page', () => {
     const primary = cardRow(container, 'primary');
     expect(primary.querySelector('[data-lending-now]')?.getAttribute('data-lending-now')).toBe('0');
     expect(primary.querySelector('[data-lending-suggested]')?.getAttribute('data-lending-suggested')).toBe('0');
-    expect(within(primary).getByText('default')).toBeTruthy();
-    expect(within(primary).getByText('No change')).toBeTruthy();
+    expect(within(primary).queryByText('default')).toBeNull();
+    expect(primary.textContent).not.toContain('No change');
     expect(within(primary).getByText('88%')).toBeTruthy();
 
     const secondary = cardRow(container, 'secondary');
     expect(secondary.querySelector('[data-lending-suggested]')?.textContent).toContain('-10');
-    expect(within(secondary).getByText('Change')).toBeTruthy();
+    expect(secondary.textContent).not.toContain('Change');
     expect(within(secondary).getByText('40%')).toBeTruthy();
 
     const go = secondary.querySelector('[data-lending-go="page"]') as HTMLAnchorElement;
     expect(go.getAttribute('href')).toBe(oauthPrioritySettingsPath('secondary'));
     expect(go.getAttribute('href')).toBe('/oauth-management?open=secondary');
     expect(primary.querySelector('[data-lending-go]')).toBeNull();
+
+    // The backend has not said writing is allowed, so the page offers no control yet (AC-50).
+    expect(container.querySelector('[data-lending-apply]')).toBeNull();
+    expect(container.querySelector('[data-lending-revert-bar]')).toBeNull();
   });
 
-  it('keeps the full read-only sentence inside the basis instead of the main screen', () => {
-    const { container } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });
-    const sentence = 'Advice only, routing unchanged: there is no apply action, and nothing in CPA is changed.';
-    expect(container.textContent).not.toContain(sentence);
+  it('renders none of the deleted sentences or status labels, on the page, in the drawer, in both languages', () => {
+    const pairs: Record<string, string[]> = {
+      en: [
+        'Advice only, routing unchanged', 'Reading from ', 'higher numbers are used first',
+        'more not moved', 'less than a day apart', 'there is no apply action',
+        'The current settings are already right', 'The two are about the same', 'All 2 not moved',
+        'Change 1', 'leave synthetic-primary alone', 'leave synthetic-a alone', 'leave synthetic-b alone',
+      ],
+      zh: [
+        '只提示，不改路由', '依据 ', '数字越大，越先用', '另有', '回满时间差不到 1 天',
+        '页面上没有应用按钮', '现在的设置已经合适', '两张差不多', '张都不动', '，不用改',
+        'synthetic-primary 不用动', 'synthetic-a 不用动', 'synthetic-b 不用动',
+      ],
+    };
+    const pageLending = () => ({
+      ...overview([
+        changeOnePool(),
+        pool([
+          card({ auth_index: 'a', name: 'synthetic-a', tier: 1, suggested_priority: 0, needs_change: false }),
+          card({ auth_index: 'b', name: 'synthetic-b', tier: 2, suggested_priority: 0, needs_change: false }),
+          card({ auth_index: 'c', name: 'synthetic-c', tier: 3, suggested_priority: -10, needs_change: true }),
+        ], { id: 'codex:rest' }),
+        pool([
+          card({ auth_index: 'ba', name: 'synthetic-ba', tier: 1, priority: 5, suggested_priority: 5 }),
+          card({ auth_index: 'bb', name: 'synthetic-bb', tier: 1, priority: 0, suggested_priority: 0 }),
+        ], { id: 'codex:team', is_balanced: true }),
+        pool([
+          card({ auth_index: 'ha', name: 'synthetic-ha', tier: 1 }),
+          holdCard({ auth_index: 'h1', name: 'synthetic-h1', primary_reason: 'window_exhausted', reason_codes: ['window_exhausted'] }),
+        ], { id: 'codex:held' }),
+        pool([
+          holdCard({ auth_index: 'n1', name: 'synthetic-n1', primary_reason: 'window_exhausted', reason_codes: ['window_exhausted'] }),
+          holdCard({ auth_index: 'n2', name: 'synthetic-n2', primary_reason: 'reading_failed', reason_codes: ['reading_failed'] }),
+        ], { id: 'codex:mini', state: 'no_advice', needs_change_count: 0 }),
+      ]),
+      write_enabled: true,
+    });
+    const detailValue: LendingDetail = { generated_at_ms: NOW, pool: changeOnePool(), unpooled_reason_codes: [] };
+
+    for (const [lang, phrases] of Object.entries(pairs)) {
+      window.localStorage.setItem('omc-lang', lang);
+
+      const page = renderView({ lending: pageLending(), nowMS: NOW });
+      fireEvent.click(page.container.querySelector('[data-lending-disclosure-toggle="hold"]') as HTMLElement);
+      fireEvent.click(page.container.querySelector('[data-lending-disclosure-toggle="no-advice"]') as HTMLElement);
+      const pageText = page.container.textContent ?? '';
+      for (const phrase of phrases) expect(pageText, `${lang} deleted phrase: ${phrase}`).not.toContain(phrase);
+      for (const label of DELETED_LABELS) expect(textNodes(page.container), `${lang} deleted label: ${label}`).not.toContain(label);
+      page.unmount();
+
+      const drawer = renderView({ lending: detailValue, mode: 'detail', authIndex: 'secondary', nowMS: NOW });
+      const drawerText = drawer.container.textContent ?? '';
+      for (const phrase of phrases) expect(drawerText, `${lang} drawer deleted phrase: ${phrase}`).not.toContain(phrase);
+      for (const label of DELETED_LABELS) expect(textNodes(drawer.container), `${lang} drawer deleted label: ${label}`).not.toContain(label);
+      drawer.unmount();
+
+      const empty = renderView({ lending: undefined, nowMS: NOW });
+      expect(empty.container.textContent).not.toContain(lang === 'zh' ? '只提示，不改路由' : 'Advice only, routing unchanged');
+      expect(empty.container.textContent).not.toContain(lang === 'zh' ? '页面上没有应用按钮' : 'there is no apply action');
+      empty.unmount();
+    }
+  });
+
+  it('keeps the copy the PRD leaves in place, including the reading time and the basis table', () => {
+    const { container } = renderView({
+      lending: {
+        ...overview([
+          { ...changeOnePool(), is_reference: true },
+          pool([
+            card({ auth_index: 'ha', name: 'synthetic-ha', tier: 1 }),
+            holdCard({ auth_index: 'h1', name: 'synthetic-h1', primary_reason: 'window_exhausted', reason_codes: ['window_exhausted'] }),
+          ], { id: 'codex:held', plan_type: 'team', plan_label: 'Team 300' }),
+        ], [{ auth_index: 'u', name: 'synthetic-unpooled', reason_codes: ['plan_type_unknown'] }]),
+        write_enabled: true,
+      },
+      nowMS: NOW,
+    });
+    expect(screen.getByText('codex · Pro 200')).toBeTruthy();
+    expect(screen.getAllByText('Weekly limit').length).toBeGreaterThan(0);
+    expect(screen.getByText('Reference')).toBeTruthy();
+    expect(screen.getAllByText('Now').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Set to').length).toBeGreaterThan(0);
+    expect(screen.getByText('Set it')).toBeTruthy();
+    expect(screen.getByText('Set from advice')).toBeTruthy();
+    expect(screen.getAllByText('See the basis').length).toBeGreaterThan(0);
+    expect(screen.getByText('1 not moved')).toBeTruthy();
+    expect(screen.getByText('Not pooled: 1')).toBeTruthy();
+
     fireEvent.click(container.querySelector('[data-lending-disclosure-toggle="evidence"]') as HTMLElement);
-    expect(container.textContent).toContain(sentence);
+    const evidence = container.querySelector('[data-lending-disclosure-body="evidence"]') as HTMLElement;
+    expect(evidence.textContent).toContain('Reading taken');
+    expect(evidence.textContent).toContain('How the order is made');
+    expect(evidence.textContent).toContain('How the numbers are set');
+    expect(evidence.textContent).toContain('After setting');
+    expect(evidence.textContent).toContain('The page changes only one number');
+    expect(evidence.querySelector('[data-lending-evidence-table="true"]')).toBeTruthy();
   });
 
-  it('names every card it leaves alone when more than one stays put', () => {
-    renderView({
+  it('keeps the write boundary inside the basis and drops the old read-only sentence', () => {
+    const { container } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });
+    expect(container.textContent).not.toContain('Advice only, routing unchanged');
+    expect(container.textContent).not.toContain('there is no apply action');
+    fireEvent.click(container.querySelector('[data-lending-disclosure-toggle="evidence"]') as HTMLElement);
+    const evidence = container.querySelector('[data-lending-disclosure-body="evidence"]') as HTMLElement;
+    expect(evidence.textContent).toContain('The page changes only one number');
+    expect(evidence.textContent).toContain('does not touch weights, scheduling, enablement or any other setting');
+  });
+
+  it('leaves a card with nothing to change out of the sentence', () => {
+    const { container } = renderView({
       lending: overview([pool([
         card({ auth_index: 'a', name: 'synthetic-a', tier: 1, suggested_priority: 0, needs_change: false }),
         card({ auth_index: 'b', name: 'synthetic-b', tier: 1, suggested_priority: 0, needs_change: false }),
@@ -160,10 +277,13 @@ describe('lending advice page', () => {
       ])]),
       nowMS: NOW,
     });
-    expect(screen.getByText('Set synthetic-c to -10; leave synthetic-a, synthetic-b alone')).toBeTruthy();
+    const sentence = container.querySelector('[data-lending-sentence]')?.textContent ?? '';
+    expect(sentence).toContain('Set synthetic-c to -10');
+    expect(sentence).not.toContain('synthetic-a');
+    expect(sentence).not.toContain('synthetic-b');
   });
 
-  it('writes the no-change verdict when every suggested number already matches', () => {
+  it('draws no verdict, sentence or action when every suggested number already matches', () => {
     const { container } = renderView({
       lending: overview([pool([
         card({ auth_index: 'a', name: 'synthetic-a', tier: 1, priority: 10, priority_is_default: false, suggested_priority: 10 }),
@@ -171,14 +291,14 @@ describe('lending advice page', () => {
       ])]),
       nowMS: NOW,
     });
-    expect(container.querySelector('[data-lending-pool-verdict]')?.textContent).toBe('No change');
-    expect(screen.getByText('The current settings are already right; nothing to change')).toBeTruthy();
-    expect([...container.querySelectorAll('[data-lending-action-tag]')].map((entry) => entry.getAttribute('data-lending-action-tag')))
-      .toEqual(['keep', 'keep']);
+    expect(container.querySelector('[data-lending-pool-verdict]')).toBeNull();
+    expect(container.querySelector('[data-lending-sentence]')).toBeNull();
+    expect(container.querySelectorAll('[data-lending-action-tag]')).toHaveLength(0);
+    expect(container.textContent).not.toContain('The current settings are already right');
     expect(container.querySelector('[data-lending-go]')).toBeNull();
   });
 
-  it('calls a close ranking about the same and still offers no change', () => {
+  it('calls a close ranking about the same only in the basis', () => {
     const { container } = renderView({
       lending: overview([pool([
         card({ auth_index: 'a', name: 'synthetic-a', tier: 1, priority: 5, suggested_priority: 5 }),
@@ -186,9 +306,11 @@ describe('lending advice page', () => {
       ], { is_balanced: true })]),
       nowMS: NOW,
     });
-    expect(screen.getByText('The two are about the same; nothing to change')).toBeTruthy();
-    expect(screen.getByText('Their reset times are less than a day apart, so the difference is not worth a change')).toBeTruthy();
+    expect(container.querySelector('[data-lending-sentence]')).toBeNull();
+    expect(container.textContent).not.toContain('The two are about the same');
+    expect(container.textContent).not.toContain('less than a day apart');
     fireEvent.click(container.querySelector('[data-lending-disclosure-toggle="evidence"]') as HTMLElement);
+    expect(container.textContent).toContain('less than a day apart');
     expect(within(container.querySelector('[data-lending-evidence-table="true"]') as HTMLElement).getAllByText('#1, tied'))
       .toHaveLength(2);
   });
@@ -223,7 +345,7 @@ describe('lending advice page', () => {
       nowMS: NOW,
     });
     const row = cardRow(container, 'a');
-    expect(within(row).getByText('Change')).toBeTruthy();
+    expect(row.textContent).not.toContain('Change');
     expect(within(row).getByText('This priority cannot be changed here')).toBeTruthy();
     expect(row.querySelector('[data-lending-go]')).toBeNull();
   });
@@ -238,7 +360,7 @@ describe('lending advice page', () => {
       nowMS: NOW,
     });
     expect(screen.getByText('1 not moved')).toBeTruthy();
-    expect(screen.getByText('1 more not moved')).toBeTruthy();
+    expect(container.textContent).not.toContain('more not moved');
     expect(container.querySelector('[data-lending-hold-card="held"]')).toBeNull();
 
     fireEvent.click(container.querySelector('[data-lending-disclosure-toggle="hold"]') as HTMLElement);
@@ -246,7 +368,7 @@ describe('lending advice page', () => {
     expect(held).toBeTruthy();
     expect(held.textContent).toContain('synthetic-held');
     expect(held.textContent).toContain('Exhausted');
-    expect(held.textContent).toContain('Not moved');
+    expect(held.textContent).not.toMatch(/\bNot moved\b/);
     expect(held.textContent).toContain('No allowance is available now');
     expect(held.querySelector('[data-lending-suggested]')).toBeNull();
   });
@@ -262,7 +384,7 @@ describe('lending advice page', () => {
     const section = container.querySelector('[data-lending-state="no_advice"]') as HTMLElement;
     expect(section).toBeTruthy();
     expect(section.textContent).toContain('No advice');
-    expect(section.textContent).toContain('All 2 not moved');
+    expect(section.textContent).not.toContain('All 2 not moved');
     expect(section.textContent).toContain('Exhausted 1');
     expect(section.textContent).toContain('Read failed 1');
     expect(container.querySelector('[data-lending-hold-rows]')).toBeNull();
@@ -346,7 +468,8 @@ describe('lending advice page', () => {
     const rows = [...container.querySelectorAll('[data-lending-outside-card]')];
     expect(rows.map((entry) => entry.getAttribute('data-lending-outside-card'))).toEqual(['o1', 'o2']);
     expect(rows[0].textContent).toContain('codex · Team');
-    expect(rows[0].textContent).toContain('now 0 (default)');
+    expect(rows[0].textContent).toContain('now 0');
+    expect(rows[0].textContent).not.toContain('(default)');
     expect(rows[1].textContent).toContain('claude');
     expect(rows[1].textContent).toContain('now unavailable');
   });
@@ -364,7 +487,8 @@ describe('lending advice page', () => {
     expect(within(table).getByText('#2')).toBeTruthy();
     expect(within(table).getByText('synthetic-primary')).toBeTruthy();
     expect(container.querySelector('[data-lending-suggested]')?.getAttribute('data-lending-suggested')).toBe('0');
-    expect(screen.getAllByText(/there is no apply action/).length).toBeGreaterThan(0);
+    expect(container.querySelector('[data-lending-disclosure-body="evidence"]')?.textContent)
+      .toContain('The page changes only one number');
   });
 
   it('keeps a long name readable at the ends and prints it in full inside the basis', () => {
@@ -381,19 +505,55 @@ describe('lending advice page', () => {
     expect(container.querySelector('[data-lending-full-names="true"]')?.textContent).toContain(longName);
   });
 
-  it('offers no write control in any page state', () => {
-    const pageStates: Array<React.ComponentProps<typeof LendingAdviceView>> = [
+  it('offers the write control and the revert bar only when the backend allows writing', () => {
+    // AC-12's old claim ("the page never writes") is replaced by AC-30: the control's presence is
+    // the backend's decision. With `write_enabled` absent or false, no control or bar appears.
+    const absentOrOff: Array<React.ComponentProps<typeof LendingAdviceView>> = [
       { lending: overview([changeOnePool()]), nowMS: NOW },
+      { lending: { ...overview([changeOnePool()]), write_enabled: false }, nowMS: NOW },
+      {
+        lending: {
+          ...overview([pool([card({ auth_index: 'a', name: 'synthetic-a' }), card({
+            auth_index: 'b', name: 'synthetic-b', suggested_priority: -10, needs_change: true,
+          })], { revert_available: true, revert_batch_id: 'batch-1' })]),
+          write_enabled: false,
+        },
+        nowMS: NOW,
+      },
       { lending: overview([pool([holdCard({ auth_index: 'h', name: 'synthetic-h', primary_reason: 'reading_failed', reason_codes: ['reading_failed'] })], { state: 'no_advice' })]), nowMS: NOW },
       { lending: overview([]), nowMS: NOW },
       { lending: undefined, nowMS: NOW },
     ];
-    for (const props of pageStates) {
+    for (const props of absentOrOff) {
       const { container, unmount } = renderView(props);
-      expect(container.querySelector('button[type="submit"]')).toBeNull();
       expect(container.querySelector('[data-lending-apply]')).toBeNull();
+      expect(container.querySelector('[data-lending-revert-bar]')).toBeNull();
       unmount();
     }
+
+    const on = renderView({ lending: { ...overview([changeOnePool()]), write_enabled: true }, nowMS: NOW });
+    expect(on.container.querySelector('[data-lending-apply]')).toBeTruthy();
+    on.unmount();
+
+    const managed = renderView({
+      lending: {
+        ...overview([{ ...changeOnePool(), managed_state: 'running' }]),
+        write_enabled: true,
+      },
+      nowMS: NOW,
+    });
+    expect(managed.container.querySelector('[data-lending-apply]')).toBeNull();
+    managed.unmount();
+
+    const paused = renderView({
+      lending: {
+        ...overview([{ ...changeOnePool(), managed_state: 'paused' }]),
+        write_enabled: true,
+      },
+      nowMS: NOW,
+    });
+    expect(paused.container.querySelector('[data-lending-apply]')).toBeTruthy();
+    paused.unmount();
   });
 
   it('degrades to the absent reading state and draws no drawer block without data', () => {
@@ -402,7 +562,9 @@ describe('lending advice page', () => {
       expect(page.container.querySelector('[data-lending-view="page"]')).toBeTruthy();
       expect(page.container.querySelector('[data-lending-absent="true"]')).toBeTruthy();
       expect(screen.getByText('Lending advice could not be read')).toBeTruthy();
-      expect(screen.getByText(/Advice only, routing unchanged: there is no apply action/)).toBeTruthy();
+      expect(page.container.querySelector('[data-lending-apply]')).toBeNull();
+      expect(page.container.querySelector('[data-lending-revert-bar]')).toBeNull();
+      expect(page.container.textContent).not.toContain('Advice only, routing unchanged');
       page.unmount();
 
       const detail = renderView({ mode: 'detail', lending, authIndex: 'x', nowMS: NOW });
@@ -419,7 +581,7 @@ describe('lending advice in the credential drawer', () => {
     unpooled_reason_codes: reasons,
   });
 
-  it('answers one suggested card with its number, its verdict and the group link', () => {
+  it('answers one suggested card with its number and the way to the field', () => {
     const onEditPriority = vi.fn();
     const { container } = renderView({
       lending: detail(changeOnePool()),
@@ -429,8 +591,8 @@ describe('lending advice in the credential drawer', () => {
       onEditPriority,
     });
     expect(container.querySelector('[data-lending-view="detail"]')?.getAttribute('data-lending-detail-state')).toBe('change');
-    expect(screen.getByText('synthetic-secondary: set to -10')).toBeTruthy();
-    expect(container.querySelector('[data-lending-detail-sentence="true"]')).toBeTruthy();
+    expect(container.querySelector('[data-lending-detail-sentence="true"]')).toBeNull();
+    expect(cardRow(container, 'secondary').textContent).toContain('-10');
     fireEvent.click(container.querySelector('[data-lending-go="detail"]') as HTMLElement);
     expect(onEditPriority).toHaveBeenCalledOnce();
     const link = container.querySelector('[data-lending-detail-link="true"]') as HTMLAnchorElement;
@@ -446,7 +608,8 @@ describe('lending advice in the credential drawer', () => {
       nowMS: NOW,
     });
     expect(container.querySelector('[data-lending-view="detail"]')?.getAttribute('data-lending-detail-state')).toBe('keep');
-    expect(screen.getByText('synthetic-primary: set to 0, no change')).toBeTruthy();
+    expect(container.querySelector('[data-lending-detail-sentence="true"]')).toBeNull();
+    expect(cardRow(container, 'primary').textContent).toContain('0');
     expect(container.querySelector('[data-lending-go]')).toBeNull();
   });
 
@@ -554,7 +717,7 @@ describe('lending advice in the credential drawer', () => {
     expect(screen.getByText(/Lending advice covers usage before a natural reset/)).toBeTruthy();
     const evidence = container.querySelector('[data-lending-disclosure-body="evidence"]') as HTMLElement;
     expect(evidence.textContent).not.toContain('there is no apply action');
-    expect(screen.getByText('Advice only, routing unchanged')).toBeTruthy();
+    expect(evidence.textContent).not.toContain('The page changes only one number');
   });
 
   it('points the drawer basis at the lending page for the outside numbers', () => {
