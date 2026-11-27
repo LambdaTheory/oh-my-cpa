@@ -135,8 +135,11 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
   const title = (() => {
     if (step === 'result' && response) {
       if (outcome === 'success') {
-        if (retriedBehind == null) return t('quota.lending.apply.result.success_title');
-        if (retriedBehind === 0) return t('quota.lending.apply.result.retry_done_last');
+        // A retry that leaves nothing unwritten closes the batch as written; "this one is in
+        // effect" would leave the reader wondering about cards that are not there (PRD v1.0.3, 6.3).
+        if (retriedBehind == null || retriedBehind === 0) {
+          return t('quota.lending.apply.result.success_title');
+        }
         return t(retriedBehind === 1
           ? 'quota.lending.apply.result.retry_done_one'
           : 'quota.lending.apply.result.retry_done_other', { n: retriedBehind });
