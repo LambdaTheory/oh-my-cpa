@@ -1265,6 +1265,87 @@ handwritten wire allowlist, and `reset_advice` parity with a direct service read
 `internal/api/demo_export_test.go` keeps the lending instants on the export reference; the
 generated dataset must contain a pool with two cards (`pnpm check:demo`). The display
 layer's claims remain with the frontend package in P2.
+
+### Lending write verification coverage
+
+`scripts/lending-managed.test.mjs` owns the fake CPA's write-side controls: the
+scenes, the injected failures and the clock. `scripts/acceptance/lending-managed/`
+holds the HTTP clients and the write-log assertions an integration suite reuses.
+`scripts/fake-cpa.mjs` carries the controls themselves and
+`scripts/acceptance/lending-fixtures.mjs` the scenes. An untouched fixture behaves
+as it did before: the clock is wall time, every write applies and survives a
+simulated restart, and no rule is installed.
+
+The same controls exist in-process (`createFakeCpaServer(...).fixture`) and over
+HTTP, through `createLendingControlServer` in
+`scripts/acceptance/lending-managed/control.mjs`. The experience environment
+(`scripts/acceptance/lending-experience-env.mjs`) mounts the HTTP form on its
+control port, so a suite that drives the built console and a Node test use one
+client.
+
+| Control | In-process | Control port |
+| --- | --- | --- |
+| Read or move the clock | `fixture.now()`, `advanceClock(ms)`, `setClock(ms)`, `resetClock()` | `GET /clock`, `POST /clock {advanceMs}` or `{nowMS}`, `POST /clock/reset` |
+| Inject a write answer | `addWriteRule(rule)`, `setWriteRules(rules)`, `clearWriteRules()`, `writeRules()` | `POST /write-rules {rule}`, `PUT /write-rules {rules}`, `DELETE /write-rules`, `GET /write-rules` |
+| Choose which writes a rule covers | `writeCount()`, `resetWriteCounters()` | `POST /write-counters/reset`; `GET /requests` reports the count |
+| Simulate a gateway restart | `restart()` | `POST /restart` |
+| Edit a number as if elsewhere | `setPriority(name, value)`, `controlWrites()` | `POST /priority {name, priority}`, `GET /control-writes` |
+| Refill one card now | `refill(name)` | `POST /refill {name}` |
+| Withdraw one card's persistence | `setWritePersistence(name, durable)` | `POST /write-persistence {name, durable}` |
+| Read what reached the gateway | `requests` (method, path, query, body) | `GET /requests` |
+
+A write rule is matched in list order; the first match with attempts left answers
+the request. Matches are `name`, `provider` (the credential's type or provider),
+`fields` (the body must carry all of them), `runtimeOnly`, and `nth` (the 1-based
+write since the server started or the counters were reset). Answers are
+`respond {status, error, body}`, `delayMs` (answer late, still apply), `hang`
+(never answer; a restart or shutdown abandons it), `skipApply` (answer 200,
+change nothing), and `volatile` (apply, but forget on restart). `times` defaults
+to one attempt; `times: 0` keeps the rule answering until it is cleared.
+
+Recipes:
+
+- **Partial failure.** Install `{nth: 2, respond: {status: 500}}` before a batch:
+  the first write lands, the second leaves its card unchanged, and the third
+  still lands. `{name, respond: {status: 422}}` does the same for one seat, and
+  the `provider` filter fails a whole closed group.
+- **Write busy.** A `delayMs` or `hang` rule holds one gateway write open. Once
+  the console serialises management writes, that held call owns the single slot,
+  so a second management write is answered by OMC with `write_busy` after its
+  own wait window; `GET /requests` proves the gateway saw only the first call.
+  The rule itself is the fake CPA's delay, not a test wait.
+- **Disk failures.** `skipApply` answers 200 while the value stays old (the
+  readback disagrees); `volatile` answers 200 and reads back new until
+  `POST /restart` restores the seeded number (the readback agrees, the restart
+  does not). Both are 200 from the gateway, so only a restart or a re-read
+  distinguishes them.
+- **Edited elsewhere.** `POST /priority` changes a card outside the write rules
+  and `GET /requests`, and `GET /control-writes` records it, so an assertion can
+  tell the console's write from someone else's.
+- **Refilled/refill.** `POST /clock {advanceMs}` past a reset instant makes the
+  next reading report a cleared usage and a reset one period out; `POST /refill`
+  does it for one card at the current clock. A reading whose reset instant is at
+  or before the clock is stale by the advice's own rule, so a suite that advances
+  the clock must take a new reading.
+- **Refused writes.** A `runtime_only` card answers `409` with CPA's plugin
+  virtual-auth message. Real CPA refuses plugin virtual credentials and accepts
+  writes to runtime-only cards (they only change memory); the fixture refuses
+  both so a caller that writes a card the console disables cannot pass here.
+
+Scenes for the managed-write suites, all with invented names:
+
+| Scene | What it is for |
+| --- | --- |
+| `managedBatch` | One pool, four Codex seats, three needing a change: a batch and its partial failure |
+| `managedProviders` | Codex, Claude and Command Code pools together: per-provider management |
+| `managedNoLongWindow` | An antigravity pool whose seats lack the long window: a disabled managed button |
+| `managedRuntimeOnly` | A pool with one `runtime_only` seat: the "cannot change" row |
+| `managedFlip` | Two seats whose order flips after one refills: a managed adjustment |
+
+The assert helpers in `scripts/acceptance/lending-managed/assertions.mjs` read
+the write log: how many credential writes happened, their exact order and
+bodies, that every body carried only `name` and `priority`, that nothing was
+written, and what a card reads back through the gateway's credential list.
 ### Request selection and export coverage
 
 What an export may contain is a logic claim: `scripts/test-request-export.ts` builds the image's
