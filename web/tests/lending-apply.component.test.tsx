@@ -217,7 +217,7 @@ describe('set from advice', () => {
       pool_id: 'codex:pro',
       cards: [{ auth_index: 'third', name: 'synthetic-third', current_priority: 0, target_priority: -20 }],
     });
-    expect(await screen.findByText('Written')).toBeTruthy();
+    expect(await screen.findByText('This one is in effect')).toBeTruthy();
   });
 
   it('reports an uncertain card without saying it was not written, and retries only that card', async () => {
@@ -258,6 +258,38 @@ describe('set from advice', () => {
       pool_id: 'codex:pro',
       cards: [{ auth_index: 'secondary', name: 'synthetic-secondary', current_priority: 0, target_priority: -20 }],
     });
+    expect(await screen.findByText('This one is in effect; the remaining one was not written')).toBeTruthy();
+  });
+
+  it('titles a batch with only pre-write skips as written and offers the list again', async () => {
+    applyMock.mockResolvedValue({
+      ...success({ result: 'success' }),
+      counts: { requested: 3, applied: 1, failed: 0, skipped: 2, not_attempted: 0 },
+      cards: [
+        { auth_index: 'primary', name: 'synthetic-primary', status: 'applied', old_priority: 0, target_priority: -10, new_priority: -10, error_code: '', message: '' },
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'skipped_changed', old_priority: 25, target_priority: -20, new_priority: 25, error_code: '', message: '' },
+        { auth_index: 'third', name: 'synthetic-third', status: 'skipped_advice_changed', old_priority: 0, target_priority: -30, new_priority: 0, error_code: '', message: '' },
+      ],
+    });
+    const { container } = renderView({
+      lending: overview([pool([
+        card({ auth_index: 'primary', name: 'synthetic-primary', tier: 1, suggested_priority: -10, needs_change: true }),
+        card({ auth_index: 'secondary', name: 'synthetic-secondary', tier: 2, suggested_priority: -20, needs_change: true }),
+        card({ auth_index: 'third', name: 'synthetic-third', tier: 3, suggested_priority: -30, needs_change: true }),
+      ])]),
+      nowMS: NOW,
+    });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Written')).toBeTruthy();
+    expect(screen.getByText('In effect')).toBeTruthy();
+    expect(screen.getByText('Changed since the list; not written')).toBeTruthy();
+    expect(screen.getByText('The advice changed; not written')).toBeTruthy();
+    expect(screen.queryByText(/Wrote 1; number 2 failed/)).toBeNull();
+    expect(document.querySelector('[data-lending-apply-order-note]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Review the list again' })).toBeTruthy();
+    expectNoPlaceholders();
   });
 
   it('titles a first-card uncertainty without the nothing-written sentence', async () => {
@@ -423,6 +455,21 @@ describe('undo a batch', () => {
     revert_batch_id: 'batch-1', revert_available: true, revert_expires_at_ms: NOW + 7 * DAY,
   })]);
 
+  it('labels an automatic batch as the most recent adjustment', () => {
+    const lending = overview([changeOnePool({
+      cards: [
+        card({ auth_index: 'primary', name: 'synthetic-primary', tier: 1 }),
+        card({ auth_index: 'secondary', name: 'synthetic-secondary', tier: 2, priority: -10, suggested_priority: -10, needs_change: false }),
+      ],
+      revert_batch_id: 'batch-1', revert_available: true, revert_expires_at_ms: NOW + 7 * DAY,
+      revert_source: 'auto',
+    })]);
+    const { container } = renderView({ lending, nowMS: NOW });
+    const bar = container.querySelector('[data-lending-revert-bar="codex:pro"]') as HTMLElement;
+    expect(bar.textContent).toContain('Most recent adjustment · undo');
+    expect(bar.getAttribute('data-lending-revert-source')).toBe('auto');
+  });
+
   it('previews every row, leaves a changed card alone and then restores the rest', async () => {
     previewMock.mockResolvedValue({
       batch_id: 'batch-1', pool_id: 'codex:pro', provider: 'codex', expires_at_ms: NOW + 7 * DAY,
@@ -430,6 +477,7 @@ describe('undo a batch', () => {
       cards: [
         { auth_index: 'secondary', name: 'synthetic-secondary', status: 'restore', current_priority: -10, restore_priority: 0, message: '' },
         { auth_index: 'primary', name: 'synthetic-primary', status: 'skipped_changed', current_priority: 25, restore_priority: 0, message: 'changed after write' },
+        { auth_index: 'third', name: 'synthetic-third', status: 'already_restored', current_priority: 0, restore_priority: 0, message: '' },
       ],
     });
     revertMock.mockResolvedValue(success({ batch_id: 'batch-2', revert_of_batch_id: 'batch-1', result: 'success' }));
@@ -443,6 +491,7 @@ describe('undo a batch', () => {
     expect(document.querySelector('[data-lending-revert-row="secondary"]')?.textContent).toContain('-10');
     expect(document.querySelector('[data-lending-revert-row="primary"]')?.textContent).not.toContain('→');
     expect(screen.getByText('Changed to 25 after the write; left alone')).toBeTruthy();
+    expect(screen.getByText('Already at the old number; left alone')).toBeTruthy();
     expectNoPlaceholders();
 
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
@@ -477,6 +526,10 @@ describe('undo a batch', () => {
     expect(unknownRow.textContent)
       .toContain('Uncertain: could not read the current number; check the credential detail');
     expect(unknownRow.textContent).not.toContain('Not written');
+    const footer = within(document.querySelector('.ant-modal-footer') as HTMLElement);
+    expect(footer.getByRole('button', { name: 'Leave it' })).toBeTruthy();
+    expect(footer.getByRole('button', { name: 'Retry this one' })).toBeTruthy();
+    expect(footer.queryByRole('button', { name: 'Undo what was written' })).toBeNull();
     expectNoPlaceholders();
   });
 

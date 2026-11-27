@@ -11,8 +11,9 @@ import { lendingCardName, lendingHoldLabel, lendingPriorityText } from '../lendi
 import {
   applyOutcomeKind,
   buildApplyRequest,
+  cardsBehindRetry,
   hasUnknownCard,
-  isEveryCardInEffect,
+  isWrittenWithoutFailures,
   retryableCards,
   skippedRewriteCards,
   writableCards,
@@ -100,6 +101,7 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
   const [response, setResponse] = React.useState<LendingWriteResponse | null>(null);
   const [failure, setFailure] = React.useState<WriteFailure | null>(null);
   const [lastPayload, setLastPayload] = React.useState<LendingApplyRequest | null>(null);
+  const [retriedBehind, setRetriedBehind] = React.useState<number | null>(null);
 
   React.useEffect(() => {
     if (!open) return;
@@ -107,12 +109,14 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
     setResponse(null);
     setFailure(null);
     setLastPayload(null);
+    setRetriedBehind(null);
   }, [open]);
 
   const cards = writableCards(pool);
   const initialPayload = buildApplyRequest(pool);
 
-  const run = async (payload: LendingApplyRequest) => {
+  const run = async (payload: LendingApplyRequest, behind?: number | null) => {
+    if (behind !== undefined) setRetriedBehind(behind);
     setLastPayload(payload);
     setFailure(null);
     setStep('writing');
@@ -130,7 +134,13 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
   const outcome = response ? applyOutcomeKind(response) : null;
   const title = (() => {
     if (step === 'result' && response) {
-      if (outcome === 'success') return t('quota.lending.apply.result.success_title');
+      if (outcome === 'success') {
+        if (retriedBehind == null) return t('quota.lending.apply.result.success_title');
+        if (retriedBehind === 0) return t('quota.lending.apply.result.retry_done_last');
+        return t(retriedBehind === 1
+          ? 'quota.lending.apply.result.retry_done_one'
+          : 'quota.lending.apply.result.retry_done_other', { n: retriedBehind });
+      }
       if (outcome === 'unknown' || (outcome === 'needs_review' && hasUnknownCard(response))) {
         return response.counts.applied > 0
           ? t('quota.lending.apply.result.unknown_title', {
@@ -140,7 +150,7 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
           : t('quota.lending.apply.result.unknown_title_first');
       }
       if (outcome === 'needs_review') {
-        return isEveryCardInEffect(response)
+        return isWrittenWithoutFailures(response)
           ? t('quota.lending.apply.result.success_title')
           : t('quota.lending.apply.result.partial_title', {
             written: response.counts.applied,
@@ -165,7 +175,7 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
     if (step === 'confirm') {
       return [
         <Button key="cancel" onClick={onClose}>{t('common.cancel')}</Button>,
-        <Button key="confirm" type="primary" onClick={() => { void run(initialPayload); }}>
+        <Button key="confirm" type="primary" onClick={() => { void run(initialPayload, null); }}>
           {t('quota.lending.apply.confirm')}
         </Button>,
       ];
@@ -182,12 +192,16 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
     }
     if (!response) return null;
     if (outcome === 'success') {
+      const hasSkipped = response.cards.some((card) => card.status.startsWith('skipped_'));
       return [
         <Button key="done" onClick={onClose}>{t('quota.lending.apply.result.done')}</Button>,
         response.revert?.available ? (
           <Button key="revert" onClick={() => onRevert(response.batch_id)}>
             {t('quota.lending.apply.result.revert')}
           </Button>
+        ) : null,
+        hasSkipped ? (
+          <Button key="review" onClick={onClose}>{t('quota.lending.apply.result.review')}</Button>
         ) : null,
       ];
     }
@@ -205,6 +219,7 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
             key="retry"
             type="primary"
             onClick={() => {
+              const behind = retry.length === 1 ? cardsBehindRetry(response, retry[0]) : null;
               void run({
                 pool_id: pool.id,
                 cards: retry.map((card) => ({
@@ -213,7 +228,7 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
                   current_priority: card.old_priority,
                   target_priority: card.target_priority,
                 })),
-              });
+              }, behind);
             }}
           >
             {t(outcome === 'unknown' || hasUnknownCard(response)

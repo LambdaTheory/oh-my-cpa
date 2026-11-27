@@ -388,6 +388,8 @@ export interface LendingPool {
   revert_card_count?: number;
   /** Whether the revert bar may be shown now: inside the window and at least one card restorable. */
   revert_available?: boolean;
+  /** Where the revertable batch came from; absent on older payloads, which are manual. */
+  revert_source?: 'manual' | 'auto';
 }
 
 /** A credential that belongs to no pool, with the reasons it was left out. */

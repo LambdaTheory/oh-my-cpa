@@ -15,6 +15,7 @@ import {
   applyOutcomeKind,
   buildApplyRequest,
   canApplyPool,
+  cardsBehindRetry,
   isPoolManagedActive,
   mergeApplyIntoOverview,
   mergeRevertIntoOverview,
@@ -147,25 +148,60 @@ test('the request carries the numbers the sheet showed, in page order, and nothi
   });
 });
 
-test('the result screen distinguishes success, half-written, uncertain, needs-review, nothing written and all skipped', () => {
-  const response = (result: LendingWriteResponse['result'], failed: number): LendingWriteResponse => ({
-    batch_id: 'b1', pool_id: 'codex:pro', provider: 'codex', source: 'manual', result,
-    counts: { requested: 2, applied: 0, failed, skipped: 0, not_attempted: 0 }, cards: [],
-  });
-  const cardResult = (status: LendingWriteCardResult['status']): LendingWriteCardResult => ({
-    auth_index: 'a', name: 'a', status, old_priority: 0, target_priority: -10,
+test('the result screen classifies by card outcome, not by the batch label', () => {
+  const cardResult = (status: LendingWriteCardResult['status'], auth = status): LendingWriteCardResult => ({
+    auth_index: auth, name: auth, status, old_priority: 0, target_priority: -10,
     new_priority: null, error_code: '', message: '',
   });
-  assert.equal(applyOutcomeKind(response('success', 0)), 'success');
-  assert.equal(applyOutcomeKind(response('partial', 1)), 'partial');
-  assert.equal(applyOutcomeKind({ ...response('partial', 1), cards: [cardResult('unknown')] }), 'unknown');
+  const response = (result: LendingWriteResponse['result'], cards: LendingWriteCardResult[]): LendingWriteResponse => ({
+    batch_id: 'b1', pool_id: 'codex:pro', provider: 'codex', source: 'manual', result,
+    counts: {
+      requested: cards.length,
+      applied: cards.filter((card) => card.status === 'applied' || card.status === 'already_applied').length,
+      failed: cards.filter((card) => card.status === 'refused' || card.status === 'readback_mismatch'
+        || card.status === 'record_failed' || card.status === 'unknown').length,
+      skipped: cards.filter((card) => card.status.startsWith('skipped_')).length,
+      not_attempted: cards.filter((card) => card.status === 'not_attempted').length,
+    },
+    cards,
+  });
+  assert.equal(applyOutcomeKind(response('success', [cardResult('applied')])), 'success');
+  assert.equal(applyOutcomeKind(response('partial', [
+    cardResult('applied'), cardResult('refused'),
+  ])), 'partial');
+  assert.equal(applyOutcomeKind(response('partial', [cardResult('unknown')])), 'unknown');
   // The first card may have landed even though the batch reports nothing written, so an
   // uncertain card never reads as "nothing was written" (PRD 6.3, AC-33 v1.0.1).
-  assert.equal(applyOutcomeKind({ ...response('nothing_written', 1), cards: [cardResult('unknown')] }), 'unknown');
-  assert.equal(applyOutcomeKind(response('nothing_written', 1)), 'nothing');
-  assert.equal(applyOutcomeKind(response('nothing_written', 0)), 'skipped');
-  assert.equal(applyOutcomeKind(response('needs_review', 0)), 'needs_review');
-  assert.equal(applyOutcomeKind(response('interrupted', 1)), 'interrupted');
+  assert.equal(applyOutcomeKind(response('nothing_written', [cardResult('unknown')])), 'unknown');
+  assert.equal(applyOutcomeKind(response('nothing_written', [cardResult('refused')])), 'nothing');
+  assert.equal(applyOutcomeKind(response('nothing_written', [cardResult('skipped_not_eligible')])), 'skipped');
+  assert.equal(applyOutcomeKind(response('needs_review', [cardResult('applied')])), 'needs_review');
+  assert.equal(applyOutcomeKind(response('interrupted', [cardResult('applied')])), 'interrupted');
+  // A pre-write skip is not a failure: one card in effect and the rest skipped still reads as
+  // written, whatever the batch label says (PRD v1.0.2, Q-6).
+  assert.equal(applyOutcomeKind(response('success', [
+    cardResult('applied'), cardResult('skipped_changed'), cardResult('skipped_advice_changed'),
+  ])), 'success');
+});
+
+test('a one-card retry counts the later cards it leaves untouched', () => {
+  const cardResult = (auth: string, status: LendingWriteCardResult['status']): LendingWriteCardResult => ({
+    auth_index: auth, name: auth, status, old_priority: 0, target_priority: -10,
+    new_priority: null, error_code: '', message: '',
+  });
+  const response: LendingWriteResponse = {
+    batch_id: 'b1', pool_id: 'codex:pro', provider: 'codex', source: 'manual', result: 'partial',
+    counts: { requested: 4, applied: 1, failed: 1, skipped: 0, not_attempted: 2 },
+    cards: [
+      cardResult('a', 'applied'), cardResult('b', 'unknown'),
+      cardResult('c', 'not_attempted'), cardResult('d', 'not_attempted'),
+    ],
+  };
+  assert.equal(cardsBehindRetry(response, response.cards[1]), 2);
+  assert.equal(cardsBehindRetry(response, response.cards[0]), 3);
+  assert.equal(cardsBehindRetry({ ...response, cards: [cardResult('a', 'applied'), cardResult('b', 'unknown')] }, {
+    ...response.cards[1],
+  }), 0);
 });
 
 test('a retry re-sends only the cards whose write was attempted and failed', () => {
