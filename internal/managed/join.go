@@ -1,0 +1,278 @@
+package managed
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/lending"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
+)
+
+// Join hands one provider to the loop. When configure_first is set (the default),
+// the cards that need a change are written first through the same engine and in
+// the same order as the page's one-pool button, and management only starts when
+// every one of those writes came back applied. A partial configure leaves the
+// written values in place, does not start management, and returns the per-pool
+// results so the operator can retry, revert or leave them.
+func (s *Service) Join(ctx context.Context, provider string, request JoinRequest) (JoinResult, error) {
+	if !s.Configured() {
+		return JoinResult{}, ErrEngineUnavailable
+	}
+	normalized := normalizeProvider(provider)
+	if normalized == "" {
+		return JoinResult{}, fmt.Errorf("%w: no_pool", ErrProviderNotManageable)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	settings, err := s.store.GetManagedSettings(ctx)
+	if err != nil {
+		return JoinResult{}, err
+	}
+	// The master switch is answered before the engine check: "off" means every
+	// write is refused, whether or not an engine is wired.
+	if !s.effective(settings.WebEnabled) {
+		return JoinResult{}, ErrDisabled
+	}
+	if s.writer == nil || s.advice == nil {
+		return JoinResult{}, ErrEngineUnavailable
+	}
+	if _, found, err := s.store.GetManagedProvider(ctx, normalized); err != nil {
+		return JoinResult{}, err
+	} else if found {
+		return JoinResult{}, ErrAlreadyManaged
+	}
+	advice, err := s.advice(ctx)
+	if err != nil {
+		return JoinResult{}, fmt.Errorf("%w: %v", ErrAdviceUnavailable, err)
+	}
+	eligible, blocked := ProviderEligibility(advice, normalized)
+	if !eligible {
+		return JoinResult{}, fmt.Errorf("%w: %s", ErrProviderNotManageable, blocked)
+	}
+	pools := poolsForProvider(advice, normalized)
+	if err := validateJoinCards(request.Cards, pools); err != nil {
+		return JoinResult{}, err
+	}
+
+	configureFirst := true
+	if request.ConfigureFirst != nil {
+		configureFirst = *request.ConfigureFirst
+	}
+	nowMS := s.nowTime().UnixMilli()
+	works, _ := collectWork(pools)
+	applies := make([]PoolApply, 0, len(works))
+	allSuccess := true
+	if configureFirst {
+		for _, work := range works {
+			cards := make([]WriteCard, 0, len(work.cards))
+			for _, card := range work.cards {
+				cards = append(cards, WriteCard{
+					AuthIndex:       card.authIndex,
+					Name:            card.name,
+					CurrentPriority: card.current,
+					TargetPriority:  card.target,
+				})
+			}
+			result, err := s.writer.ApplyPool(ctx, WriteRequest{
+				PoolID:   work.pool.ID,
+				Provider: normalized,
+				Source:   lending.SourceManual,
+				Reason:   "Joining managed hosting",
+				Cards:    cards,
+			})
+			apply := PoolApply{PoolID: work.pool.ID, Provider: normalized, Source: lending.SourceManual}
+			switch {
+			case err != nil && isBusy(err):
+				apply.Result = WriteNothingWritten
+				apply.ReasonCode = "write_busy"
+				apply.Cards = attemptedCards(cards, CardNotAttempted)
+				apply.Counts = WriteResult{Cards: apply.Cards}.Counts()
+				applies = append(applies, apply)
+				allSuccess = false
+			case err != nil:
+				apply.Result = WriteNothingWritten
+				apply.ReasonCode = "engine_error"
+				apply.Cards = attemptedCards(cards, CardNotAttempted)
+				apply.Counts = WriteResult{Cards: apply.Cards}.Counts()
+				applies = append(applies, apply)
+				allSuccess = false
+			default:
+				apply.BatchID = result.BatchID
+				apply.Result = result.Result
+				apply.ReasonCode = result.ReasonCode
+				apply.Cards = result.Cards
+				apply.Counts = result.Counts()
+				applies = append(applies, apply)
+				if result.Busy || result.Result != WriteSuccess {
+					allSuccess = false
+				}
+			}
+			if !allSuccess {
+				break
+			}
+		}
+	}
+
+	if !allSuccess {
+		s.recordAudit(ctx, "lending.managed.join", "failure", normalized, map[string]any{
+			"reason_code": "configure_incomplete",
+			"pools":       len(applies),
+		})
+		return JoinResult{Managed: ProviderStatus{Provider: normalized, State: StateNotManaged}, Applies: applies}, nil
+	}
+
+	// Every applied card already carries its baseline from the engine; cards that
+	// were not written are adopted at their current value, so a later manual edit
+	// to any of them is detected. Adopting after the writes avoids overwriting a
+	// just-written baseline with the pre-write value.
+	appliedValue := make(map[string]struct {
+		value   int
+		batchID string
+	})
+	lastBatchID := ""
+	var adjustment []AdjustmentCard
+	appliedPools := make(map[string]string)
+	for _, apply := range applies {
+		for _, card := range apply.Cards {
+			if card.Status != CardApplied {
+				continue
+			}
+			value := card.TargetPriority
+			if card.NewPriority != nil {
+				value = *card.NewPriority
+			}
+			appliedValue[card.AuthIndex] = struct {
+				value   int
+				batchID string
+			}{value: value, batchID: apply.BatchID}
+			appliedPools[apply.PoolID] = apply.BatchID
+			lastBatchID = apply.BatchID
+			adjustment = append(adjustment, AdjustmentCard{AuthIndex: card.AuthIndex, Name: card.Name, OldPriority: card.OldPriority, NewPriority: value})
+		}
+	}
+	for _, pool := range pools {
+		for _, card := range pool.Cards {
+			if !card.PriorityKnown || card.Priority == nil {
+				continue
+			}
+			value := *card.Priority
+			batchID := lastBatchID
+			if applied, ok := appliedValue[card.AuthIndex]; ok {
+				value = applied.value
+				batchID = applied.batchID
+			}
+			if err := s.store.UpsertPriorityBaseline(ctx, Baseline{
+				AuthIndex:   card.AuthIndex,
+				Name:        card.Name,
+				Provider:    normalized,
+				Priority:    value,
+				Source:      lending.SourceManual,
+				BatchID:     batchID,
+				UpdatedAtMS: nowMS,
+			}); err != nil {
+				return JoinResult{}, err
+			}
+		}
+	}
+	for poolID, batchID := range appliedPools {
+		poolState, err := s.poolState(ctx, poolID, normalized)
+		if err != nil {
+			return JoinResult{}, err
+		}
+		poolState.LastAdjustmentAtMS = int64Ptr(nowMS)
+		poolState.LastBatchID = batchID
+		poolState.UpdatedAtMS = nowMS
+		if err := s.store.SaveManagedPool(ctx, poolState); err != nil {
+			return JoinResult{}, err
+		}
+	}
+
+	state := ProviderState{
+		Provider:    normalized,
+		State:       StateIdle,
+		ReasonCode:  ReasonJoined,
+		Reason:      reasonText(ReasonJoined),
+		SinceMS:     nowMS,
+		UpdatedAtMS: nowMS,
+	}
+	if len(adjustment) > 0 {
+		next := nowMS + s.options.PoolInterval.Milliseconds()
+		state.State = StateRunning
+		state.LastAdjustment = &Adjustment{
+			OccurredAtMS: nowMS,
+			BatchID:      lastBatchID,
+			Source:       lending.SourceManual,
+			Reason:       "Joining managed hosting",
+			Cards:        adjustment,
+		}
+		state.NextEarliestMS = &next
+	}
+	if err := s.store.SaveManagedProvider(ctx, state); err != nil {
+		return JoinResult{}, err
+	}
+	s.recordAudit(ctx, "lending.managed.join", "success", normalized, map[string]any{
+		"pools":           len(applies),
+		"applied_cards":   len(adjustment),
+		"configure_first": configureFirst,
+	})
+	return JoinResult{Managed: projectStatus(state), Applies: applies}, nil
+}
+
+func isBusy(err error) bool {
+	return errors.Is(err, ErrWriteBusy)
+}
+
+func attemptedCards(cards []WriteCard, status string) []WriteCardResult {
+	out := make([]WriteCardResult, 0, len(cards))
+	for _, card := range cards {
+		out = append(out, WriteCardResult{
+			AuthIndex:      card.AuthIndex,
+			Name:           card.Name,
+			Status:         status,
+			OldPriority:    card.CurrentPriority,
+			TargetPriority: card.TargetPriority,
+		})
+	}
+	return out
+}
+
+// appliedAdjustmentCards keeps only the cards the batch actually applied.
+func appliedAdjustmentCards(cards []WriteCardResult) []AdjustmentCard {
+	out := make([]AdjustmentCard, 0, len(cards))
+	for _, card := range cards {
+		if card.Status != CardApplied {
+			continue
+		}
+		value := card.TargetPriority
+		if card.NewPriority != nil {
+			value = *card.NewPriority
+		}
+		out = append(out, AdjustmentCard{AuthIndex: card.AuthIndex, Name: card.Name, OldPriority: card.OldPriority, NewPriority: value})
+	}
+	return out
+}
+
+func validateJoinCards(cards []JoinCard, pools []quota.LendingPool) error {
+	if len(cards) == 0 {
+		return nil
+	}
+	poolIDs := make(map[string]bool, len(pools))
+	indexes := make(map[string]bool)
+	for _, pool := range pools {
+		poolIDs[pool.ID] = true
+		for _, card := range pool.Cards {
+			indexes[card.AuthIndex] = true
+		}
+	}
+	for _, card := range cards {
+		if card.PoolID != "" && !poolIDs[card.PoolID] {
+			return fmt.Errorf("%w: unknown pool", ErrInvalidSettings)
+		}
+		if card.AuthIndex != "" && !indexes[card.AuthIndex] {
+			return fmt.Errorf("%w: unknown card", ErrInvalidSettings)
+		}
+	}
+	return nil
+}

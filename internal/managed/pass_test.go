@@ -1,0 +1,415 @@
+package managed
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/lending"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
+)
+
+func seedProposal(env *testEnv, cards ...ProposalCard) {
+	env.store.proposals["codex:pro"] = Proposal{PoolID: "codex:pro", Provider: "codex", Cards: cards}
+}
+
+func confirmedProposal(env *testEnv, authIndex string, current, target int, firstObserved int64) {
+	value := current
+	seedProposal(env, ProposalCard{AuthIndex: authIndex, Name: authIndex + ".json", Current: &value, Target: target, ObservedAtMS: firstObserved})
+}
+
+func providerState(t *testing.T, env *testEnv) ProviderState {
+	t.Helper()
+	state, found, err := env.store.GetManagedProvider(context.Background(), "codex")
+	if err != nil || !found {
+		t.Fatalf("provider state: found=%v err=%v", found, err)
+	}
+	return state
+}
+
+// A change is not written on the reading that revealed it: the next reading must
+// still say the same thing. This is the D3 rule that keeps one noisy read from
+// reaching the real gateway.
+func TestChangeWaitsForANewerReading(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+
+	ctx := context.Background()
+	env.service.RunOnce(ctx)
+	if env.writer.callCount() != 0 {
+		t.Fatalf("first reading must only propose, wrote %d times", env.writer.callCount())
+	}
+	if _, found, _ := env.store.GetManagedProposal(ctx, "codex:pro"); !found {
+		t.Fatal("the first reading must leave a pending proposal")
+	}
+
+	env.service.RunOnce(ctx)
+	if env.writer.callCount() != 0 {
+		t.Fatalf("the same reading must not confirm itself, wrote %d times", env.writer.callCount())
+	}
+
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.service.RunOnce(ctx)
+	if env.writer.callCount() != 1 {
+		t.Fatalf("a newer reading with the same result must write once, wrote %d", env.writer.callCount())
+	}
+	call := env.writer.lastCall()
+	if call.Source != lending.SourceAuto || call.PoolID != "codex:pro" || len(call.Cards) != 1 || call.Cards[0].TargetPriority != 10 {
+		t.Fatalf("unexpected write call: %+v", call)
+	}
+	if _, found, _ := env.store.GetManagedProposal(ctx, "codex:pro"); found {
+		t.Fatal("the proposal must be gone after the write")
+	}
+	if state := providerState(t, env); state.State != StateRunning || state.NextEarliestMS == nil {
+		t.Fatalf("after a write the provider must be running with a next earliest time: %+v", state)
+	}
+}
+
+// A change that flips away must drop its confirmation: when it flips back it is a
+// new change and needs a new pair of readings.
+func TestFlippedAdviceDropsTheProposal(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	ctx := context.Background()
+
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+	env.service.RunOnce(ctx)
+	if _, found, _ := env.store.GetManagedProposal(ctx, "codex:pro"); !found {
+		t.Fatal("expected a proposal after the first change")
+	}
+
+	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 10)))
+	env.service.RunOnce(ctx)
+	if env.writer.callCount() != 0 {
+		t.Fatalf("a balanced pool must not write, wrote %d", env.writer.callCount())
+	}
+	if _, found, _ := env.store.GetManagedProposal(ctx, "codex:pro"); found {
+		t.Fatal("a proposal must not survive while the advice says there is nothing to change")
+	}
+
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.service.RunOnce(ctx)
+	if env.writer.callCount() != 0 {
+		t.Fatalf("the change after the flip must be proposed again, wrote %d", env.writer.callCount())
+	}
+}
+
+func TestPoolIntervalBlocksTheNextWrite(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	ctx := context.Background()
+	recent := env.clock.Now().Add(-30 * time.Minute).UnixMilli()
+	env.store.pools["codex:pro"] = PoolState{PoolID: "codex:pro", Provider: "codex", LastAdjustmentAtMS: &recent}
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+
+	env.service.RunOnce(ctx)
+	if env.writer.callCount() != 0 {
+		t.Fatalf("the pool interval must block a write, wrote %d", env.writer.callCount())
+	}
+	if state := providerState(t, env); state.State != StateIdle || state.ReasonCode != ReasonPoolInterval {
+		t.Fatalf("expected idle for the pool interval: %+v", state)
+	}
+
+	old := env.clock.Now().Add(-2 * time.Hour).UnixMilli()
+	env.store.pools["codex:pro"] = PoolState{PoolID: "codex:pro", Provider: "codex", LastAdjustmentAtMS: &old}
+	env.service.RunOnce(ctx)
+	if env.writer.callCount() != 1 {
+		t.Fatalf("after the interval the write must happen, wrote %d", env.writer.callCount())
+	}
+}
+
+func TestDailyLimitPausesBeforeWriting(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.store.counts["a|2026-11-27"] = 3
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+
+	env.service.RunOnce(context.Background())
+	if env.writer.callCount() != 0 {
+		t.Fatalf("a card at its daily limit must not be written, wrote %d", env.writer.callCount())
+	}
+	state := providerState(t, env)
+	if state.State != StatePaused || state.ReasonCode != ReasonDailyLimit || state.ReasonValues.DailyCount != 3 {
+		t.Fatalf("expected paused daily_limit: %+v", state)
+	}
+}
+
+func TestDailyLimitPausesAfterTheLimitReachingWrite(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.store.counts["a|2026-11-27"] = 2
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+
+	env.service.RunOnce(context.Background())
+	if env.writer.callCount() != 1 {
+		t.Fatalf("the third adjustment of the day must be written, wrote %d", env.writer.callCount())
+	}
+	state := providerState(t, env)
+	if state.State != StatePaused || state.ReasonCode != ReasonDailyLimit {
+		t.Fatalf("reaching the limit must pause the provider: %+v", state)
+	}
+	if state.LastAdjustment == nil {
+		t.Fatal("a pause after a write must keep the last adjustment")
+	}
+	if len(env.notifier.snapshot()) < 2 {
+		t.Fatalf("expected an adjustment and a pause event: %+v", env.notifier.snapshot())
+	}
+}
+
+// D4: a card that no longer holds the value OMC last set stops the whole provider,
+// because the loop cannot tell an operator edit from a restart that lost the write.
+func TestManualChangePausesTheProvider(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.store.baselines["a"] = Baseline{AuthIndex: "a", Name: "a.json", Provider: "codex", Priority: 10}
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 20, 10, 1000)))
+
+	env.service.RunOnce(context.Background())
+	if env.writer.callCount() != 0 {
+		t.Fatalf("a manually edited card must not be written, wrote %d", env.writer.callCount())
+	}
+	state := providerState(t, env)
+	if state.State != StatePaused || state.ReasonCode != ReasonManualChange {
+		t.Fatalf("expected paused manual_priority_change: %+v", state)
+	}
+	values := state.ReasonValues
+	if values.CardName != "a.json" || values.CurrentPriority == nil || *values.CurrentPriority != 20 ||
+		values.LastSetPriority == nil || *values.LastSetPriority != 10 {
+		t.Fatalf("the reason must name the card and both values: %+v", values)
+	}
+	events := env.notifier.snapshot()
+	if len(events) != 1 || events[0].Kind != lending.NotifyPaused || events[0].ReasonCode != ReasonManualChange {
+		t.Fatalf("expected one paused event: %+v", events)
+	}
+	card := events[0].Cards[0]
+	if card.Name != "a.json" || card.OldPriority == nil || *card.OldPriority != 10 ||
+		card.NewPriority == nil || *card.NewPriority != 20 {
+		t.Fatalf("the paused event must carry last-set -> current: %+v", card)
+	}
+}
+
+func TestWriteBusyIsNotAFailure(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		return WriteResult{Busy: true, Result: WriteNothingWritten, ReasonCode: "write_busy"}, nil
+	}
+
+	env.service.RunOnce(context.Background())
+	state := providerState(t, env)
+	if state.State != StateIdle || state.ReasonCode != ReasonWriteBusy {
+		t.Fatalf("a busy gateway is a wait, not a failure: %+v", state)
+	}
+	for _, event := range env.notifier.snapshot() {
+		if event.Kind == lending.NotifyFailed || event.Kind == lending.NotifyPaused {
+			t.Fatalf("write busies must not notify a pause or failure: %+v", event)
+		}
+	}
+
+	env.writer.respond = nil
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 3000)))
+	env.service.RunOnce(context.Background())
+	if env.writer.callCount() != 2 {
+		t.Fatalf("the next pass must retry the write, calls=%d", env.writer.callCount())
+	}
+}
+
+func TestWriteFailureRetriesOnceThenPauses(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		return refusedWrite(request, "refused"), nil
+	}
+
+	env.service.RunOnce(context.Background())
+	if env.writer.callCount() != 2 {
+		t.Fatalf("one retry means two attempts, got %d", env.writer.callCount())
+	}
+	state := providerState(t, env)
+	if state.State != StateFailed || state.ReasonCode != ReasonWriteFailed {
+		t.Fatalf("expected failed write_failed: %+v", state)
+	}
+	found := false
+	for _, event := range env.notifier.snapshot() {
+		if event.Kind == lending.NotifyFailed {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("a failure must notify")
+	}
+}
+
+func TestWriteFailureRetrySucceeds(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.writer.respond = func(request WriteRequest, index int) (WriteResult, error) {
+		if index == 1 {
+			return refusedWrite(request, "refused"), nil
+		}
+		return successfulWrite(request, index), nil
+	}
+
+	env.service.RunOnce(context.Background())
+	if env.writer.callCount() != 2 {
+		t.Fatalf("expected a failed attempt and one retry, got %d", env.writer.callCount())
+	}
+	state := providerState(t, env)
+	if state.State != StateRunning {
+		t.Fatalf("a successful retry must leave the provider running: %+v", state)
+	}
+	if baseline := env.store.baselines["a"]; baseline.Priority != 10 {
+		t.Fatalf("a successful retry must move the baseline to the new value: %+v", baseline)
+	}
+}
+
+func TestPartialWritePausesAsFailure(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 0, 10, 1000),
+		needsChangeCard("b", "b.json", 0, 20, 1000),
+	))
+	env.writer.respond = func(request WriteRequest, index int) (WriteResult, error) {
+		cards := []WriteCardResult{
+			{AuthIndex: "a", Name: "a.json", Status: CardApplied, TargetPriority: 10, NewPriority: intPtr(10)},
+			{AuthIndex: "b", Name: "b.json", Status: CardRefused, TargetPriority: 20, ErrorCode: "refused"},
+		}
+		return WriteResult{BatchID: "batch-partial", Result: WritePartial, Cards: cards}, nil
+	}
+
+	// Two readings establish the proposal; the second is where the write happens.
+	env.service.RunOnce(context.Background())
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 0, 10, 2000),
+		needsChangeCard("b", "b.json", 0, 20, 2000),
+	))
+	env.service.RunOnce(context.Background())
+	if env.writer.callCount() != 2 {
+		t.Fatalf("a partial write retries only the failed card, calls=%d", env.writer.callCount())
+	}
+	if last := env.writer.lastCall(); len(last.Cards) != 1 || last.Cards[0].AuthIndex != "b" {
+		t.Fatalf("the retry must carry only the card that failed: %+v", last.Cards)
+	}
+	state := providerState(t, env)
+	if state.State != StateFailed || state.LastAdjustment == nil {
+		t.Fatalf("a partial write must pause as failed and keep what was written: %+v", state)
+	}
+	if baseline := env.store.baselines["a"]; baseline.Priority != 10 {
+		t.Fatalf("the applied card must be recorded: %+v", baseline)
+	}
+}
+
+// A write-busy answer is not a failure, and once a newer reading has confirmed the
+// target the next pass must retry without waiting for a third reading.
+func TestConfirmedProposalRetriesAfterBusy(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+	env.service.RunOnce(context.Background())
+
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.writer.respond = func(WriteRequest, int) (WriteResult, error) { return WriteResult{}, ErrWriteBusy }
+	env.service.RunOnce(context.Background())
+	if state := providerState(t, env); state.State != StateIdle || state.ReasonCode != ReasonWriteBusy {
+		t.Fatalf("the first confirmed attempt must park as write_busy: %+v", state)
+	}
+	if !env.store.proposals["codex:pro"].Confirmed {
+		t.Fatalf("the confirmed proposal must survive the busy answer")
+	}
+
+	env.writer.respond = nil
+	env.service.RunOnce(context.Background())
+	if state := providerState(t, env); state.State != StateRunning || state.ReasonCode != ReasonAdjusted {
+		t.Fatalf("the retry must write without a new reading: %+v", state)
+	}
+	if env.writer.callCount() != 2 {
+		t.Fatalf("expected the busy attempt and one retry, calls=%d", env.writer.callCount())
+	}
+}
+
+func TestWriteBusyErrorIsAWait(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.writer.respond = func(WriteRequest, int) (WriteResult, error) { return WriteResult{}, ErrWriteBusy }
+
+	env.service.RunOnce(context.Background())
+	state := providerState(t, env)
+	if state.State != StateIdle || state.ReasonCode != ReasonWriteBusy {
+		t.Fatalf("a busy error must become a wait: %+v", state)
+	}
+}
+
+func TestNoAdviceGoesIdleAndStaleNamesTheReading(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.advice = adviceWith(quota.LendingPool{
+		ID: "codex:pro", Provider: "codex", PlanType: "pro", State: quota.LendingStateNoAdvice,
+		Cards: []quota.LendingCard{holdCard("a", "a.json", quota.LendingReasonReadingStale)},
+	})
+
+	env.service.RunOnce(context.Background())
+	state := providerState(t, env)
+	if state.State != StateIdle || state.ReasonCode != ReasonReadingStale {
+		t.Fatalf("a stale reading must be named: %+v", state)
+	}
+}
+
+func TestBalancedPoolStaysRunning(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateIdle)
+	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 10)))
+
+	env.service.RunOnce(context.Background())
+	state := providerState(t, env)
+	if state.State != StateRunning {
+		t.Fatalf("a balanced pool has usable advice and is running: %+v", state)
+	}
+}
+
+func TestAdviceReadFailureLeavesStateAlone(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.adviceErr = errors.New("cpa unreachable")
+
+	env.service.RunOnce(context.Background())
+	if state := providerState(t, env); state.State != StateRunning {
+		t.Fatalf("a failed advice read is not evidence for a change: %+v", state)
+	}
+	if env.writer.callCount() != 0 {
+		t.Fatalf("no advice means no write, wrote %d", env.writer.callCount())
+	}
+}
+
+func refusedWrite(request WriteRequest, code string) WriteResult {
+	cards := make([]WriteCardResult, 0, len(request.Cards))
+	for index, card := range request.Cards {
+		status := CardNotAttempted
+		if index == 0 {
+			status = CardRefused
+		}
+		cards = append(cards, WriteCardResult{
+			AuthIndex:      card.AuthIndex,
+			Name:           card.Name,
+			Status:         status,
+			OldPriority:    card.CurrentPriority,
+			TargetPriority: card.TargetPriority,
+			ErrorCode:      code,
+		})
+	}
+	return WriteResult{Result: WriteNothingWritten, ReasonCode: "refused", Cards: cards}
+}
+
+func intPtr(value int) *int { return &value }

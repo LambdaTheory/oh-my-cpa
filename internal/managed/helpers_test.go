@@ -1,0 +1,224 @@
+package managed
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/lending"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
+)
+
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) Set(value time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = value
+}
+
+func (c *testClock) Advance(duration time.Duration) { c.Set(c.Now().Add(duration)) }
+
+type fakeWriter struct {
+	mu      sync.Mutex
+	calls   []WriteRequest
+	respond func(WriteRequest, int) (WriteResult, error)
+}
+
+func (w *fakeWriter) ApplyPool(_ context.Context, request WriteRequest) (WriteResult, error) {
+	w.mu.Lock()
+	w.calls = append(w.calls, request)
+	index := len(w.calls)
+	respond := w.respond
+	w.mu.Unlock()
+	if respond != nil {
+		return respond(request, index)
+	}
+	return successfulWrite(request, index), nil
+}
+
+func (w *fakeWriter) callCount() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.calls)
+}
+
+func (w *fakeWriter) lastCall() WriteRequest {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.calls) == 0 {
+		return WriteRequest{}
+	}
+	return w.calls[len(w.calls)-1]
+}
+
+func successfulWrite(request WriteRequest, index int) WriteResult {
+	cards := make([]WriteCardResult, 0, len(request.Cards))
+	for _, card := range request.Cards {
+		value := card.TargetPriority
+		var old *int
+		if card.CurrentPriority != nil {
+			current := *card.CurrentPriority
+			old = &current
+		}
+		cards = append(cards, WriteCardResult{
+			AuthIndex:      card.AuthIndex,
+			Name:           card.Name,
+			Status:         CardApplied,
+			OldPriority:    old,
+			TargetPriority: card.TargetPriority,
+			NewPriority:    &value,
+		})
+	}
+	return WriteResult{BatchID: fmt.Sprintf("batch-%d", index), Result: WriteSuccess, Cards: cards}
+}
+
+type fakeNotifier struct {
+	mu     sync.Mutex
+	events []lending.NotifyEvent
+}
+
+func (n *fakeNotifier) Notify(_ context.Context, event lending.NotifyEvent) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.events = append(n.events, event)
+	return nil
+}
+
+func (n *fakeNotifier) snapshot() []lending.NotifyEvent {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]lending.NotifyEvent{}, n.events...)
+}
+
+type testEnv struct {
+	service   *Service
+	store     *fakeStore
+	writer    *fakeWriter
+	notifier  *fakeNotifier
+	clock     *testClock
+	advice    quota.LendingResult
+	adviceErr error
+	enabled   func(bool) bool
+	source    func(bool) string
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	env := &testEnv{
+		store:    newFakeStore(),
+		writer:   &fakeWriter{},
+		notifier: &fakeNotifier{},
+		clock:    &testClock{now: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)},
+		enabled:  func(webEnabled bool) bool { return webEnabled },
+		source:   func(bool) string { return "web" },
+	}
+	env.store.settings.WebEnabled = true
+	env.service = env.build()
+	return env
+}
+
+func (e *testEnv) build() *Service {
+	return New(Deps{
+		Store:         e.store,
+		Writer:        e.writer,
+		Notifier:      e.notifier,
+		Advice:        func(context.Context) (quota.LendingResult, error) { return e.advice, e.adviceErr },
+		Now:           e.clock.Now,
+		Location:      func() *time.Location { return time.UTC },
+		Enabled:       func(webEnabled bool) bool { return e.enabled(webEnabled) },
+		EnabledSource: func(webEnabled bool) string { return e.source(webEnabled) },
+		LoopAllowed:   true,
+		Options: Options{
+			PoolInterval:   time.Hour,
+			CardDailyLimit: 3,
+			WriteRetry:     1,
+			LoopInterval:   10 * time.Millisecond,
+		},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+}
+
+func (e *testEnv) seedProvider(state string) {
+	e.store.providers["codex"] = ProviderState{
+		Provider:    "codex",
+		State:       state,
+		SinceMS:     e.clock.Now().UnixMilli(),
+		UpdatedAtMS: e.clock.Now().UnixMilli(),
+	}
+}
+
+func needsChangeCard(authIndex, name string, current, target int, observedAtMS int64) quota.LendingCard {
+	yes := true
+	priority := current
+	suggested := target
+	observed := observedAtMS
+	return quota.LendingCard{
+		AuthIndex:         authIndex,
+		Name:              name,
+		DisplayName:       name,
+		Role:              quota.LendingRoleSuggested,
+		PriorityKnown:     true,
+		Priority:          &priority,
+		SuggestedPriority: &suggested,
+		NeedsChange:       &yes,
+		CanEditPriority:   true,
+		ObservedAtMS:      &observed,
+		ReasonCodes:       []string{},
+	}
+}
+
+func balancedCard(authIndex, name string, priority int) quota.LendingCard {
+	no := false
+	value := priority
+	return quota.LendingCard{
+		AuthIndex:       authIndex,
+		Name:            name,
+		DisplayName:     name,
+		Role:            quota.LendingRoleSuggested,
+		PriorityKnown:   true,
+		Priority:        &value,
+		NeedsChange:     &no,
+		CanEditPriority: true,
+		ReasonCodes:     []string{},
+	}
+}
+
+func holdCard(authIndex, name string, reasons ...string) quota.LendingCard {
+	priority := 0
+	return quota.LendingCard{
+		AuthIndex:     authIndex,
+		Name:          name,
+		DisplayName:   name,
+		Role:          quota.LendingRoleHold,
+		PriorityKnown: true,
+		Priority:      &priority,
+		ReasonCodes:   reasons,
+	}
+}
+
+func adviceWith(pools ...quota.LendingPool) quota.LendingResult {
+	return quota.LendingResult{GeneratedAtMS: 1, Pools: pools}
+}
+
+// codexPool always carries an anchor card at the highest current priority. A real
+// pool needs at least two comparable cards, and the projection never suggests a
+// value above the group's current maximum, so a one-card fixture cannot produce
+// advice the guard rails would accept.
+func codexPool(cards ...quota.LendingCard) quota.LendingPool {
+	cards = append(cards, balancedCard("__anchor__", "__anchor__.json", 100))
+	return quota.LendingPool{ID: "codex:pro", Provider: "codex", PlanType: "pro", State: quota.LendingStateAdvised, Cards: cards}
+}

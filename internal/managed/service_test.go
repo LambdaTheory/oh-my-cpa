@@ -1,0 +1,366 @@
+package managed
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/lending"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
+)
+
+func boolPtr(value bool) *bool { return &value }
+
+func stringPtr(value string) *string { return &value }
+
+func TestJoinWritesThenStartsManagement(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 0, 10, 1000),
+		balancedCard("b", "b.json", 10),
+	))
+
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Managed.State != StateRunning {
+		t.Fatalf("a successful join with a write must be running: %+v", result.Managed)
+	}
+	if len(result.Applies) != 1 || result.Applies[0].Result != WriteSuccess || result.Applies[0].Source != lending.SourceManual {
+		t.Fatalf("expected one successful manual batch: %+v", result.Applies)
+	}
+	if env.writer.callCount() != 1 {
+		t.Fatalf("the join must write once, got %d", env.writer.callCount())
+	}
+	if baseline := env.store.baselines["a"]; baseline.Priority != 10 || baseline.Source != lending.SourceManual {
+		t.Fatalf("the written card baseline must be the new value: %+v", baseline)
+	}
+	if baseline := env.store.baselines["b"]; baseline.Priority != 10 {
+		t.Fatalf("a card that did not change is still baselined at its current value: %+v", baseline)
+	}
+	if _, found, _ := env.store.GetManagedPool(context.Background(), "codex:pro"); !found {
+		t.Fatal("the pool must record the join-time write")
+	}
+	// The operator just clicked join and is looking at the result, so only the
+	// background loop's own writes are worth a notification.
+	if events := env.notifier.snapshot(); len(events) != 0 {
+		t.Fatalf("a join-time write must not notify: %+v", events)
+	}
+}
+
+func TestJoinWithoutChangesStartsIdle(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 10)))
+
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Managed.State != StateIdle || env.writer.callCount() != 0 || len(result.Applies) != 0 {
+		t.Fatalf("nothing to configure means idle and no write: %+v calls=%d", result.Managed, env.writer.callCount())
+	}
+	if baseline := env.store.baselines["a"]; baseline.Priority != 10 {
+		t.Fatalf("joining must baseline every card: %+v", baseline)
+	}
+}
+
+func TestJoinDoesNotStartWhenConfigureFails(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 0, 10, 1000),
+		needsChangeCard("b", "b.json", 0, 20, 1000),
+	))
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		return refusedWrite(request, "refused"), nil
+	}
+
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Managed.State != StateNotManaged {
+		t.Fatalf("a failed configure must not start management: %+v", result.Managed)
+	}
+	if len(result.Applies) != 1 || result.Applies[0].Result != WriteNothingWritten {
+		t.Fatalf("the failure must be reported per pool: %+v", result.Applies)
+	}
+	if _, found, _ := env.store.GetManagedProvider(context.Background(), "codex"); found {
+		t.Fatal("no provider row may exist after a failed configure")
+	}
+}
+
+func TestJoinRejectsUnmanageableProviders(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	env.advice = adviceWith()
+	if _, err := env.service.Join(ctx, "codex", JoinRequest{}); !errors.Is(err, ErrProviderNotManageable) {
+		t.Fatalf("a provider with no pool must be refused, got %v", err)
+	}
+
+	env.advice = adviceWith(quota.LendingPool{
+		ID: "antigravity:pro", Provider: "antigravity", PlanType: "pro", State: quota.LendingStateNoAdvice,
+		Cards: []quota.LendingCard{holdCard("a", "a.json", quota.LendingReasonNoLongWindow)},
+	})
+	if _, err := env.service.Join(ctx, "antigravity", JoinRequest{}); !errors.Is(err, ErrProviderNotManageable) {
+		t.Fatalf("a provider whose cards all lack a long window must be refused, got %v", err)
+	}
+}
+
+func TestJoinRequiresTheMasterSwitch(t *testing.T) {
+	env := newTestEnv(t)
+	env.store.settings.WebEnabled = false
+	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 10)))
+
+	if _, err := env.service.Join(context.Background(), "codex", JoinRequest{}); !errors.Is(err, ErrDisabled) {
+		t.Fatalf("join must be refused while the switch is off, got %v", err)
+	}
+}
+
+func TestJoinRefusesASecondJoin(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 10)))
+
+	if _, err := env.service.Join(context.Background(), "codex", JoinRequest{}); !errors.Is(err, ErrAlreadyManaged) {
+		t.Fatalf("expected already managed, got %v", err)
+	}
+}
+
+func TestJoinWithoutAWriterIsUnavailable(t *testing.T) {
+	env := newTestEnv(t)
+	env.service = New(Deps{
+		Store:  env.store,
+		Advice: func(context.Context) (quota.LendingResult, error) { return env.advice, nil },
+		Now:    env.clock.Now,
+	})
+	if _, err := env.service.Join(context.Background(), "codex", JoinRequest{}); !errors.Is(err, ErrEngineUnavailable) {
+		t.Fatalf("expected engine unavailable, got %v", err)
+	}
+}
+
+func TestPauseResumeAndExit(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+	if _, err := env.service.Join(context.Background(), "codex", JoinRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	status, err := env.service.Pause(ctx, "codex")
+	if err != nil || status.State != StatePaused || status.ReasonCode != ReasonOperatorPaused {
+		t.Fatalf("pause: %+v %v", status, err)
+	}
+
+	status, err = env.service.Resume(ctx, "codex")
+	if err != nil || status.State != StateIdle {
+		t.Fatalf("resume: %+v %v", status, err)
+	}
+	if state := providerState(t, env); !state.Rebaseline {
+		t.Fatal("resume must ask the next pass to adopt the current values")
+	}
+
+	status, err = env.service.Exit(ctx, "codex")
+	if err != nil || status.State != StateNotManaged {
+		t.Fatalf("exit: %+v %v", status, err)
+	}
+	if _, found, _ := env.store.GetManagedProvider(ctx, "codex"); found {
+		t.Fatal("exit must remove the provider row")
+	}
+
+	if _, err := env.service.Pause(ctx, "codex"); !errors.Is(err, ErrNotManaged) {
+		t.Fatalf("pausing an exited provider must be refused, got %v", err)
+	}
+}
+
+func TestResumeIsRefusedWhileTheSwitchIsOff(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StatePaused)
+	env.store.providers["codex"] = ProviderState{Provider: "codex", State: StatePaused, ReasonCode: ReasonOperatorPaused}
+	env.store.settings.WebEnabled = false
+	if _, err := env.service.Resume(context.Background(), "codex"); !errors.Is(err, ErrDisabled) {
+		t.Fatalf("resume must be refused while the switch is off, got %v", err)
+	}
+}
+
+func TestPauseAllPausesEveryProvider(t *testing.T) {
+	env := newTestEnv(t)
+	env.store.providers["codex"] = ProviderState{Provider: "codex", State: StateRunning}
+	env.store.providers["claude"] = ProviderState{Provider: "claude", State: StateIdle}
+
+	states, err := env.service.PauseAll(context.Background())
+	if err != nil || len(states) != 2 {
+		t.Fatalf("pause all: %d %v", len(states), err)
+	}
+	for _, state := range states {
+		if state.State != StatePaused || state.ReasonCode != ReasonOperatorPauseAll {
+			t.Fatalf("every provider must pause: %+v", state)
+		}
+	}
+}
+
+func TestTurningTheSwitchOffPausesAndDoesNotAutoResume(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	ctx := context.Background()
+
+	view, err := env.service.UpdateSettings(ctx, SettingsUpdate{Enabled: boolPtr(false)})
+	if err != nil || view.Enabled {
+		t.Fatalf("turning off: %+v %v", view, err)
+	}
+	if state := providerState(t, env); state.State != StatePaused || state.ReasonCode != ReasonMasterSwitchOff {
+		t.Fatalf("turning off must pause managed providers: %+v", state)
+	}
+
+	view, err = env.service.UpdateSettings(ctx, SettingsUpdate{Enabled: boolPtr(true)})
+	if err != nil || !view.Enabled {
+		t.Fatalf("turning on: %+v %v", view, err)
+	}
+	if state := providerState(t, env); state.State != StatePaused || state.ReasonCode != ReasonMasterSwitchOff {
+		t.Fatalf("turning the switch back on must not resume: %+v", state)
+	}
+	if _, err := env.service.Resume(ctx, "codex"); err != nil {
+		t.Fatalf("the operator can resume one provider explicitly: %v", err)
+	}
+}
+
+func TestEnvForceOffRejectsConsoleChanges(t *testing.T) {
+	env := newTestEnv(t)
+	env.enabled = func(bool) bool { return false }
+	env.source = func(bool) string { return "env_force_off" }
+	env.service = env.build()
+	env.seedProvider(StateRunning)
+
+	if _, err := env.service.UpdateSettings(context.Background(), SettingsUpdate{Enabled: boolPtr(true)}); !errors.Is(err, ErrEnvForced) {
+		t.Fatalf("a forced-off deployment must refuse console changes, got %v", err)
+	}
+	if err := env.service.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if state := providerState(t, env); state.State != StatePaused || state.ReasonCode != ReasonMasterSwitchOff {
+		t.Fatalf("a forced-off deployment must pause pooled providers at startup: %+v", state)
+	}
+}
+
+func TestSettingsRejectAnUnknownNotificationLevel(t *testing.T) {
+	env := newTestEnv(t)
+	if _, err := env.service.UpdateSettings(context.Background(), SettingsUpdate{NotificationLevel: stringPtr("off")}); !errors.Is(err, ErrInvalidSettings) {
+		t.Fatalf("off is no longer a level, got %v", err)
+	}
+}
+
+func TestRecoverPausesAnInterruptedWrite(t *testing.T) {
+	env := newTestEnv(t)
+	env.store.providers["codex"] = ProviderState{Provider: "codex", State: stateExecuting}
+	env.store.proposals["codex:pro"] = Proposal{PoolID: "codex:pro", Provider: "codex"}
+
+	if err := env.service.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	state := providerState(t, env)
+	if state.State != StatePaused || state.ReasonCode != ReasonRestartUnverified {
+		t.Fatalf("an interrupted write must become paused for verification: %+v", state)
+	}
+	if len(env.store.proposals) != 0 {
+		t.Fatal("recovery must drop pending confirmations")
+	}
+}
+
+func TestStateSurvivesANewServiceInstance(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+	if _, err := env.service.Join(context.Background(), "codex", JoinRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	restarted := env.build()
+	status, err := restarted.Status(context.Background(), "codex")
+	if err != nil || status.State != StateRunning {
+		t.Fatalf("the stored state must survive a restart: %+v %v", status, err)
+	}
+}
+
+func TestManagerStopsWithItsContext(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 10)))
+	manager := &Manager{Service: env.service, Interval: 5 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- manager.Run(ctx) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the manager did not stop when its context was cancelled")
+	}
+}
+
+func TestManagerWaitsForShutdownWhenTheLoopIsForcedOff(t *testing.T) {
+	env := newTestEnv(t)
+	env.service.loopAllowed = false
+	manager := &Manager{Service: env.service, Interval: 5 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- manager.Run(ctx) }()
+	select {
+	case <-done:
+		t.Fatal("a forced-off loop must wait for shutdown, not return at once")
+	case <-time.After(20 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the manager did not stop after cancellation")
+	}
+}
+
+// A recovery failure means the previous process may have left a write half done.
+// The loop must not tick, because it cannot tell which rows are safe to touch.
+func TestManagerDoesNotWriteWhenRecoveryFails(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+	env.store.settingsErr = errors.New("settings unavailable")
+	manager := &Manager{Service: env.service, Interval: 5 * time.Millisecond}
+
+	if err := manager.Run(context.Background()); err == nil {
+		t.Fatal("a failed recovery must stop the loop")
+	}
+	if env.writer.callCount() != 0 {
+		t.Fatalf("the loop must not write after a failed recovery, wrote %d", env.writer.callCount())
+	}
+}
+
+func TestProviderEligibility(t *testing.T) {
+	advised := adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1)))
+	if eligible, reason := ProviderEligibility(advised, "codex"); !eligible || reason != "" {
+		t.Fatalf("an advised provider is manageable: %v %v", eligible, reason)
+	}
+	noPool := adviceWith()
+	if eligible, reason := ProviderEligibility(noPool, "codex"); eligible || reason != "no_pool" {
+		t.Fatalf("a provider without a pool is not manageable: %v %v", eligible, reason)
+	}
+	noLong := adviceWith(quota.LendingPool{
+		ID: "antigravity:pro", Provider: "antigravity", PlanType: "pro", State: quota.LendingStateNoAdvice,
+		Cards: []quota.LendingCard{holdCard("a", "a.json", quota.LendingReasonNoLongWindow)},
+	})
+	if eligible, reason := ProviderEligibility(noLong, "antigravity"); eligible || reason != quota.LendingReasonNoLongWindow {
+		t.Fatalf("an all-no-long-window provider is not manageable: %v %v", eligible, reason)
+	}
+	transient := adviceWith(quota.LendingPool{
+		ID: "claude:pro", Provider: "claude", PlanType: "pro", State: quota.LendingStateNoAdvice,
+		Cards: []quota.LendingCard{holdCard("a", "a.json", quota.LendingReasonReadingStale)},
+	})
+	if eligible, _ := ProviderEligibility(transient, "claude"); !eligible {
+		t.Fatal("a stale reading is transient and the provider is still manageable")
+	}
+}
