@@ -576,7 +576,7 @@ func (s *Service) failInterruptedPass(ctx context.Context) error {
 		if states[i].State != stateExecuting {
 			continue
 		}
-		values := ReasonValues{ErrorCode: "internal_error"}
+		values := ReasonValues{ErrorCode: ErrorCodeInternalError}
 		if err := s.failLocked(ctx, &states[i], "The managed pass stopped unexpectedly", values, nil, "", 0, nowMS); err != nil {
 			return err
 		}

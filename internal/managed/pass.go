@@ -68,12 +68,12 @@ func (s *Service) Recover(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	nowMS := s.nowTime().UnixMilli()
-	settings, err := s.store.GetManagedSettings(ctx)
-	if err != nil {
-		return err
-	}
-	if !s.effective(settings.WebEnabled) {
-		return s.pauseAllLocked(ctx, ReasonMasterSwitchOff, reasonText(ReasonMasterSwitchOff), ReasonValues{}, lending.SourceAuto, nil, nowMS)
+	// Close the engine's own leftover batch first: its written cards must stay
+	// revertible and its record must say interrupted, whatever the switch says.
+	if s.writer != nil {
+		if _, err := s.writer.RecoverInterrupted(ctx); err != nil {
+			return err
+		}
 	}
 	states, err := s.store.ListManagedProviders(ctx)
 	if err != nil {
@@ -86,6 +86,13 @@ func (s *Service) Recover(ctx context.Context) error {
 		if err := s.pauseLocked(ctx, &states[i], ReasonRestartUnverified, reasonText(ReasonRestartUnverified), ReasonValues{}, lending.SourceAuto, nil, nowMS); err != nil {
 			return err
 		}
+	}
+	settings, err := s.store.GetManagedSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if !s.effective(settings.WebEnabled) {
+		return s.pauseAllLocked(ctx, ReasonMasterSwitchOff, reasonText(ReasonMasterSwitchOff), ReasonValues{}, lending.SourceAuto, nil, nowMS)
 	}
 	return nil
 }
@@ -340,8 +347,10 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 		attempt++
 	}
 
-	applied := cardsByStatus(final, work.cards, CardApplied)
-	failed := cardsByStatus(final, work.cards, CardRefused, CardReadbackMismatch, CardRecordFailed)
+	// already_applied is success: the retry read the value it wanted and did not
+	// write again, so the card is in effect and needs no second attempt.
+	applied := cardsByStatus(final, work.cards, CardApplied, CardAlreadyApplied)
+	failed := cardsByStatus(final, work.cards, CardRefused, CardReadbackMismatch, CardRecordFailed, CardUnknown)
 	skippedChanged := cardsByStatus(final, work.cards, CardSkippedChanged)
 	skippedAdvice := cardsByStatus(final, work.cards, CardSkippedAdvice, CardSkippedNotEligible)
 
@@ -362,6 +371,25 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 			NextEarliestMS: state.NextEarliestMS,
 			BatchID:        appliedBatchID,
 		})
+	}
+
+	// needs_review is checked before the per-card outcomes and without assuming any
+	// card landed: the engine reports it when a write's result is uncertain and its
+	// snapshot could not be stored either, so a batch can be needs_review with no
+	// applied card at all. The page and the gateway may then disagree until a person
+	// checks, which is a batch-wide finding rather than one card's failure.
+	if lastResult.Result == WriteNeedsReview {
+		values := ReasonValues{ErrorCode: ErrorCodeNeedsReview}
+		if err := s.failLocked(ctx, state, reasonText(ReasonWriteFailed), values, []string{poolLabel(work.pool)}, appliedBatchID, attempt, nowMS); err != nil {
+			return writeOutcome{}, err
+		}
+		if err := s.store.DeleteManagedProposal(ctx, work.pool.ID); err != nil {
+			return writeOutcome{}, err
+		}
+		return writeOutcome{wrote: len(applied) > 0, paused: true}, nil
+	}
+
+	if len(applied) > 0 {
 		if len(skippedChanged) > 0 {
 			card := skippedChanged[0]
 			lastSet, err := s.lastSetFor(ctx, card.AuthIndex)
@@ -377,7 +405,7 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 		if len(failed) > 0 {
 			card := failed[0]
 			target := card.TargetPriority
-			values := ReasonValues{CardName: displayResultName(card), AuthIndex: card.AuthIndex, CurrentPriority: card.OldPriority, TargetPriority: &target, ErrorCode: card.ErrorCode}
+			values := ReasonValues{CardName: displayResultName(card), AuthIndex: card.AuthIndex, CurrentPriority: card.OldPriority, TargetPriority: &target, ErrorCode: cardFailureCode(card)}
 			if err := s.failLocked(ctx, state, reasonText(ReasonWriteFailed), values, []string{poolLabel(work.pool)}, appliedBatchID, attempt, nowMS); err != nil {
 				return writeOutcome{}, err
 			}
@@ -419,7 +447,7 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 	if len(failed) > 0 {
 		card := failed[0]
 		target := card.TargetPriority
-		values := ReasonValues{CardName: displayResultName(card), AuthIndex: card.AuthIndex, CurrentPriority: card.OldPriority, TargetPriority: &target, ErrorCode: card.ErrorCode}
+		values := ReasonValues{CardName: displayResultName(card), AuthIndex: card.AuthIndex, CurrentPriority: card.OldPriority, TargetPriority: &target, ErrorCode: cardFailureCode(card)}
 		if err := s.failLocked(ctx, state, reasonText(ReasonWriteFailed), values, []string{poolLabel(work.pool)}, lastResult.BatchID, attempt, nowMS); err != nil {
 			return writeOutcome{}, err
 		}
@@ -501,7 +529,7 @@ func retryableCards(cards []workCard, final map[string]WriteCardResult) []workCa
 	out := make([]workCard, 0, len(cards))
 	for _, card := range cards {
 		switch final[card.authIndex].Status {
-		case CardApplied, CardSkippedChanged, CardSkippedAdvice, CardSkippedNotEligible:
+		case CardApplied, CardAlreadyApplied, CardSkippedChanged, CardSkippedAdvice, CardSkippedNotEligible:
 			continue
 		default:
 			out = append(out, card)
@@ -545,6 +573,27 @@ func cardsByStatus(final map[string]WriteCardResult, order []workCard, statuses 
 		}
 	}
 	return out
+}
+
+// cardFailureCode folds one failed card onto the closed set of error codes the
+// status bar and Feishu word. It keys off the card's status, never the engine's own
+// code: cpa_rejected, write_unknown, identity_changed and interrupted are the
+// engine's internal vocabulary, and a surface that saw one of them would have no
+// sentence to show. A status this function does not know is reported as unknown
+// because the card may have been written and only a person can settle it.
+func cardFailureCode(card WriteCardResult) string {
+	switch card.Status {
+	case CardRefused:
+		return ErrorCodeRefused
+	case CardReadbackMismatch:
+		return ErrorCodeReadbackMismatch
+	case CardRecordFailed:
+		return ErrorCodeRecordUnavailable
+	case CardUnknown:
+		return ErrorCodeUnknown
+	default:
+		return ErrorCodeUnknown
+	}
 }
 
 func adjustmentCards(cards []WriteCardResult) []AdjustmentCard {
@@ -613,6 +662,11 @@ func (s *Service) recordApplied(ctx context.Context, state *ProviderState, work 
 	day := s.dayKey(s.nowTime())
 	for index := range applied {
 		card := &applied[index]
+		// The cap counts automatic writes, so a card the retry merely found already
+		// in place does not use one of the day's three.
+		if card.Status == CardAlreadyApplied {
+			continue
+		}
 		if _, err := s.store.IncrementCardDailyCount(ctx, card.AuthIndex, day, nowMS); err != nil {
 			return err
 		}

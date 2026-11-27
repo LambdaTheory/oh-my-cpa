@@ -60,12 +60,20 @@ const (
 	ReasonAdviceUnavailable  = "advice_unavailable"
 )
 
-// The two certain failures of an attempted write: nothing reached CPA, so no card
-// changed. They are error codes, not reason codes, and the console and Feishu word
-// them differently from an uncertain result.
+// The closed set of error codes the status bar and Feishu events word. The engine's
+// per-card codes are an internal vocabulary (cpa_rejected, write_unknown,
+// identity_changed, interrupted); cardFailureCode folds every one of them onto these
+// names, so a surface never receives a code it has no sentence for.
 const (
-	ErrorCodeGatewayUnavailable = "gateway_unavailable"
-	ErrorCodeRecordUnavailable  = "record_unavailable"
+	ErrorCodeRefused            = lending.CardRefused
+	ErrorCodeReadbackMismatch   = lending.CardReadbackMismatch
+	ErrorCodeUnknown            = lending.CardUnknown
+	ErrorCodeRecordUnavailable  = lending.ErrorRecordUnavailable
+	ErrorCodeGatewayUnavailable = lending.ReasonGatewayUnavailable
+	ErrorCodeNeedsReview        = lending.BatchNeedsReview
+	// ErrorCodeInternalError is the loop's own panic, which is a stopped loop rather
+	// than an uncertain write result.
+	ErrorCodeInternalError = "internal_error"
 )
 
 // Errors the HTTP layer maps onto the contract's stable codes.
@@ -273,23 +281,27 @@ type WriteRequest struct {
 	Cards    []WriteCard    `json:"cards"`
 }
 
-// Card status values mirror the write contract's per-card vocabulary.
+// Card status values are the write engine's own vocabulary. The loop aliases the
+// lending constants rather than repeating the strings, so the two cannot drift.
 const (
-	CardApplied            = "applied"
-	CardSkippedChanged     = "skipped_changed"
-	CardSkippedAdvice      = "skipped_advice_changed"
-	CardSkippedNotEligible = "skipped_not_eligible"
-	CardRefused            = "refused"
-	CardReadbackMismatch   = "readback_mismatch"
-	CardRecordFailed       = "record_failed"
-	CardNotAttempted       = "not_attempted"
+	CardApplied            = lending.CardApplied
+	CardAlreadyApplied     = lending.CardAlreadyApplied
+	CardSkippedChanged     = lending.CardSkippedChanged
+	CardSkippedAdvice      = lending.CardSkippedAdviceChanged
+	CardSkippedNotEligible = lending.CardSkippedNotEligible
+	CardRefused            = lending.CardRefused
+	CardReadbackMismatch   = lending.CardReadbackMismatch
+	CardRecordFailed       = lending.CardRecordFailed
+	CardUnknown            = lending.CardUnknown
+	CardNotAttempted       = lending.CardNotAttempted
 )
 
-// Batch result values mirror the write contract's batch vocabulary.
+// Batch result values, likewise owned by the engine.
 const (
-	WriteSuccess        = "success"
-	WritePartial        = "partial"
-	WriteNothingWritten = "nothing_written"
+	WriteSuccess        = lending.BatchSuccess
+	WritePartial        = lending.BatchPartial
+	WriteNothingWritten = lending.BatchNothingWritten
+	WriteNeedsReview    = lending.BatchNeedsReview
 )
 
 // WriteCardResult is one card's outcome from the engine.
@@ -397,6 +409,9 @@ type Writer interface {
 	// LastSet is the "value OMC set last" baseline the engine owns; absent means
 	// OMC never wrote that card.
 	LastSet(ctx context.Context, authIndex string) (int, bool, error)
+	// RecoverInterrupted closes a batch the previous process left running, so its
+	// written cards stay revertible and the record says interrupted.
+	RecoverInterrupted(ctx context.Context) (int, error)
 }
 
 // AdviceFunc is the same quota.ProjectLendingAdvice projection the page reads.

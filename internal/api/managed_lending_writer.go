@@ -121,6 +121,12 @@ func (w managedLendingWriter) LastSet(ctx context.Context, authIndex string) (in
 	return baseline.Priority, true, nil
 }
 
+// RecoverInterrupted closes a batch the previous process left running, so the
+// engine's own record says interrupted and its written cards stay revertible.
+func (w managedLendingWriter) RecoverInterrupted(ctx context.Context) (int, error) {
+	return w.engine.RecoverInterrupted(ctx)
+}
+
 func isLendingBusy(err error) bool {
 	if errors.Is(err, lending.ErrWriteBusy) {
 		return true

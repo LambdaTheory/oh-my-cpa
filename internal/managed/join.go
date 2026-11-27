@@ -102,7 +102,11 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 			apply.Counts = result.Counts()
 			apply.Revert = result.Revert
 			applies = append(applies, apply)
-			if result.Busy || result.Result != WriteSuccess {
+			// The stricter reading of "configured first": every card on the sheet must
+			// end applied or already_applied. The engine calls a batch with skipped
+			// cards a success, each row carrying its own reason, and a skipped card
+			// was not configured.
+			if result.Busy || !allCardsSettled(result.Cards) {
 				allSuccess = false
 			}
 		}
@@ -254,6 +258,22 @@ func joinWorks(pools []quota.LendingPool, sheet []JoinCard) []poolWork {
 		works = append(works, poolWork{pool: poolByID[poolID], cards: cardsByPool[poolID]})
 	}
 	return works
+}
+
+// allCardsSettled reports whether every card handed to the engine ended at the
+// value it was asked to hold.
+func allCardsSettled(cards []WriteCardResult) bool {
+	if len(cards) == 0 {
+		return false
+	}
+	for _, card := range cards {
+		switch card.Status {
+		case CardApplied, CardAlreadyApplied:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func isBusy(err error) bool {

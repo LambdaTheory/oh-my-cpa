@@ -40,6 +40,18 @@ type fakeWriter struct {
 	// display names the card the way the real engine does, which reads the name from
 	// its own projection rather than from the request.
 	display func(string) string
+	// recoverErr lets a test fail the startup reconciliation.
+	recoverErr   error
+	recovered    int
+	recoverCalls int
+}
+
+// RecoverInterrupted reports how many batches the fake closed at startup.
+func (w *fakeWriter) RecoverInterrupted(context.Context) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.recoverCalls++
+	return w.recovered, w.recoverErr
 }
 
 func (w *fakeWriter) ApplyPool(ctx context.Context, request WriteRequest) (WriteResult, error) {

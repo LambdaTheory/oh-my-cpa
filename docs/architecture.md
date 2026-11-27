@@ -2533,7 +2533,10 @@ state for usable advice: waiting for the confirming reading, the pool interval o
 window stays hosted, and `idle` means no pool has usable advice. A write the loop could
 not deliver - the gateway was unreachable, or the new values could not be recorded -
 changed nothing, so it is retried once on the next pass and only then stops hosting with
-`gateway_unavailable` or `record_unavailable`. The status bar's next instant is a lower
+`gateway_unavailable` or `record_unavailable`. An unconfirmed card is retried by reading
+the live value first: a value that already arrived is `already_applied` and uses none of
+the day's writes, and only a second unconfirmed result pauses with `unknown`. An
+unrecorded batch pauses with `needs_review`. The status bar's next instant is a lower
 bound, never a promise. Both the web switch and `OMCPA_LENDING_ENABLED` are halves of
 one master switch; while it is off nothing is written, including a revert (ADR 0122), and
 only hosting and waiting providers are paused.

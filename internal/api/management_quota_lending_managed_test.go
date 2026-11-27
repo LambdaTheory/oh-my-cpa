@@ -41,6 +41,10 @@ func (w *recordingManagedWriter) LastSet(context.Context, string) (int, bool, er
 	return 0, false, nil
 }
 
+func (w *recordingManagedWriter) RecoverInterrupted(context.Context) (int, error) {
+	return 0, nil
+}
+
 func startManagedLendingContract(t *testing.T) (quotaLendingContract, *recordingManagedWriter) {
 	t.Helper()
 	contract, cleanup := startLendingContractServer(t)

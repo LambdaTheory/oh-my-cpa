@@ -319,13 +319,14 @@ allowed.
 A join first writes the cards on the operator's confirmation sheet through the engine -
 with an empty sheet, every card the projection wants changed - and the engine re-checks
 each line against a fresh projection, skipping one that no longer agrees. Hosting starts
-only when every pool came back applied; a partial result leaves the written cards in
-place and revertible, and does not start hosting. There is no way to join without
-configuring first. A provider with usable advice starts
-hosting in `running` with reason `joined` even when no card needs a change; `idle` means
-the projection has no usable advice, not that the order is already right. Pause all moves
-only `running` and `idle` providers, on the same rule as the master switch. A provider can be hosted only when the
-projection can produce advice for it (currently codex, claude and commandcode with a
+only when every card on the sheet ended applied or already_applied: the engine calls a
+batch with skipped cards a success, and a skipped card was not configured, so a partial
+result leaves the written cards in place and revertible without starting hosting. There
+is no way to join without configuring first. A provider with usable advice starts hosting
+in `running` with reason `joined` even when no card needs a change; `idle` means the
+projection has no usable advice, not that the order is already right. Pause all moves
+only `running` and `idle` providers, on the same rule as the master switch. A provider
+can be hosted only when the projection can produce advice for it (currently codex, claude and commandcode with a
 known plan); opencode-compatible entries and Ollama plugin credentials cannot, and a
 provider whose cards all hold only for lack of a long-window reading is shown with that
 reason. Once hosted, the loop writes a change only after a second, newer reading agrees
@@ -335,8 +336,13 @@ restart that lost the write. A write-busy answer is a wait, not a failure. A wri
 loop could not deliver at all - the gateway was unreachable, or the new values could not
 be recorded - changed no card: it is retried once on the next pass, then the provider is
 paused with `error_code` `gateway_unavailable` or `record_unavailable` and the operator is told
-nothing was changed. Automatic pauses (a manual edit, the daily cap, the switch, an
-unverified restart) leave their own operation-audit rows. The loop never runs in demo
+nothing was changed. A card whose write could not be confirmed is retried once by reading
+its live value first: a value already in place is recorded as `already_applied` without a
+second write and without using one of the day's three, an unchanged value is written once
+more, and only a second unconfirmed result pauses with `error_code` `unknown`. A batch
+whose snapshots could not be stored pauses with `error_code` `needs_review`, because a
+person has to compare the page with the gateway. Automatic pauses (a manual edit, the
+daily cap, the switch, an unverified restart) leave their own operation-audit rows. The loop never runs in demo
 mode.
 
 The notification level (`all` or `pause_failure`) is an S11 setting read through
