@@ -59,6 +59,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | 409 | `lending_disabled` | 总开关关着（网页关或部署侧强关）；`/apply`、撤回、加入 / 继续托管一律拒绝，只允许暂停、全部暂停、退出托管与读取 | 没有 |
 | 503 | `write_busy` | 全局管理写锁 5 秒内拿不到；什么都没写，可重试 | 没有 |
 | 500 | `lending_record_failed` | 批次或快照记录写不进；什么都没写 | 没有 |
+| 500 | `lending_store_error` | OMC 自己的库读 / 写失败（不是 CPA）：例如批次、快照或调节记录读不出来 | 不一定（读失败时没有） |
 
 批次已经建立之后的逐张结果一律 HTTP 200，由 `result` 与 `cards[]` 表达；不把「第 3 张失败」变成 HTTP 错误，因为前两张已经写入。
 
@@ -103,8 +104,8 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
   "reason_code": "",
   "counts": {"requested": 2, "applied": 1, "failed": 1, "skipped": 0, "not_attempted": 0},
   "cards": [
-    {"auth_index": "codex-a", "name": "codex-a.json", "status": "applied", "old_priority": 0, "target_priority": 10, "new_priority": 10, "error_code": "", "message": ""},
-    {"auth_index": "codex-b", "name": "codex-b.json", "status": "readback_mismatch", "old_priority": 10, "target_priority": 20, "new_priority": 10, "error_code": "readback_mismatch", "message": "CPA still reports the old priority"}
+    {"auth_index": "codex-a", "name": "codex-a.json", "display_name": "ops@acme-labs.example", "status": "applied", "old_priority": 0, "target_priority": 10, "new_priority": 10, "error_code": "", "message": ""},
+    {"auth_index": "codex-b", "name": "codex-b.json", "display_name": "spare@acme-labs.example", "status": "readback_mismatch", "old_priority": 10, "target_priority": 20, "new_priority": 10, "error_code": "readback_mismatch", "message": "CPA still reports the old priority"}
   ],
   "revert": {"available": true, "batch_id": "b9d1f0e0-4f4e-4c0e-9d64-2f5d4f0a6a11", "expires_at_ms": 1795828800000}
 }
@@ -115,15 +116,16 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | `batch_id` | string | 是 | 本次批次 id；即使一张都没写也有，用来看记录 |
 | `pool_id` / `provider` | string | 是 | 冗余返回，前端不必回查 |
 | `source` | string | 是 | 本入口固定 `manual` |
-| `result` | string | 是 | `success` / `partial` / `nothing_written`，见 2.4 |
-| `reason_code` | string | 否 | `result == nothing_written` 时给批次级原因，见 2.4 |
+| `result` | string | 是 | `success` / `partial` / `nothing_written` / `interrupted` / `needs_review`，见 2.4 |
+| `reason_code` | string | 否 | 批次级原因，见 2.4；`nothing_written` 与 `partial` 会带（如 `batch_timeout`） |
 | `counts.requested` | int | 是 | 请求里的卡数 |
-| `counts.applied` | int | 是 | 写入并读回一致的卡数 |
-| `counts.failed` | int | 是 | 已尝试但失败的卡数（`refused`、`readback_mismatch`、`record_failed`） |
+| `counts.applied` | int | 是 | 写入并读回一致，或写前已等于本批目标的卡数（`applied` + `already_applied`） |
+| `counts.failed` | int | 是 | 已尝试但没成的卡数（`refused`、`readback_mismatch`、`record_failed`、`unknown`） |
 | `counts.skipped` | int | 是 | 写前核对 / 建议已变 / 不具备条件而跳过的卡数 |
 | `counts.not_attempted` | int | 是 | 前面失败后没有写的卡数 |
-| `cards[]` | array | 是 | 与请求同序，每张一张；见 2.3 |
-| `revert` | object \| null | 否 | 有已写入的卡时给；`available == true` 表示撤回条可显示 |
+| `cards[]` | array | 是 | 与请求同序，每张一张；含 `display_name`；见 2.3 |
+| `revert` | object \| null | 否 | 本批次自己有已写入的卡时给；`available == true` 表示撤回条可显示。`already_applied` 不算写入，不给撤回（重试批次因此通常没有撤回） |
+| `warnings` | string[] | 否 | 稳定代码，不是错误原文：`snapshot_not_recorded` / `outcome_not_recorded` / `baseline_not_updated` / `batch_not_completed`。原文只进服务端日志 |
 
 `cards[]` 顺序与请求一致（前端按确认单逐行展示）；实际写入顺序是「建议数字从小到大」，由引擎决定，不改变响应顺序。
 
@@ -133,24 +135,28 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 
 | `status` | 何时 | 写了这一张吗 | 是否继续后面的卡 | `message` 口径 |
 |---|---|---|---|---|
-| `applied` | PATCH 成功，且读回是新数字 | 是 | 继续 | 空 |
+| `applied` | PATCH 成功，且读回是本批目标 | 是 | 继续 | 空 |
+| `already_applied` | 写前读到现值已经等于本批目标（典型是「结果不确定」之后重试，上次其实已生效） | 否（本次没写，也不发 PATCH） | 继续 | 如「现在已经是这个数，不用再写」；记录里补一条 `success`，原因「重试时读到已是 X」 |
 | `skipped_changed` | 写前核对：网关现值与 `current_priority` 不同；或名称 / `auth_index` 已对不上 | 否 | 继续 | 如「刚刚有人改过，这次没写」 |
 | `skipped_advice_changed` | 服务端当场重算的建议与 `target_priority` 不同；或池 / 卡已不在建议里 | 否 | 继续 | 如「建议已变，这次没写」 |
 | `skipped_not_eligible` | 服务端重算后该卡不是「要改」或「能改」 | 否 | 继续 | 如「这张卡现在不用改」 |
-| `refused` | CPA 拒绝（非 2xx、连接失败、超时、插件虚拟凭证 409 等） | 否（CPA 未接受） | **停止**，后面的 `not_attempted` | 如「CPA 没有接受这次修改」 |
-| `readback_mismatch` | PATCH 回成功，但读回仍是旧数字或找不到这张卡 | 可能是，但未生效 | **停止** | 如「写进去了，但读回来还是旧数字」 |
+| `refused` | CPA **明确**拒绝：4xx（400/404/405/409/422 等，408 除外），或连接根本没发出（拨号失败） | 否（确定没写） | **停止**，后面的 `not_attempted` | 如「CPA 没有接受这次修改」 |
+| `readback_mismatch` | PATCH 回成功，但读回读到旧数字或别的数字 | 否（确定未按目标生效） | **停止** | 如「写进去了，但读回来还是旧数字」 |
+| `unknown` | 结果不确定：PATCH 超时 / 5xx / 连接中途断开 / 请求被取消；PATCH 成功但读回读不到；或读回的凭证列表里找不到这张卡 | 不确定（CPA 可能已改） | **停止** | 如「没读到现在的数字，请到卡详情核对」；**不得说「没写进去」**；调节记录与审计记 `uncertain` |
 | `record_failed` | 这张卡的「新旧值记录 + 审计 attempt」写不进，按「记不进就不写」中止 | 否 | **停止** | 如「记录写不进，这张没有写」 |
 | `not_attempted` | 前面某张失败，这张没有轮到 | 否 | — | 空；前端显示「没写」 |
 
-`old_priority: int | null`：写前读到的值；`null` 表示 CPA 里没有显式优先级（等价 0，撤回时写 0）。`new_priority: int | null`：读回的实际值；未写入或读不到时为 `null`。
+`display_name`：页面主名称（与拆借页大字一致），前端用它而不是文件名。`old_priority: int | null`：写前读到的值；`null` 表示 CPA 里没有显式优先级（等价 0，撤回时写 0）。`new_priority: int | null`：读回的实际值；未写入或读不到时为 `null`。
 
 ### 2.4 批次结果
 
 | `result` | 条件 | `reason_code` |
 |---|---|---|
-| `success` | 请求里所有卡都 `applied` | 空 |
-| `partial` | 至少一张 `applied`，且至少一张失败 / 未轮到的卡 | 空 |
-| `nothing_written` | 没有任何一张 `applied` | 取下方批次级原因 |
+| `success` | 工作集里的卡都 `applied` 或 `already_applied`；被写前核对跳过（`skipped_*`）的卡不算失败，标题仍写「写好了」，每行带自己的原因 | 空 |
+| `partial` | 至少有一张 `refused` / `readback_mismatch` / `record_failed` / `unknown`，或有卡 `not_attempted` | 取第一个失败原因；整批超时是 `batch_timeout` |
+| `nothing_written` | 没有任何一张 `applied` / `already_applied` | 取下方批次级原因 |
+| `interrupted` | 进程中断留下的 `running` 批次，启动时由 `RecoverInterrupted` 收尾 | `interrupted` |
+| `needs_review` | 有卡已 `applied`，但快照状态没记上，需要人核对 | `snapshot_not_recorded` |
 
 批次级 `reason_code`（`nothing_written` 时）：
 
@@ -164,21 +170,32 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | `refused` | 第一张就被 CPA 拒绝 |
 | `readback_mismatch` | 第一张写完读回不一致 |
 | `record_unavailable` | 第一张的新旧值记录写不进 |
+| `unknown` | 第一张结果不确定，读回也读不到；后面的卡没写 |
+| `batch_timeout` | 到 `OMCPA_LENDING_BATCH_TIMEOUT` 时还有卡没写完；在途那张 `unknown`，后面的 `not_attempted` |
+
+`requested` 是本批次的工作集：`/apply` 是请求卡数，撤回是可恢复卡数（不可恢复的卡只计 `skipped`，不计入 `requested`）。`partial` 只看失败与没轮到，不看跳过：有已写、有写前跳过、没有失败的批次是 `success`，页面按逐张结果展示跳过原因。
 
 「写入繁忙」与「同池并发」不是批次结果，是 HTTP 503 / 409（1.1），因为这时连批次都不建。
 
 ### 2.5 写入规则（引擎行为，测试按此钉）
 
-1. 先检查总开关（`Options.Enabled`）；关着 → 409 `lending_disabled`，不拿锁、不读、不写。然后取全局管理写锁；拿不到 → 503，什么都没写。
+1. 先检查总开关（`Options.Enabled`）；关着 → 409 `lending_disabled`，不拿锁、不读、不写。未配置（`nil`）按关处理：忘记装配不能等于开着，上线默认关。然后取全局管理写锁；拿不到 → 503，什么都没写。
 2. 同一个池同时只允许一个批次；已有 → 409 `lending_batch_busy`，响应带 `active_batch_id`。这是进程内守卫，单副本部署成立。
 3. 在锁内读一次 CPA 凭证列表，并让服务端用同一份建议重新计算池与每张卡的建议值。
 4. 逐张校验（第 6 节）；不合格的卡跳过，不改写。
 5. 按 `target_priority` 从小到大写入（最该省着用的卡先写）；同值按 `auth_index` 升序。
 6. 每张写之前，先把「新旧值记录 + 审计 attempt」写进库；写不进就不写这一张，并停止。
 7. PATCH 体**只有 `name` 与 `priority`**；身份核对用 `auth_index`，不放进 PATCH 体。
-8. 写完读回一次凭证列表，核对这张卡是新数字；不一致就停止。
-9. 一张 `refused` / `readback_mismatch` / `record_failed`，后面的卡一律 `not_attempted`；已写的保留。
-10. 整批释放写锁；写批次汇总与审计。
+8. 写完读回一次凭证列表，核对这张卡是本批目标。读回是新数字 → `applied`；读回是别的确定值 → `readback_mismatch`；读回读不到、或列表里已经没有这张卡 → `unknown`（结果不确定）。
+9. PATCH 报错要分两类。**确定没写**：CPA 明确 4xx 拒绝（408 除外）或连接根本没发出 → `refused`。**不确定**：超时、5xx、连接中途断开、请求被取消 → 快照立刻记 `uncertain`，再尽力读回一次：现值等于目标 → 当作 `applied`（快照转 `written`），现值等于写前值 → `refused`，读回也读不到 → `unknown`。`unknown` 的调节记录与审计记 `uncertain`，不记 `failure`。
+10. 一张 `refused` / `readback_mismatch` / `record_failed` / `unknown`，后面的卡一律 `not_attempted`；已写的保留。`unknown` 也算这张没成。
+11. 记账（快照状态、调节结果、批次汇总）用与请求取消无关的上下文：客户端断开不能让已写的卡失去撤回。快照标不上就重试一次，仍不上把批次记为 `needs_review`，撤回仍按现值判断。
+12. 整批释放写锁；写批次汇总与审计。响应里的 `warnings` 只放稳定代码，错误原文进日志。
+13. 整批有总时限 `OMCPA_LENDING_BATCH_TIMEOUT`（默认 2 分钟）。时限只约束写卡，不约束收尾记账；到时限时在途那张 `unknown`、后面 `not_attempted`，批次 `reason_code = batch_timeout`。
+14. 重试：只带这一张重新 `/apply`。写前先读现值——现值已是本批要设的数 → `already_applied`，不写、不发 PATCH，补一条 `success` 调节记录（原因「重试时读到已是 X」）；现值仍是清单上的「现在」→ 写；两者都不是 → `skipped_changed`。
+15. 撤回执行里「这一批没写这张」与预览同名：`skipped_not_written`；不确定的卡按 3.1 的现值规则恢复或跳过。
+
+**限制：CPA 回 200 不等于落盘。** CPA 丢弃落盘错误，OMC 的读回读的是 CPA 内存值，所以逐张结果只表示「已生效」，不表示「已保存」；落盘失败 OMC 发现不了。从配置来源加载或标记为运行时凭证的卡，CPA 只改内存，重启后可能回到旧值。页面文案因此写「已生效」，不写「已保存」。
 ## 3. 撤回
 
 ### 3.1 预览
@@ -189,6 +206,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 {
   "batch_id": "b9d1f0e0-4f4e-4c0e-9d64-2f5d4f0a6a11",
   "pool_id": "codex:pro",
+  "source": "manual",
   "provider": "codex",
   "expires_at_ms": 1795828800000,
   "expired": false,
@@ -207,10 +225,12 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | `skipped_changed` | 现值既不是本批次写的值，也不是写前的值（被别人改过） | 否 |
 | `already_restored` | 现值已经等于写前的值 | 否 |
 | `skipped_missing` | 凭证已不存在或名称 / `auth_index` 对不上 | 否 |
-| `skipped_not_written` | 这一批没有实际写这张（写前被跳过或没轮到） | 否 |
+| `skipped_not_written` | 这一批**确定**没有写这张（写前被跳过、明确拒绝或没轮到） | 否 |
 | `skipped_expired` | 撤回已过期 | 否 |
 
 `expired == true` 时预览仍返回 200 和全部卡片，`restorable_count == 0`，页面只显示记录、不显示「撤回」按钮。执行接口此时回答 409 `revert_expired`。
+
+快照有三个写入状态：`pending`（确定没写）、`written`（读回确认）、`uncertain`（可能已写：PATCH 超时或读回读不到）。`uncertain` 的卡，以及 `interrupted` / `needs_review` 批次里状态仍是 `pending` 的卡，都按现值判断：现值等于本批新数字 → `restore`；等于写前值 → `already_restored`；都不是 → `skipped_changed`，文案写明现在是几。
 
 ### 3.2 执行
 
@@ -237,11 +257,13 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 
 1. 不覆盖被改过的卡：现值不是本批次写进去的值，就 `skipped_changed` / `already_restored`，单独写明。
 2. 恢复成写前的数字；写前没设的写 0（CPA 里 0 等于删属性）。
-3. 逐张写、按 `target_priority`（恢复值）从小到大；也可能写一半，结果类别与 2.3 相同。
-4. 撤回本身留调节记录（`action: revert`）与审计，来源 `manual`，理由「撤回」。
-5. 撤回也更新「上次设成几」基线，因为卡片现在的值就是 OMC 最后一次写的结果。
-6. 撤回批次本身不能再一键撤回；原批次在有效期内可以再次点撤回，但已经恢复过的卡会显示 `already_restored`，不会重复写。
-7. 撤回占用同一个全局写锁与同池守卫。
+3. 逐张写、按 `target_priority`（恢复值）从小到大；也可能写一半，结果类别与 2.3 相同。3.2 的卡片里「这一批没写这张」用 `skipped_not_written`（与预览同名），其它状态沿用 2.3 的名字。
+4. 本批次没有任何一张可恢复的卡时不写且不建快照，批次 `nothing_written`；卡片的 `skipped_*` 原因逐行给。
+5. 撤回本身留调节记录（`action: revert`）与审计，来源 `manual`，理由「撤回」。
+6. 撤回也更新「上次设成几」基线，因为卡片现在的值就是 OMC 最后一次写的结果。
+7. 撤回批次本身不能再一键撤回；原批次在有效期内可以再次点撤回，但已经恢复过的卡会显示 `already_restored`，不会重复写。
+8. 撤回占用同一个全局写锁与同池守卫。
+9. `interrupted` / `needs_review` 批次同样可撤回：状态不确定的卡按现值判断，不一律说「这一批没有写这张」。
 
 ### 3.3 托管中的供应商不能撤回
 
@@ -249,7 +271,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 
 引擎从 `Session.ManagedState` 取这个状态；S8 没有接托管时视为 `not_managed`，S10 接自己的状态表。撤回成功后基线更新为恢复值，所以「继续托管」从现在的数字重新算。
 
-总开关关着时，撤回同样是被拒绝的写入：HTTP 409 `lending_disabled`，检查在托管状态之前——「关着就是不写」优先于「先暂停」。这个检查由 `Options.Enabled` 提供，S10 接到设置表；引擎在拿全局写锁与同池守卫之前调用它。
+总开关关着时，撤回同样是被拒绝的写入：HTTP 409 `lending_disabled`，检查在托管状态之前——「关着就是不写」优先于「先暂停」。这个检查由 `Options.Enabled` 提供，S10 接到设置表；未配置（`nil`）按关处理；引擎在拿全局写锁与同池守卫、读批次、校验请求之前调用它。
 ## 4. 调节记录
 
 `GET /api/v1/management/quota/lending/adjustments?limit=50&cursor=&source=&provider=&pool_id=`
@@ -289,8 +311,10 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 ```
 
 - 最近的在最前（`occurred_at_ms` 降序，同毫秒按 `id` 降序）。
-- 一行 = 一次实际尝试写入的卡；跳过的卡不进记录（它们没被写）。批次结果与跳过原因在批次响应里。
-- `action` 取 `write` / `revert`；`result` 取 `success` / `failure`；`error_code` 与 2.3 的失败码一致。
+- 一行 = 一次实际尝试写入的卡，或一次「重试时读到已是目标」的结算；写前跳过的卡不进记录（它们没被写）。批次结果与跳过原因在批次响应里。
+- `action` 取 `write` / `revert`；`result` 取 `success` / `failure` / `uncertain`；`error_code` 与 2.3 的失败码一致。`uncertain` = 结果不确定（超时、读回读不到），页面显示「结果不确定」，不是失败。
+- 读时投影：批次还在 `running` 且没超过 `OMCPA_LENDING_BATCH_TIMEOUT` 的 `attempt` 行显示 `in_progress`（页面轮询不把正在写的那张当失败）；超过时限或读不到批次才是 `failure` + `interrupted`。
+- 重试发现现值已是目标时补一条 `success`（`reason` 写「重试时读到已是 X」），不新增 PATCH、不产生 `attempt` 行。
 - `old_priority` / `new_priority` 与 2.3 一致：没设为 `null`（CPA 里等价 0），不要用 0 冒充「没设」。
 - `display_name` 是页面主名称（与拆借页大字一致），审计里也用它；`name` 是 CPA 文件名。
 - 「谁」只有 `source`（自动 / 手动），没有操作人。
@@ -462,8 +486,7 @@ PM 在派发里补的规则，S8 按此实现：
 
 | 字段 | 类型 | 必有 | 说明 |
 |---|---|---|---|
-| `write_enabled` | bool | 是（有 `lending` 时） | 两个写入按钮是否可以出现：网页总开关开着，且部署侧没有强关 |
-| `managed_enabled` | bool | 是 | 部署侧是否允许托管；与 `write_enabled` 分开，便于页面区分「总开关关」与「部署禁用」 |
+| `write_enabled` | bool | 是（有 `lending` 时） | 两个写入按钮（按推荐配置、加入托管）是否可以出现：网页总开关开着，且部署侧没有强关。**一个总开关管两个按钮**，没有单独的托管开关 |
 
 ### 7.2 `lending.pools[]` 增量
 
@@ -471,9 +494,10 @@ PM 在派发里补的规则，S8 按此实现：
 |---|---|---|---|
 | `managed_state` | string | 是 | `not_managed` / `running` / `idle` / `paused` / `failed`；该池所在供应商的托管状态 |
 | `managed_reason_code` | string | 否 | 暂停 / 出错 / 待命的原因码，见 5.2 |
-| `revert_batch_id` | string | 否 | 可以一键撤回的最近一个手动批次；没有则省略 |
+| `revert_batch_id` | string | 否 | 可以一键撤回的最近一个批次，**手动与自动都算**；它至少有一张快照是 `written` / `uncertain`，且没有被完整撤回过 |
+| `revert_source` | string | 否 | 该批次的来源 `manual` / `auto`；前端据此写「刚刚按推荐配置了 N 张 · 撤回」或「最近一次调节 · 撤回」 |
 | `revert_expires_at_ms` | int64 | 否 | 该批次的撤回到期时刻；`revert_batch_id` 有值时才有 |
-| `revert_available` | bool | 是 | 现在是否可以显示撤回条（有效期内且至少一张可恢复） |
+| `revert_available` | bool | 是 | 现在是否可以显示撤回条（有效期内且至少一张可恢复；供应商处于 `running` / `idle` 时一律 false） |
 
 `lending.detail` 里的 `pool` 用同一组字段；没有池时 `pool` 仍为 `null`，不因新字段改变。
 
@@ -482,11 +506,12 @@ PM 在派发里补的规则，S8 按此实现：
 - 拆借数据缺失或读取失败：`lending` 整个对象不出现（现有行为），不出现两个按钮、状态条、撤回条（PRD AC-50）。
 - 旧网关没有建议数据：`lending` 不出现；页面不出现新元素。
 - 网页总开关关着：`write_enabled == false`，前端不显示「按推荐配置」「加入托管」；读取字段仍返回，便于设置页显示。
-- 新字段是增量；S8 只实现撤回相关的引擎方法，`write_enabled` / `managed_*` 由 S10/S11 接到响应上，字段名与取值按本节固定。
+- 新字段是增量；S8 只实现撤回相关的引擎方法，`write_enabled` / `revert_*` / `managed_*` 由 S10/S11 接到响应上，字段名与取值按本节固定。
+- 没有 `managed_enabled`：部署侧强关或网页总开关关着都只体现为 `write_enabled == false`。
 
-## 8. 数据模型（迁移 069）
+## 8. 数据模型（迁移 069 + 072）
 
-迁移编号分配：**S8 用 `069_*`；托管用 `070_*`；通知用 `071_*`**，不要互相占用。S8 只建下表；托管状态表由 S10 在 `070` 里补。
+迁移编号分配：**S8 用 `069_*`（初版）与 `072_*`（写入状态与批次结果）；托管用 `070_*`；通知用 `071_*`**，不要互相占用。`072` 是 S8 的修复迁移：SQLite 不能原地扩 CHECK，所以重建批次、快照与调节记录三张表。托管状态表由 S10 在 `070` 里补。
 
 ### 8.1 `quota_lending_write_batches`
 
@@ -499,7 +524,7 @@ PM 在派发里补的规则，S8 按此实现：
 | `source` | TEXT NOT NULL | `manual` / `auto` |
 | `action` | TEXT NOT NULL | `write` / `revert` |
 | `reason` | TEXT NOT NULL | 如「按推荐配置」「撤回」 |
-| `result` | TEXT NOT NULL | `running` / `success` / `partial` / `nothing_written` |
+| `result` | TEXT NOT NULL | `running` / `success` / `partial` / `nothing_written` / `interrupted` / `needs_review` |
 | `reason_code` | TEXT NOT NULL DEFAULT '' | 批次级原因码 |
 | `revert_of_batch_id` | TEXT NOT NULL DEFAULT '' | 撤回批次的来源批次；写批次为空 |
 | `requested_count` | INTEGER NOT NULL | 请求卡数 |
@@ -523,14 +548,14 @@ PM 在派发里补的规则，S8 按此实现：
 | `display_name` | TEXT NOT NULL DEFAULT '' | 页面主名称（审计与记录用） |
 | `old_priority` | INTEGER | NULL = 写前没有显式优先级（等价 0） |
 | `new_priority` | INTEGER NOT NULL | 本批次写进去的值 |
-| `written` | INTEGER NOT NULL DEFAULT 0 | 1 = 实际写入过；0 = 已跳过 / 未轮到，撤回不碰 |
+| `write_state` | TEXT NOT NULL DEFAULT `pending` | `pending` = 确定没写；`written` = 读回确认；`uncertain` = PATCH 超时或读回读不到，CPA 可能已写 |
 | PRIMARY KEY (`batch_id`, `auth_index`) | | |
 
-快照在第一次 PATCH 之前写入；写成功后把 `written` 置 1。撤回只恢复 `written == 1` 且现值仍等于 `new_priority` 的卡。
+快照在第一次 PATCH 之前写入。写成功并读回后置 `written`；PATCH 结果不确定时立刻置 `uncertain`。撤回恢复 `written` 或 `uncertain` 且现值等于 `new_priority` 的卡；`interrupted` / `needs_review` 批次里仍是 `pending` 的卡也按现值判断。
 
 ### 8.3 `quota_lending_adjustments`
 
-值级记录，一行 = 一次实际尝试写入的卡；先写 attempt 行，写完补结果。审计与它在同一个事务里写，记不进就不写。
+值级记录，一行 = 一次实际尝试写入的卡；先写 attempt 行，写完补结果。审计与它在同一个事务里写，记不进就不写。重试发现已是目标时直接写一条 `success`（原因「重试时读到已是 X」），没有 attempt 行，也没有 PATCH。
 
 | 列 | 类型 | 说明 |
 |---|---|---|
@@ -548,7 +573,7 @@ PM 在派发里补的规则，S8 按此实现：
 | `old_priority` | INTEGER | NULL = 没设 |
 | `new_priority` | INTEGER NOT NULL | 目标值 |
 | `reason` | TEXT NOT NULL | |
-| `result` | TEXT NOT NULL | `attempt` / `success` / `failure` |
+| `result` | TEXT NOT NULL | `attempt` / `success` / `failure` / `uncertain`（`uncertain` = 结果不确定，例如超时；页面显示「结果不确定」，不是失败） |
 | `error_code` | TEXT NOT NULL DEFAULT '' | |
 
 索引：`(occurred_at_ms DESC, id DESC)`、`(pool_id, occurred_at_ms DESC)`、`(auth_index, occurred_at_ms DESC)`。
@@ -573,7 +598,7 @@ PM 在派发里补的规则，S8 按此实现：
 
 ### 8.5 保留与清理
 
-- 批次 + 快照：撤回有效期（默认 7 天）之后仍保留一段时间供查看，`OMCPA_LENDING_SNAPSHOT_RETENTION` 默认 30 天；过期由维护循环删除批次与快照（调节记录不动）。
+- 批次 + 快照：撤回有效期（默认 7 天）之后仍保留一段时间供查看，`OMCPA_LENDING_SNAPSHOT_RETENTION` 默认 30 天。清理登记在 `TABLE_LIFECYCLES`（`LifecycleLendingSnapshots`，滚动），由现有小时级维护删除；删除条件是 `MAX(created_at_ms, revert_expires_at_ms)` 已过 `OMCPA_LENDING_SNAPSHOT_RETENTION`，所以绝不会删还在撤回有效期内的批次。没有单独的 prune 调用。
 - 调节记录、审计：长期保留；不提供删除接口。
 - 基线：每张卡一行，随写入覆盖。
 ## 9. 审计
@@ -582,8 +607,8 @@ PM 在派发里补的规则，S8 按此实现：
 
 | 事件 | `target_type` / `target_id` | `result` |
 |---|---|---|
-| `lending.priority_write` | `auth_file` / CPA 文件名 | `attempt` / `success` / `failure` |
-| `lending.priority_revert` | `auth_file` / CPA 文件名 | `attempt` / `success` / `failure` |
+| `lending.priority_write` | `auth_file` / CPA 文件名 | `attempt` / `success` / `failure` / `uncertain` |
+| `lending.priority_revert` | `auth_file` / CPA 文件名 | `attempt` / `success` / `failure` / `uncertain` |
 | `lending.batch` | `lending_batch` / 批次 id | 批次结果 |
 
 `details` 固定字段：
@@ -618,18 +643,20 @@ PM 在派发里补的规则，S8 按此实现：
 | `OMCPA_LENDING_REVERT_RETENTION` | `168h`（7 天） | 1h～720h | 撤回条有效期 |
 | `OMCPA_LENDING_SNAPSHOT_RETENTION` | `720h`（30 天） | 24h～8760h | 批次与快照保留；过期后记录还在、不能撤回 |
 | `OMCPA_LENDING_POOL_INTERVAL` | `1h` | 1m～24h | 同一个池两次自动调节的最小间隔（S10） |
-| `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | 0～100（0 = 不限） | 每张卡每天最多被自动调节的次数（S10） |
+| `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | 0～100（0 = 不限） | 每张卡每天最多被**自动**调节的次数（S10）；人工写入不计 |
 | `OMCPA_LENDING_WRITE_RETRY` | `1` | 0～5 | 写失败自动再试次数（S10） |
 | `OMCPA_LENDING_LOOP_INTERVAL` | `30s` | 5s～10m | 托管后台循环拍长；测试可缩到秒级 |
+| `OMCPA_LENDING_BATCH_TIMEOUT` | `2m` | 30s～10m | 一整批写卡的总时限；只约束写卡，不约束收尾记账。到时限时在途那张 `unknown`、后面 `not_attempted`、批次 `reason_code = batch_timeout` |
 | `OMCPA_LENDING_ENABLED` | 未设 | `true` / `false` / 未设 | 部署侧总开关：未设跟随网页；`true` 强开；`false` 强关（S10） |
 
+- 每日上限只统计 `source = 'auto'` 且成功的写入；人工点「按推荐配置」不占托管预算。同池「最近一次调节」则统计**所有**成功写过卡的批次（手动、自动、撤回都算），托管循环据此判断 1 小时间隔，人刚改完不会马上再写。
 - 时间一律从可注入的时钟取：引擎的 `Now func() time.Time`，仓储只接收调用方给的毫秒，不自己调 `time.Now()`。
 - 引擎不读环境变量；`internal/config` 解析后注入 `lending.Options`，测试直接构造 `Options`。
 - HTTP 的超时沿用 `OMCPA_REQUEST_TIMEOUT`；写锁等待沿用现有 5 秒。
 
 ## 11. 锁与并发语义
 
-- **总开关先于锁**：`/apply` 与撤回在拿全局写锁和同池守卫之前检查 `Options.Enabled`；关着直接 409 `lending_disabled`，不等待锁、不读、不写。暂停、全部暂停、退出托管与读取不走这个检查。
+- **总开关先于锁**：`/apply` 与撤回在拿全局写锁和同池守卫之前检查 `Options.Enabled`；关着直接 409 `lending_disabled`，不等待锁、不读、不写。未配置（`nil`）按关处理。HTTP 处理函数在解请求体、查批次之前也先查一次，所以关着时坏请求也是 409。暂停、全部暂停、退出托管与读取不走这个检查。
 - **整批持锁**：引擎在预检、逐张写、读回、记录期间一直持有全局 `providerWriteGate` 的许可；不是逐张取放。理由：逐张取放会让别的管理写插进来，且后面的卡拿不到锁时前面的已经写了，违背「写入繁忙时什么都没写」。
 - **拿不到锁**：5 秒内拿不到 → HTTP 503 `write_busy`，此时还没读、没建批次、没写 CPA。
 - **别的管理写**：批量期间控制台里保存别的设置会等待最多 5 秒，等不到就 503「写入繁忙」；这是 PRD 6.3 已写明的预期行为，不是错误。
@@ -666,7 +693,9 @@ type Options struct {
     CardDailyLimit    int
     WriteRetry        int
     LoopInterval      time.Duration
-    Enabled           EnabledFunc // nil = 总是允许；S10 用设置表实现
+    BatchTimeout      time.Duration // 一整批写卡的总时限；0 = 2m
+    Enabled           EnabledFunc // nil = 关（上线默认关）；S10 用设置表实现
+    Logger            *slog.Logger // nil 用 slog.Default；错误原文进日志，响应只放稳定码
 }
 
 // EnabledFunc 报告现在能不能写，以及不能写时的稳定原因码。
@@ -680,7 +709,12 @@ func (e *Engine) PreviewRevert(ctx context.Context, session Session, batchID str
 func (e *Engine) Revert(ctx context.Context, session Session, batchID string) (ApplyResult, error)
 func (e *Engine) Adjustments(ctx context.Context, query AdjustmentQuery) (AdjustmentPage, error)
 func (e *Engine) LatestRevertableBatch(ctx context.Context, poolID string) (*Batch, error)
-func (e *Engine) PruneBatches(ctx context.Context, beforeMS int64) (int64, error)
+// 批次与快照的保留由 TABLE_LIFECYCLES 的滚动清理负责，没有引擎侧的 prune 调用。
+// RecoverInterrupted 由 S10 在启动流程里调用一次：把上个进程留下的 running 批次
+// 收尾成 interrupted，其卡按现值判断能否撤回。
+func (e *Engine) RecoverInterrupted(ctx context.Context) (int, error)
+// CheckWriteAllowed 供 HTTP 层在解请求体、查批次之前检查总开关。
+func (e *Engine) CheckWriteAllowed(ctx context.Context) error
 
 // S10 helpers.
 func (e *Engine) LastSet(ctx context.Context, authIndex string) (Baseline, bool, error)
@@ -689,7 +723,8 @@ func (e *Engine) CardAdjustmentCounts(ctx context.Context, authIndexes []string,
 
 type Gateway interface {
     AuthFiles(context.Context) (management.AuthFilesResponse, error)
-    PatchAuthFileFields(context.Context, string, map[string]any) (map[string]any, error)
+    // SetPriority 只写这一个字段；发给 CPA 的 {name, priority} 由适配器组装。
+    SetPriority(ctx context.Context, name string, priority int) error
 }
 type AdviceFunc func(context.Context) (quota.LendingResult, error)
 type Gate interface {
@@ -708,21 +743,35 @@ type AuditMeta struct {
     ClientRequestID string
 }
 
+// Snapshot 的 WriteState 是 pending / written / uncertain；uncertain 表示 CPA
+// 可能已写。Batch.Result 额外有 interrupted / needs_review。
+type Snapshot struct {
+    BatchID     string
+    AuthIndex   string
+    Name        string
+    DisplayName string
+    OldPriority *int
+    NewPriority int
+    WriteState  string
+}
+
 type Store interface {
     CreateBatch(context.Context, Batch, []Snapshot) error
     CompleteBatch(context.Context, string, BatchSummary, int64) error
     Batch(context.Context, string) (Batch, error)
     Snapshots(context.Context, string) ([]Snapshot, error)
-    MarkSnapshotWritten(context.Context, string, string) error
+    SetSnapshotWriteState(context.Context, string, string, string) error
+    RunningBatches(context.Context) ([]Batch, error)
+    InterruptAdjustments(context.Context, string, int64, string) error
     BeginAdjustment(context.Context, Adjustment, AuditMeta) (int64, error)
+    RecordSettledAdjustment(context.Context, Adjustment, AuditMeta) error // 重试已生效：一条 success，无 attempt、无 PATCH
     CompleteAdjustment(context.Context, int64, string, string, AuditMeta, int64) error
     LatestRevertableBatch(context.Context, string, int64) (*Batch, error)
     Adjustments(context.Context, AdjustmentQuery) (AdjustmentPage, error)
     UpsertBaseline(context.Context, Baseline) error
     Baseline(context.Context, string) (Baseline, bool, error)
     LastAdjustmentAt(context.Context, string) (*int64, error)
-    AdjustmentCounts(context.Context, []string, int64) (map[string]int, error)
-    DeleteBatchesBefore(context.Context, int64) (int64, error)
+    AdjustmentCounts(context.Context, []string, int64) (map[string]int, error) // 只数 source = 'auto'
 }
 
 var (
@@ -733,6 +782,7 @@ var (
     ErrRevertNotAllowed  = errors.New("lending batch cannot be reverted")
     ErrLendingDisabled   = errors.New("lending is disabled")
     ErrRecordUnavailable = errors.New("lending record unavailable")
+    ErrStoreUnavailable  = errors.New("lending store unavailable") // OMC 的库，不是 CPA
     ErrManagedActive     = errors.New("lending managed loop is active; pause it before reverting")
 )
 
@@ -742,7 +792,9 @@ type PoolBusyError struct {
 }
 ```
 
-HTTP 层把 `ErrWriteBusy` 映射为 503，把 `*PoolBusyError` 映射为 409 `lending_batch_busy`，把 `ErrManagedActive` 映射为 409 `lending_managed_active`，把 `ErrLendingDisabled` 映射为 409 `lending_disabled`，把 `ErrRecordUnavailable` 映射为 500 `lending_record_failed`。
+`SnapshotRetention` 配得比 `RevertRetention` 短时启动会报错。批次与快照的删除由生命周期滚动清理执行（见 8.5），引擎不再提供 `DeleteBatchesBefore` / `PruneBatches`。
+
+HTTP 层把 `ErrWriteBusy` 映射为 503，把 `*PoolBusyError` 映射为 409 `lending_batch_busy`，把 `ErrManagedActive` 映射为 409 `lending_managed_active`，把 `ErrLendingDisabled` 映射为 409 `lending_disabled`，把 `ErrRecordUnavailable` 映射为 500 `lending_record_failed`，把 `ErrStoreUnavailable` 映射为 500 `lending_store_error`。适配器 `internal/api/lending_store.go` 负责把仓储错误包成 `ErrStoreUnavailable`，所以库读失败不会被说成 CPA 出错。
 
 托管通知的 `NotifyKind`、`NotifyLevel`、`NotifyCard`、`NotifyEvent`、`Notifier` 与 `NopNotifier` 见 5.5 与 `internal/lending/notify.go`；S10 发射、S11 接收，形状以文件为准。
 ## 13. 验收对照
@@ -751,7 +803,7 @@ HTTP 层把 `ErrWriteBusy` 映射为 503，把 `*PoolBusyError` 映射为 409 `l
 |---|---|
 | AC-31 确认单 | 前端按 2.1 组装；服务端不写直到 `POST /apply` |
 | AC-32 写前核对与顺序 | 2.5、6、11 |
-| AC-33 结果 | 2.2、2.3、2.4 |
+| AC-33 结果（v1.0.1） | 2.2、2.3、2.4；逐张三态：`applied`/`already_applied` 已生效、`refused`/`readback_mismatch` 没写进去、`unknown` 结果不确定；`unknown` 也算没成并停止后续卡；重试已等于目标记 `already_applied` |
 | AC-34 写完页面 | 前端用响应里的 `new_priority` 更新；不额外读 |
 | AC-35 改前快照与撤回 | 3、8.2 |
 | AC-36 只写优先级 | 2.5 第 7 条；测试断言 PATCH 体只有 `name`、`priority` |
@@ -762,10 +814,10 @@ HTTP 层把 `ErrWriteBusy` 映射为 503，把 `*PoolBusyError` 映射为 409 `l
 
 ## 14. 已确认（2026-11-27，PM 代产品定）
 
-1. **撤回条的批次选择**：只指向最近一次手动批次。7 天内点过多次时，更早的批次在调节记录里仍可查，不再给一键撤回。
+1. **撤回条的批次选择**：指向最近一次可撤回批次，**手动与自动都算**；响应给来源（`revert_source`）。该批次里没有任何一张还能恢复（整批撤回过，或现值都已被改）就不显示；7 天内的更早批次在调节记录里仍可查，不再给一键撤回。
 2. **跳过的卡是否进调节记录**：不进；写前核对跳过的卡留在批次结果里，批次记录本身可查。AC-37 的「写入」按实际尝试写入理解。
 3. **同池 1 小时间隔是否约束手动按钮**：不约束。间隔只写在托管规则里（6.5、AC-41、AC-43）。
-4. **每卡每日 3 次上限是否把人工写入算进去**：不算，只作托管保护线。
+4. **每卡每日 3 次上限是否把人工写入算进去**：不算，只统计自动写入，只作托管保护线；同池「最近一次调节」则手动、自动、撤回都算。
 5. **「没设」在确认单上的写法**：显示 0（AC-20：没设按 0 显示，不另写字）；接口仍用 `current_priority: null` 表示没设。
 6. **撤回后基线**：撤回成功后把「上次设成几」更新为恢复值（见 3.3），托管继续时从现在的数字重新算。
 
