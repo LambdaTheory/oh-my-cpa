@@ -216,9 +216,11 @@ func (e *Engine) Apply(ctx context.Context, session Session, request ApplyReques
 	result := e.writeCards(ctx, session, batch, eligible, cards, &counts, ActionWrite)
 	result.Warnings = append(result.Warnings, settledWarnings...)
 	result.RevertOfBatchID = ""
-	// Only a batch with snapshots has something to undo; a retry that found every
-	// value already in place wrote nothing and must not offer a revert.
-	if len(eligible) > 0 && counts.Applied > 0 {
+	// Only a batch that changed a card has something to undo. counts.Applied also
+	// counts already_applied for the response, but those cards were not written by
+	// this batch, so offering a revert for them would show a bar that restores
+	// nothing.
+	if appliedCards(result.Cards) > 0 {
 		result.Revert = &RevertInfo{Available: true, BatchID: batchID, ExpiresAtMS: batch.RevertExpiresAtMS}
 	}
 	return result, nil
@@ -690,15 +692,19 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 		NotAttempted: counts.NotAttempted,
 	}
 	switch {
+	// needs_review comes first: a card that may have been written but whose
+	// snapshot could not be stored has to keep the revert entry point, even when
+	// no card reached applied. Calling that batch nothing_written would claim CPA
+	// is unchanged when it may already hold the new number.
+	case needsReview:
+		summary.Result = BatchNeedsReview
+		summary.ReasonCode = ReasonSnapshotNotRecorded
 	case counts.Applied == 0:
 		summary.Result = BatchNothingWritten
 		summary.ReasonCode = failureReason
 		if summary.ReasonCode == "" {
 			summary.ReasonCode = ReasonNoneEligible
 		}
-	case needsReview:
-		summary.Result = BatchNeedsReview
-		summary.ReasonCode = ReasonSnapshotNotRecorded
 	case counts.Failed > 0 || counts.NotAttempted > 0:
 		// A card the pre-write check skipped is not a failure: the page shows it
 		// with its own reason, so a batch whose work set all succeeded is still
@@ -865,6 +871,20 @@ func definitePatchRefusal(err error) bool {
 	}
 	return errors.Is(err, syscall.ECONNREFUSED)
 }
+
+// appliedCards counts the cards this batch itself wrote. counts.Applied also
+// includes already_applied so the response can show them as effective, but those
+// cards were not written here and must not advertise a revert.
+func appliedCards(cards []ApplyCardResult) int {
+	applied := 0
+	for _, card := range cards {
+		if card.Status == CardApplied {
+			applied++
+		}
+	}
+	return applied
+}
+
 func countResults(cards []ApplyCardResult) Counts {
 	counts := Counts{Requested: len(cards)}
 	for _, card := range cards {

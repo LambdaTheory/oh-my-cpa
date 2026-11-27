@@ -161,7 +161,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | `partial` | 至少有一张 `refused` / `readback_mismatch` / `record_failed` / `unknown`，或有卡 `not_attempted` | 取第一个失败原因；整批超时是 `batch_timeout` |
 | `nothing_written` | 没有任何一张 `applied` / `already_applied` | 取下方批次级原因 |
 | `interrupted` | 进程中断留下的 `running` 批次，启动时由 `RecoverInterrupted` 收尾 | `interrupted` |
-| `needs_review` | 有卡已 `applied`，但快照状态没记上，需要人核对 | `snapshot_not_recorded` |
+| `needs_review` | 有卡已写成或可能已写成（`applied`，或不确定的 `unknown`/`uncertain`），但快照状态没记上，需要人核对；撤回按现值判 | `snapshot_not_recorded` |
 
 批次级 `reason_code`（`nothing_written` 时）：
 
@@ -383,7 +383,7 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
   | `unknown` | 逐张结果不确定（PATCH 超时、读回读不到） | 「{卡名} 的结果不确定，已自动再试 1 次，请到卡详情核对」；**只有这一句带「已自动再试 1 次」** |
   | `refused` | CPA 明确拒绝（4xx、被拒） | 「{卡名} 没写进去，CPA 没有接受」 |
   | `readback_mismatch` | PATCH 回成功但读回来仍是旧数字 | 「{卡名} 没写进去，读回来还是旧数字」 |
-  | `needs_review` | 有卡已写成但快照没记上 | 「这批的记录没存全，请到卡详情核对现在的数字」 |
+  | `needs_review` | 有卡已写成或可能已写成，但快照没记上（可能一张都没写成） | 「这批的记录没存全，请到卡详情核对现在的数字」 |
   | `internal_error` | 循环自己出错（panic）后停机 | 「托管停了，没有继续写，请到卡详情核对」 |
 
   - `gateway_unavailable` / `record_unavailable`：确定没写进去。循环第一次遇到时保留 `running`（原因 `awaiting_next_reading`），下一拍再试一次；再失败才进 `failed` 并发通知。
@@ -538,7 +538,7 @@ PM 在派发里补的规则，S8 按此实现：
 | `managed_reason_code` | string | 否 | 暂停 / 出错 / 待命的原因码，见 5.2 |
 | `managed_eligible` | bool | 是 | AC-39：该池所在供应商能否加入托管（能否出建议） |
 | `managed_eligibility_reason` | string | 否 | 不能托管时的稳定原因：`no_pool`、`no_long_window` |
-| `revert_batch_id` | string | 否 | 可以一键撤回的最近一个批次，**手动与自动都算**；它至少有一张快照是 `written` / `uncertain`，且没有被完整撤回过。供应商是 `running` / `idle` 时省略 |
+| `revert_batch_id` | string | 否 | 可以一键撤回的最近一个批次，**手动与自动都算**；它至少有一张快照是 `written` / `uncertain`（`needs_review` 批次里仍是 `pending` 的卡也算），且没有被完整撤回过。供应商是 `running` / `idle` 时省略 |
 | `revert_source` | string | 否 | 该批次的来源 `manual` / `auto`；前端据此写「刚刚按推荐配置了 N 张 · 撤回」或「最近一次调节 · 撤回」 |
 | `revert_expires_at_ms` | int64 | 否 | 该批次的撤回到期时刻；`revert_batch_id` 有值时才有 |
 | `revert_card_count` | int | 否 | 该批次实际写成的张数（批次的 `applied_count`）；`revert_batch_id` 有值时才有 |

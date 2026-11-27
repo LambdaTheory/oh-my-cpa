@@ -482,10 +482,15 @@ func (r *Repository) LatestRevertableLendingBatch(ctx context.Context, poolID st
 			AND revert_expires_at_ms > ?
 			-- A card that was written or may have been written is revertible even when
 			-- the batch never completed: applied_count is only set by CompleteBatch, so
-			-- an interrupted batch would otherwise lose its revert entry point.
+			-- an interrupted batch would otherwise lose its revert entry point. A
+			-- needs_review batch may hold a pending snapshot for a card CPA already
+			-- changed (the snapshot write itself failed), so its pending rows count as
+			-- possibly written and the revert compares the live value.
 			AND EXISTS (SELECT 1 FROM quota_lending_write_snapshots AS written
 				WHERE written.batch_id = quota_lending_write_batches.id
-					AND written.write_state IN ('written', 'uncertain'))
+					AND (written.write_state IN ('written', 'uncertain')
+						OR (written.write_state = 'pending'
+							AND quota_lending_write_batches.result = 'needs_review')))
 			AND NOT EXISTS (
 				SELECT 1 FROM quota_lending_write_batches AS reverted
 				WHERE reverted.action = 'revert' AND reverted.revert_of_batch_id = quota_lending_write_batches.id
