@@ -164,7 +164,7 @@ func TestLendingManualChangePauseNamesTheCardAndItsNumbers(t *testing.T) {
 	assertCardContains(t, env.sender.lastCard(), "Codex 已暂停", "「卡 A」现在是 4，不是 OMC 上次设的 10", "继续托管")
 }
 
-func TestLendingFailureExplainsTheCardTheRetryAndWhereToGo(t *testing.T) {
+func TestLendingFailureExplainsTheCardAndWhereToGo(t *testing.T) {
 	env := newTestEnv(t, Report{}, false)
 	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 	env.setClock(now)
@@ -178,8 +178,11 @@ func TestLendingFailureExplainsTheCardTheRetryAndWhereToGo(t *testing.T) {
 	if !waitSignal(t, env.sender.signal) {
 		t.Fatal("a failure must be announced")
 	}
-	assertCardContains(t, env.sender.lastCard(), "Codex 出错",
-		"「卡 A」没写进去，读回来还是旧数字；已自动再试 1 次", "去控制台处理")
+	text := assertCardContains(t, env.sender.lastCard(), "Codex 出错",
+		"「卡 A」没写进去，读回来还是旧数字", "去控制台处理")
+	if strings.Contains(text, "已自动再试") {
+		t.Fatalf("a definite failure must not carry the retry clause: %q", text)
+	}
 }
 
 // An unreadable result must not be described as a failed write: the write may
@@ -191,21 +194,22 @@ func TestLendingFailureCopySeparatesUncertainFromDefinite(t *testing.T) {
 		want       string
 		notWant    string
 		noCardName bool
+		retry      bool
 	}{
-		{"readback mismatch", "readback_mismatch", "「卡 A」没写进去，读回来还是旧数字；已自动再试 1 次", "没读到现在的数字", false},
-		{"refused", "refused", "「卡 A」没写进去，网关拒绝了写入；已自动再试 1 次", "没读到现在的数字", false},
-		{"record failed", "record_failed", "「卡 A」记录写不进，没有改动任何卡；已自动再试 1 次", "没写进去", false},
-		{"record unavailable", "record_unavailable", "「卡 A」记录写不进，没有改动任何卡；已自动再试 1 次", "没写进去", false},
-		{"gateway unavailable", "gateway_unavailable", "「卡 A」连不上 CPA，没有改动任何卡；已自动再试 1 次", "没写进去", false},
-		{"unknown", "unknown", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
-		{"uncertain", "uncertain", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
-		{"interrupted", "interrupted", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
-		{"batch timeout", "batch_timeout", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
-		{"needs review", "needs_review", "这批的记录没存全，请到卡详情核对现在的数字；已自动再试 1 次", "没写进去", true},
-		{"snapshot not recorded", "snapshot_not_recorded", "这批的记录没存全，请到卡详情核对现在的数字；已自动再试 1 次", "没写进去", true},
+		{"readback mismatch", "readback_mismatch", "「卡 A」没写进去，读回来还是旧数字", "没读到现在的数字", false, false},
+		{"refused", "refused", "「卡 A」没写进去，CPA 没有接受", "网关", false, false},
+		{"record failed", "record_failed", "「卡 A」记录写不进，没有改动任何卡", "没写进去", false, false},
+		{"record unavailable", "record_unavailable", "「卡 A」记录写不进，没有改动任何卡", "没写进去", false, false},
+		{"gateway unavailable", "gateway_unavailable", "「卡 A」连不上 CPA，没有改动任何卡", "没写进去", false, false},
+		{"unknown", "unknown", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false, true},
+		{"uncertain", "uncertain", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false, true},
+		{"interrupted", "interrupted", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false, true},
+		{"batch timeout", "batch_timeout", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false, true},
+		{"needs review", "needs_review", "这批的记录没存全，请到卡详情核对现在的数字", "没写进去", true, false},
+		{"snapshot not recorded", "snapshot_not_recorded", "这批的记录没存全，请到卡详情核对现在的数字", "没写进去", true, false},
 		// A code the receiver has not been taught must stay neutral: only the
 		// contract's listed failures may claim the write did not land.
-		{"unrecognized code", "brand_new_code", "「卡 A」没成，请到卡详情核对；已自动再试 1 次", "没写进去", false},
+		{"unrecognized code", "brand_new_code", "「卡 A」没成，请到卡详情核对", "没写进去", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -228,6 +232,9 @@ func TestLendingFailureCopySeparatesUncertainFromDefinite(t *testing.T) {
 			}
 			if tc.noCardName && strings.Contains(text, "「卡 A」") {
 				t.Fatalf("a batch-wide sentence must not name one card: %q", text)
+			}
+			if got := strings.Contains(text, "已自动再试"); got != tc.retry {
+				t.Fatalf("retry clause present = %v, want %v: %q", got, tc.retry, text)
 			}
 		})
 	}
@@ -591,7 +598,7 @@ func TestLendingPauseCopyCoversEveryReasonCode(t *testing.T) {
 // write did not land, and everything else either stays uncertain or neutral.
 func TestLendingFailureCopyCoversTheCodeTable(t *testing.T) {
 	definite := []struct{ code, want string }{
-		{"refused", "没写进去，网关拒绝了写入"},
+		{"refused", "没写进去，CPA 没有接受"},
 		{"readback_mismatch", "没写进去，读回来还是旧数字"},
 		{"record_failed", "记录写不进，没有改动任何卡"},
 		{"record_unavailable", "记录写不进，没有改动任何卡"},
@@ -601,8 +608,13 @@ func TestLendingFailureCopyCoversTheCodeTable(t *testing.T) {
 		{"brand_new_code", "没成，请到卡详情核对"},
 	}
 	for _, tc := range definite {
-		if got := definiteFailureReason(tc.code); got != tc.want {
+		got := definiteFailureReason(tc.code)
+		if got != tc.want {
 			t.Errorf("definiteFailureReason(%q) = %q, want %q", tc.code, got, tc.want)
+		}
+		// PRD wording is CPA, never "网关" in operator-facing copy.
+		if strings.Contains(got, "网关") {
+			t.Errorf("definiteFailureReason(%q) uses 网关: %q", tc.code, got)
 		}
 	}
 	for _, code := range []string{"unknown", "uncertain", "interrupted", "batch_timeout"} {
