@@ -283,9 +283,11 @@ export interface CredentialQuotaDetailResponse {
 export type LendingPoolState = 'advised' | 'no_advice';
 
 /**
- * Whether the pool's provider is under OMC management, and in which of the four states section 6.4
- * of the managed-lending PRD names. `not_managed` is spelled out by the backend, but an older
- * gateway that predates the field sends nothing, so readers must treat absence as `not_managed`.
+ * Whether this pool's provider is under managed hosting.
+ *
+ * `running` and `idle` mean OMC may write this pool's priorities on its own, so the page hides
+ * its manual apply control; `paused` and `failed` mean the loop is stopped and it comes back.
+ * Absent on a payload from before the feature; callers read that as `not_managed`.
  */
 export type LendingManagedState = 'not_managed' | 'running' | 'idle' | 'paused' | 'failed';
 
@@ -379,6 +381,13 @@ export interface LendingPool {
   reason_codes: string[];
   cards: LendingCard[];
   outside_cards: LendingOutsideCard[];
+  /** The most recent manual batch that can still be reverted from this pool. */
+  revert_batch_id?: string;
+  revert_expires_at_ms?: number;
+  /** How many credentials that batch wrote; present only with `revert_batch_id`. */
+  revert_card_count?: number;
+  /** Whether the revert bar may be shown now: inside the window and at least one card restorable. */
+  revert_available?: boolean;
 }
 
 /** A credential that belongs to no pool, with the reasons it was left out. */
@@ -390,17 +399,23 @@ export interface LendingUnpooled {
 
 export interface LendingOverview {
   generated_at_ms: number;
+  /**
+   * Both write controls may appear: the console's master switch is on and the deployment has
+   * not forced it off. Absent on a payload from before the feature, which must show neither.
+   */
+  write_enabled?: boolean;
+  /** The deployment allows managed hosting at all; absent means no. */
+  managed_enabled?: boolean;
   pools: LendingPool[];
   unpooled_count: number;
   unpooled: LendingUnpooled[];
-  /** Whether the two write buttons may appear: the web master switch is on and deployment did not force it off. */
-  write_enabled?: boolean;
-  /** Whether the deployment allows management at all, separately from the web master switch. */
-  managed_enabled?: boolean;
 }
 
 export interface LendingDetail {
   generated_at_ms: number;
+  /** Same meaning as on the overview: the drawer never writes, but shares the payload. */
+  write_enabled?: boolean;
+  managed_enabled?: boolean;
   pool: LendingPool | null;
   unpooled_reason_codes: string[];
 }

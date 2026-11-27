@@ -21,12 +21,8 @@ export function LendingAdviceEntryLink({ lending }: LendingAdviceEntryLinkProps)
   const t = useT();
   const state = lendingEntryState(lending);
   if (!state) return null;
-  // Two states, not three: a pool that produced advice but needs no change reads the same as a page
-  // with nothing to say. The count is the one thing this link adds; "no change" restated a number
-  // the page already showed.
-  const kind = state.kind === 'change' ? 'change' : 'plain';
   const managed = overviewManagedMarker(lending);
-  const label = kind === 'change'
+  const label = state.kind === 'change'
     ? t(state.changeCount === 1 ? 'quota.lending.entry_change_one' : 'quota.lending.entry_change_other', {
       n: state.changeCount,
     })
@@ -34,12 +30,12 @@ export function LendingAdviceEntryLink({ lending }: LendingAdviceEntryLinkProps)
   return (
     <Link
       to={QUOTA_LENDING_PATH}
-      className={clsx(styles.entry, styles[kind])}
-      data-lending-entry={kind}
+      className={clsx(styles.entry, styles[state.kind])}
+      data-lending-entry={state.kind}
       data-lending-entry-count={state.changeCount}
       data-lending-entry-managed={managed ?? undefined}
     >
-      {kind === 'change' && <span className={styles.dot} aria-hidden="true" />}
+      {state.kind === 'change' && <span className={styles.dot} aria-hidden="true" />}
       {label}
       {managed && (
         <span

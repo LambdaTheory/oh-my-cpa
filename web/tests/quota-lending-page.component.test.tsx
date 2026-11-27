@@ -62,6 +62,7 @@ function pool(cards: LendingCard[]): LendingPool {
 
 const lending = (): LendingOverview => ({
   generated_at_ms: NOW,
+  write_enabled: true,
   pools: [pool([
     card({ auth_index: 'a', name: 'synthetic-primary', tier: 1, remaining_percent: 88 }),
     card({
@@ -123,7 +124,8 @@ describe('quota lending page shell', () => {
     const withHistory = renderPage();
     expect(await screen.findByText('codex · Pro 200')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Go back' })).toBeTruthy();
-    expect(screen.getByText(/Reading from .* · higher numbers are used first/)).toBeTruthy();
+    expect(document.querySelector('.terminal-page-head .terminal-subtitle')).toBeNull();
+    expect(document.querySelector('[data-lending-read-only]')).toBeNull();
     withHistory.unmount();
 
     window.history.replaceState({ idx: 0 }, '', '/omc/quota-lending');
@@ -132,21 +134,19 @@ describe('quota lending page shell', () => {
     expect(screen.queryByRole('button', { name: 'Go back' })).toBeNull();
   });
 
-  it('renders the pool rows and the read-only boundary from the overview', async () => {
+  it('renders the pool rows and the apply control from the overview', async () => {
     window.history.replaceState({ idx: 0 }, '', '/omc/quota-lending');
     const { container } = renderPage();
-    expect(await screen.findByText('Change 1')).toBeTruthy();
+    expect(await screen.findByText('Set synthetic-secondary to -10')).toBeTruthy();
     expect(container.querySelectorAll('[data-lending-card]')).toHaveLength(2);
     expect(container.querySelector('[data-lending-view="page"]')).toBeTruthy();
     const head = container.querySelector('.terminal-page-head') as HTMLElement;
     const title = head.querySelector('.terminal-title') as HTMLElement;
-    const tag = head.querySelector('[data-lending-read-only="true"]') as HTMLElement;
-    const subtitle = head.querySelector('.terminal-subtitle') as HTMLElement;
-    expect(tag).toBeTruthy();
-    expect(head.contains(tag)).toBe(true);
-    expect(tag.parentElement).toBe(subtitle.parentElement);
-    expect(container.querySelector('[data-lending-view="page"]')?.contains(tag)).toBe(false);
-    expect(title.nextElementSibling).toBe(subtitle);
+    expect(title.textContent).toBe('Quota lending advice');
+    expect(head.querySelector('.terminal-subtitle')).toBeNull();
+    expect(head.textContent).not.toContain('Advice only, routing unchanged');
+    expect(container.querySelector('[data-lending-read-only]')).toBeNull();
+    expect(container.querySelector('[data-lending-apply="codex:pro"]')).toBeTruthy();
   });
 
   it('degrades to the empty state when the gateway returns lending: null', async () => {

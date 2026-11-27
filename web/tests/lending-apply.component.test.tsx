@@ -1,0 +1,345 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../src/api/client';
+import { I18nProvider } from '../src/i18n';
+import { LendingAdviceView } from '../src/pages/quota/LendingAdviceView';
+import { mergeApplyIntoOverview } from '../src/pages/quota/apply/lendingWriteModel';
+import type { LendingCard, LendingOverview, LendingPool } from '../src/types/quota';
+import type { LendingWriteResponse } from '../src/api/lendingWrite';
+
+const { applyMock, previewMock, revertMock } = vi.hoisted(() => ({
+  applyMock: vi.fn(),
+  previewMock: vi.fn(),
+  revertMock: vi.fn(),
+}));
+
+vi.mock('../src/api/lendingWrite', () => ({
+  useLendingApplyMutation: () => ({ mutateAsync: applyMock }),
+  useLendingRevertMutation: () => ({ mutateAsync: revertMock }),
+  getLendingRevertPreview: (...args: unknown[]) => previewMock(...args),
+}));
+
+const NOW = Date.parse('2026-11-23T12:00:00Z');
+const DAY = 86_400_000;
+
+function card(overrides: Partial<LendingCard> & Pick<LendingCard, 'auth_index' | 'name'>): LendingCard {
+  return {
+    display_name: overrides.name,
+    role: 'suggested',
+    reason_codes: [],
+    is_comparable: true,
+    remaining_percent: 50,
+    reset_at_ms: NOW + 4 * DAY,
+    reset_accuracy: 'exact',
+    window_id: 'weekly',
+    window_kind: 'weekly',
+    observed_at_ms: NOW,
+    fresh_until_ms: NOW + 7 * DAY,
+    priority: 0,
+    priority_known: true,
+    priority_is_default: true,
+    can_edit_priority: true,
+    suggested_priority: 0,
+    needs_change: false,
+    ...overrides,
+  };
+}
+
+function holdCard(overrides: Partial<LendingCard> & Pick<LendingCard, 'auth_index' | 'name'>): LendingCard {
+  return card({
+    role: 'hold', priority: undefined, priority_known: false, priority_is_default: false,
+    suggested_priority: undefined, needs_change: undefined, tier: undefined, ...overrides,
+  });
+}
+
+function pool(cards: LendingCard[], overrides: Partial<LendingPool> = {}): LendingPool {
+  return {
+    id: 'codex:pro', provider: 'codex', plan_type: 'pro', plan_label: 'Pro 200',
+    window_kind: 'weekly', state: 'advised', is_reference: false, is_balanced: false,
+    needs_change_count: cards.filter((entry) => entry.needs_change === true).length,
+    hold_count: cards.filter((entry) => entry.role === 'hold').length,
+    reason_codes: [], cards, outside_cards: [], ...overrides,
+  };
+}
+
+const changeOnePool = (overrides: Partial<LendingPool> = {}) => pool([
+  card({ auth_index: 'primary', name: 'synthetic-primary', tier: 1, priority: 0, suggested_priority: 0, needs_change: false }),
+  card({
+    auth_index: 'secondary', name: 'synthetic-secondary', tier: 2,
+    priority: 0, suggested_priority: -10, needs_change: true,
+  }),
+], overrides);
+
+function overview(pools: LendingPool[], overrides: Partial<LendingOverview> = {}): LendingOverview {
+  return { generated_at_ms: NOW, write_enabled: true, pools, unpooled_count: 0, unpooled: [], ...overrides };
+}
+
+const success = (overrides: Partial<LendingWriteResponse> = {}): LendingWriteResponse => ({
+  batch_id: 'batch-1', pool_id: 'codex:pro', provider: 'codex', source: 'manual', result: 'success',
+  counts: { requested: 1, applied: 1, failed: 0, skipped: 0, not_attempted: 0 },
+  cards: [
+    { auth_index: 'secondary', name: 'synthetic-secondary', status: 'applied', old_priority: 0, target_priority: -10, new_priority: -10, error_code: '', message: '' },
+  ],
+  revert: { available: true, batch_id: 'batch-1', expires_at_ms: NOW + 7 * DAY },
+  ...overrides,
+});
+
+const renderView = (props: React.ComponentProps<typeof LendingAdviceView>) => render(
+  <MemoryRouter><I18nProvider><LendingAdviceView {...props} /></I18nProvider></MemoryRouter>,
+);
+
+function expectNoPlaceholders() {
+  expect(document.body.textContent ?? '').not.toContain('{');
+}
+
+beforeEach(() => {
+  window.localStorage.setItem('omc-lang', 'en');
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false, media: query, onchange: null,
+    addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
+    dispatchEvent: () => false,
+  }));
+  applyMock.mockReset();
+  previewMock.mockReset();
+  revertMock.mockReset();
+});
+
+describe('set from advice', () => {
+  it('shows the confirmation sheet and writes nothing before the button', () => {
+    applyMock.mockResolvedValue(success());
+    const { container } = renderView({
+      lending: overview([pool([
+        ...changeOnePool().cards,
+        holdCard({ auth_index: 'held', name: 'synthetic-held', primary_reason: 'window_exhausted', reason_codes: ['window_exhausted'] }),
+      ])]),
+      nowMS: NOW,
+    });
+
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    expect(screen.getByText('Set from advice · codex · Pro 200')).toBeTruthy();
+    expect(screen.getByText('Write 1 credential; only the priority changes')).toBeTruthy();
+    const row = document.querySelector('[data-lending-apply-row="secondary"]') as HTMLElement;
+    expect(row.textContent).toContain('0');
+    expect(row.textContent).toContain('-10');
+    expect(screen.getByText('1 not written')).toBeTruthy();
+    expect(screen.getByText(/The old values are saved before writing/)).toBeTruthy();
+    expect(screen.getByText(/A higher number is used first/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Write' })).toBeTruthy();
+    fireEvent.click(screen.getByText('1 not written'));
+    expect(screen.getByText('synthetic-held').closest('[data-lending-skipped-card]')).toBeTruthy();
+    expect(screen.getByText('Exhausted')).toBeTruthy();
+    expect(applyMock).not.toHaveBeenCalled();
+    expectNoPlaceholders();
+  });
+
+  it('cannot be dismissed or sent twice while the batch is running', async () => {
+    let resolveApply: (value: LendingWriteResponse) => void = () => {};
+    applyMock.mockReturnValue(new Promise((resolve) => { resolveApply = resolve; }));
+    const { container } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText(/Writing 1 credential/)).toBeTruthy();
+    expect(document.querySelector('.ant-modal-close')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Write' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(applyMock).toHaveBeenCalledTimes(1);
+    expectNoPlaceholders();
+
+    resolveApply(success());
+    expect(await screen.findByText('Written')).toBeTruthy();
+  });
+
+  it('updates the page from the read-back numbers and shows the revert bar', async () => {
+    applyMock.mockResolvedValue(success());
+    const Harness = ({ initial }: { initial: LendingOverview }) => {
+      const [lending, setLending] = React.useState(initial);
+      return (
+        <LendingAdviceView
+          lending={lending}
+          nowMS={NOW}
+          onApplied={(response) => setLending((old) => mergeApplyIntoOverview(old, response) ?? old)}
+        />
+      );
+    };
+    const { container } = render(
+      <MemoryRouter><I18nProvider><Harness initial={overview([changeOnePool()])} /></I18nProvider></MemoryRouter>,
+    );
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Written')).toBeTruthy();
+    expect(screen.getByText('In effect')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Undo this' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    await waitFor(() => expect(screen.queryByText('Written')).toBeNull());
+    expect(container.querySelector('[data-lending-apply]')).toBeNull();
+    expect(container.querySelector('[data-lending-sentence]')).toBeNull();
+    expect(container.querySelector('[data-lending-revert-bar]')?.textContent).toContain('Just set 1 from advice · undo');
+    expect(container.querySelector('[data-lending-card="secondary"]')?.textContent).toContain('-10');
+    expect(container.querySelector('[data-lending-card="secondary"] [data-lending-go]')).toBeNull();
+  });
+
+  it('reports a half-written batch, names the order and retries only the failed card', async () => {
+    applyMock.mockResolvedValueOnce({
+      ...success({ result: 'partial' }),
+      counts: { requested: 2, applied: 1, failed: 1, skipped: 0, not_attempted: 0 },
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'applied', old_priority: 0, target_priority: -10, new_priority: -10, error_code: '', message: '' },
+        { auth_index: 'third', name: 'synthetic-third', status: 'refused', old_priority: 0, target_priority: -20, new_priority: null, error_code: '', message: '' },
+      ],
+    }).mockResolvedValueOnce(success({ batch_id: 'batch-2' }));
+    const { container } = renderView({
+      lending: overview([pool([
+        card({ auth_index: 'primary', name: 'synthetic-primary', tier: 1 }),
+        card({ auth_index: 'secondary', name: 'synthetic-secondary', tier: 2, suggested_priority: -10, needs_change: true }),
+        card({ auth_index: 'third', name: 'synthetic-third', tier: 3, suggested_priority: -20, needs_change: true }),
+      ])]),
+      nowMS: NOW,
+    });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Wrote 1; number 2 failed')).toBeTruthy();
+    expect(screen.getByText(/The other credentials keep their old numbers/)).toBeTruthy();
+    expect(screen.getByText('In effect')).toBeTruthy();
+    expect(screen.getByText('Not written: CPA refused the change')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Leave it' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Undo what was written' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry the failed one' }));
+
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(2));
+    expect(applyMock.mock.calls[1][0]).toEqual({
+      pool_id: 'codex:pro',
+      cards: [{ auth_index: 'third', name: 'synthetic-third', current_priority: 0, target_priority: -20 }],
+    });
+    expect(await screen.findByText('Written')).toBeTruthy();
+  });
+
+  it('reports a batch that wrote nothing and keeps the retry', async () => {
+    applyMock.mockResolvedValue({
+      ...success({ result: 'nothing_written', reason_code: 'gateway_unavailable', revert: null }),
+      counts: { requested: 1, applied: 0, failed: 1, skipped: 0, not_attempted: 0 },
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'refused', old_priority: 0, target_priority: -10, new_priority: null, error_code: '', message: '' },
+      ],
+    });
+    const { container } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Nothing was written; no credential changed')).toBeTruthy();
+    expect(screen.getByText("CPA's credential list could not be read; nothing was written.")).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(within(document.querySelector('.ant-modal-footer') as HTMLElement).getByRole('button', { name: 'Close' })).toBeTruthy();
+    expectNoPlaceholders();
+  });
+
+  it('reports a batch where the server skipped every card', async () => {
+    applyMock.mockResolvedValue({
+      ...success({ result: 'nothing_written', reason_code: 'none_eligible', revert: null }),
+      counts: { requested: 1, applied: 0, failed: 0, skipped: 1, not_attempted: 0 },
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'skipped_not_eligible', old_priority: 0, target_priority: -10, new_priority: null, error_code: '', message: '' },
+      ],
+    });
+    const { container } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Nothing written this time')).toBeTruthy();
+    expect(screen.getByText('No credential needs a change now.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Review the list again' })).toBeTruthy();
+  });
+
+  it('maps every refusal code to its own notice without a blank screen', async () => {
+    const cases: Array<[unknown, string, boolean]> = [
+      [new ApiError('busy', 503, { code: 'write_busy' }), 'OMC is busy; try again shortly. Nothing was written.', true],
+      [new ApiError('pool busy', 409, { code: 'lending_batch_busy' }), 'This pool is already writing; try again shortly.', true],
+      [new ApiError('off', 409, { code: 'lending_disabled' }), 'The master switch is off', false],
+      [new ApiError('managed', 409, { code: 'lending_managed_active' }), 'Pause managed hosting before undoing', false],
+      [new ApiError('record', 500, { code: 'lending_record_failed' }), 'The record could not be saved; nothing was written.', true],
+      [new ApiError('expired', 409, { code: 'revert_expired' }), 'The undo window has passed; the record remains', false],
+      [new ApiError('gone', 404, { code: 'lending_batch_not_found' }), 'That batch no longer exists', false],
+      [new ApiError('invalid', 400, { code: 'invalid_request' }), 'The request was invalid; nothing was written', false],
+      [new Error('socket closed'), 'The backend could not be reached; nothing was written', true],
+      [new ApiError('odd', 418, { code: 'unheard_of' }), 'Nothing was written', true],
+    ];
+    for (const [error, copy, canRetry] of cases) {
+      applyMock.mockRejectedValueOnce(error);
+      const { container, unmount } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });
+      fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+      fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+      const notice = await screen.findByTestId('lending-apply-failure');
+      expect(notice.textContent).toContain(copy);
+      expect(Boolean(screen.queryByRole('button', { name: 'Retry' }))).toBe(canRetry);
+      expect(within(document.querySelector('.ant-modal-footer') as HTMLElement).getByRole('button', { name: 'Close' })).toBeTruthy();
+      expectNoPlaceholders();
+      unmount();
+    }
+  });
+});
+
+describe('undo a batch', () => {
+  const withRevert = () => overview([changeOnePool({
+    cards: [
+      card({ auth_index: 'primary', name: 'synthetic-primary', tier: 1 }),
+      card({ auth_index: 'secondary', name: 'synthetic-secondary', tier: 2, priority: -10, suggested_priority: -10, needs_change: false }),
+    ],
+    revert_batch_id: 'batch-1', revert_available: true, revert_expires_at_ms: NOW + 7 * DAY,
+  })]);
+
+  it('previews every row, leaves a changed card alone and then restores the rest', async () => {
+    previewMock.mockResolvedValue({
+      batch_id: 'batch-1', pool_id: 'codex:pro', provider: 'codex', expires_at_ms: NOW + 7 * DAY,
+      expired: false, restorable_count: 1,
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'restore', current_priority: -10, restore_priority: 0, message: '' },
+        { auth_index: 'primary', name: 'synthetic-primary', status: 'skipped_changed', current_priority: 25, restore_priority: 0, message: 'changed after write' },
+      ],
+    });
+    revertMock.mockResolvedValue(success({ batch_id: 'batch-2', revert_of_batch_id: 'batch-1', result: 'success' }));
+    const { container } = renderView({ lending: withRevert(), nowMS: NOW });
+
+    expect(container.querySelector('[data-lending-revert-bar="codex:pro"]')?.textContent)
+      .toContain('Just set from advice · undo');
+    fireEvent.click(container.querySelector('[data-lending-revert-bar="codex:pro"] button') as HTMLElement);
+
+    expect(await screen.findByRole('button', { name: 'Undo' })).toBeTruthy();
+    expect(document.querySelector('[data-lending-revert-row="secondary"]')?.textContent).toContain('-10');
+    expect(document.querySelector('[data-lending-revert-row="primary"]')?.textContent).not.toContain('→');
+    expect(screen.getByText('Changed to 25 after the write; left alone')).toBeTruthy();
+    expectNoPlaceholders();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Undone')).toBeTruthy();
+    expect(screen.getByText('Restored')).toBeTruthy();
+    expect(within(document.querySelector('.ant-modal-footer') as HTMLElement).getByRole('button', { name: 'Close' })).toBeTruthy();
+  });
+
+  it('shows the record without an undo button once the window has passed', async () => {
+    previewMock.mockResolvedValue({
+      batch_id: 'batch-1', pool_id: 'codex:pro', provider: 'codex', expires_at_ms: NOW - DAY,
+      expired: true, restorable_count: 0,
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'skipped_expired', current_priority: -10, restore_priority: 0, message: '' },
+      ],
+    });
+    const { container } = renderView({ lending: withRevert(), nowMS: NOW });
+    fireEvent.click(container.querySelector('[data-lending-revert-bar="codex:pro"] button') as HTMLElement);
+
+    expect(await screen.findByText('The undo window has passed; the record remains')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(within(document.querySelector('.ant-modal-footer') as HTMLElement).getByRole('button', { name: 'Cancel' })).toBeTruthy();
+  });
+
+  it('shows no revert bar and no apply control when writing is off', () => {
+    const { container } = renderView({ lending: { ...withRevert(), write_enabled: false }, nowMS: NOW });
+    expect(container.querySelector('[data-lending-apply]')).toBeNull();
+    expect(container.querySelector('[data-lending-revert-bar]')).toBeNull();
+  });
+});

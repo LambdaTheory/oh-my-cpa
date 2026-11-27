@@ -18,14 +18,12 @@ import type {
 import {
   findLendingCard,
   groupLendingUnpooled,
-  lendingBasisMS,
   lendingDetailFor,
   lendingEntryState,
   lendingHoldCounts,
   lendingHoldLabel,
   lendingHoldRowNote,
   lendingOutsidePoolLabel,
-  lendingPoolHeadline,
   lendingPoolSentence,
   lendingPriorityText,
   lendingRankLabel,
@@ -115,36 +113,31 @@ test('a priority renders as the integer CPA accepts, and an absent one as an em 
   assert.equal(lendingPriorityText(undefined), '—');
 });
 
-test('the pool headline counts the cards to change, or says none', () => {
-  assert.equal(lendingPoolHeadline(makePool([member('a', 'A')], { needs_change_count: 2 }), t), 'quota.lending.pool_change(n=2)');
-  assert.equal(lendingPoolHeadline(makePool([member('a', 'A')], { needs_change_count: 0 }), t), 'quota.lending.pool_keep');
-  assert.equal(lendingPoolHeadline(makePool([], { state: 'no_advice' }), t), 'quota.lending.pool_no_advice');
-});
-
-test('the sentence names every changed card and every card left alone', () => {
+test('the sentence names only the cards to change', () => {
   const oneKeep = makePool([
     member('a', 'A', { tier: 1, suggested_priority: 0, needs_change: false }),
     member('b', 'B', { tier: 2, suggested_priority: -10, needs_change: true }),
   ]);
   const single = lendingPoolSentence(oneKeep, t);
-  assert.match(single.text, /quota\.lending\.say_set/);
-  assert.match(single.text, /quota\.lending\.say_pair\(name=B,n=-10\)/);
-  assert.match(single.text, /quota\.lending\.say_with_keep\(set=.*keep=A\)/);
-  assert.equal(single.note, undefined);
+  assert.match(single ?? '', /quota\.lending\.say_set/);
+  assert.match(single ?? '', /quota\.lending\.say_pair\(name=B,n=-10\)/);
+  assert.doesNotMatch(single ?? '', /name=A|say_with_keep|say_with_rest/);
 
   const manyKeeps = makePool([
     member('a', 'A', { tier: 1, suggested_priority: 0, needs_change: false }),
     member('b', 'B', { tier: 2, suggested_priority: 0, needs_change: false }),
     member('c', 'C', { tier: 3, suggested_priority: -10, needs_change: true }),
   ]);
-  assert.match(lendingPoolSentence(manyKeeps, t).text, /quota\.lending\.say_with_rest\(set=.*names=A.*list_separator.*B\)/);
+  const many = lendingPoolSentence(manyKeeps, t) ?? '';
+  assert.match(many, /quota\.lending\.say_pair\(name=C,n=-10\)/);
+  assert.doesNotMatch(many, /name=A|name=B|say_with/);
 
   const onlyChange = makePool([
     member('a', 'A', { tier: 1, suggested_priority: -10, needs_change: true }),
   ]);
-  const only = lendingPoolSentence(onlyChange, t);
-  assert.doesNotMatch(only.text, /say_with/);
-  assert.equal(only.note, undefined);
+  const only = lendingPoolSentence(onlyChange, t) ?? '';
+  assert.match(only, /quota\.lending\.say_pair\(name=A,n=-10\)/);
+  assert.doesNotMatch(only, /say_with/);
 });
 
 test('an unreadable current number is never counted as "no change needed"', () => {
@@ -153,33 +146,34 @@ test('an unreadable current number is never counted as "no change needed"', () =
     member('b', 'B', { tier: 2, suggested_priority: 5, needs_change: true }),
   ]);
   const sentence = lendingPoolSentence(pool, t);
-  assert.match(sentence.text, /name=B,n=5/);
-  assert.doesNotMatch(sentence.text, /say_with_keep|say_with_rest/);
+  assert.match(sentence ?? '', /name=B,n=5/);
+  assert.doesNotMatch(sentence ?? '', /name=A|say_with_keep|say_with_rest/);
 });
 
-test('a pool with nothing to change speaks about balance or about the current settings', () => {
+test('a pool with nothing to change has no sentence at all', () => {
   const balancedPair = makePool([
     member('a', 'A', { suggested_priority: 5 }),
     member('b', 'B', { suggested_priority: 0 }),
   ], { is_balanced: true });
-  assert.equal(lendingPoolSentence(balancedPair, t).text, 'quota.lending.say_balanced_pair(n=2)');
-  assert.equal(lendingPoolSentence(balancedPair, t).note, 'quota.lending.say_balanced_note');
+  assert.equal(lendingPoolSentence(balancedPair, t), null);
 
   const balancedMany = makePool([
     member('a', 'A'), member('b', 'B'), member('c', 'C'),
   ], { is_balanced: true });
-  assert.equal(lendingPoolSentence(balancedMany, t).text, 'quota.lending.say_balanced_other(n=3)');
+  assert.equal(lendingPoolSentence(balancedMany, t), null);
 
   const plain = makePool([member('a', 'A')]);
-  assert.equal(lendingPoolSentence(plain, t).text, 'quota.lending.say_keep');
+  assert.equal(lendingPoolSentence(plain, t), null);
 });
 
-test('hold cards add their count to the sentence note', () => {
+test('hold cards do not add a second clause to the sentence', () => {
   const pool = makePool([
     member('a', 'A', { suggested_priority: -10, needs_change: true }),
     makeHold({ auth_index: 'h', name: 'H', primary_reason: 'reading_failed', reason_codes: ['reading_failed'] }),
   ]);
-  assert.equal(lendingPoolSentence(pool, t).note, 'quota.lending.say_hold_suffix(n=1)');
+  const sentence = lendingPoolSentence(pool, t) ?? '';
+  assert.match(sentence, /name=A,n=-10/);
+  assert.doesNotMatch(sentence, /say_hold_suffix|name=H/);
 });
 
 test('hold counts collapse by primary reason and follow the contract vocabulary order', () => {
@@ -302,9 +296,11 @@ test('the entry count is the sum of needs_change_count and its state comes from 
   };
   assert.deepEqual(lendingEntryState(overview), { kind: 'change', changeCount: 2 });
 
+  // A ranking with nothing to change has no count to name, so the entry drops to the plain label
+  // rather than telling the reader what the absent control already says (AC-14b).
   assert.deepEqual(
     lendingEntryState({ ...overview, pools: [makePool([member('a', 'A')], { needs_change_count: 0 })] }),
-    { kind: 'keep', changeCount: 0 },
+    { kind: 'plain', changeCount: 0 },
   );
   assert.deepEqual(
     lendingEntryState({ ...overview, pools: [makePool([], { state: 'no_advice', needs_change_count: 0 })] }),
@@ -338,25 +334,6 @@ test('a credential lookup finds its card and its detail projection without a sec
   assert.deepEqual(outside?.unpooled_reason_codes, ['plan_type_unknown']);
 
   assert.equal(lendingDetailFor(null, 'a'), undefined);
-});
-
-test('the page basis is the oldest pool reading, or the overview generation time without one', () => {
-  const overview: LendingOverview = {
-    generated_at_ms: NOW,
-    pools: [
-      makePool([member('a', 'A')], { observed_at_ms: NOW + DAY }),
-      makePool([member('b', 'B')], { observed_at_ms: NOW + 2 * DAY }),
-    ],
-    unpooled_count: 0,
-    unpooled: [],
-  };
-  assert.equal(lendingBasisMS(overview), NOW + DAY);
-
-  const withoutReadings: LendingOverview = {
-    ...overview,
-    pools: [makePool([member('a', 'A')], { observed_at_ms: undefined })],
-  };
-  assert.equal(lendingBasisMS(withoutReadings), NOW);
 });
 
 test('the unpooled groups count each reason once per credential and stay ordered by code', () => {

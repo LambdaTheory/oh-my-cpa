@@ -578,8 +578,14 @@ describe('quota reset labels and the same-pool advice section', () => {
     const section = document.querySelector('[data-lending-view="detail"]') as HTMLElement;
     expect(section).toBeTruthy();
     expect(section.getAttribute('data-lending-detail-state')).toBe('change');
-    expect(section.textContent).toContain('codex-secondary: set to -10');
-    expect(section.textContent).toContain('Advice only, routing unchanged');
+    // The drawer row states the current number and the suggestion; the deleted read-only
+    // sentence stays gone and the distinction from reset advice remains (PRD 4.3 item 8).
+    expect(section.textContent).toContain('codex-secondary');
+    expect(section.textContent).toContain('Set to');
+    expect(section.textContent).toContain('-10');
+    expect(section.textContent).not.toContain('Advice only, routing unchanged');
+    fireEvent.click(section.querySelector('[data-lending-disclosure-toggle="evidence"]') as HTMLElement);
+    expect(section.textContent).toContain('reset-entitlement advice covers expiry');
     expect(section.textContent).toContain('View the whole group on the lending page');
     expect(section.querySelector('[data-lending-evidence-table]')).toBeNull();
     expect(document.querySelector('[data-lending-view="page"]')).toBeNull();
