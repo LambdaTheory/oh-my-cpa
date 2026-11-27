@@ -282,10 +282,15 @@ card was adjusted three times today, and when the cause is `manual_priority_chan
 and the event carries the card, the message names that credential and both the
 number OMC set and the number read back.
 
-A `failed` event splits by outcome. `unknown` or `uncertain` means the current
-number could not be read, so the card sends the operator to the credential detail
-and never claims the write failed; any other code names the credential, the
-definite failure, the automatic retry count and where to fix it. Titles are short
+A `failed` event splits by outcome. `unknown`, `uncertain`, `interrupted` and
+`batch_timeout` mean the current number could not be read; `needs_review` and
+`snapshot_not_recorded` mean at least one card was written but the batch record is
+incomplete. Both send the operator to check the current number and never claim
+the write failed. Only the contract's listed per-card failures (`refused`,
+`readback_mismatch`, `record_failed`, `not_attempted`) name what happened; a code
+the receiver does not recognize stays neutral and asks the operator to check, so
+a new uncertain outcome cannot be reported as "not written". The automatic retry
+count and the console action are on the card either way. Titles are short
 (`托管 · 已调节`, `托管 · 已暂停`, `托管 · 出错`, `托管 · 夜间汇总`), and a
 credential is named by the event's `Name`, the console's primary name.
 

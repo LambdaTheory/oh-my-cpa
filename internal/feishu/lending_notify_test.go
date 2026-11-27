@@ -186,14 +186,24 @@ func TestLendingFailureExplainsTheCardTheRetryAndWhereToGo(t *testing.T) {
 // have landed, so the operator is sent to check the current number instead.
 func TestLendingFailureCopySeparatesUncertainFromDefinite(t *testing.T) {
 	cases := []struct {
-		name      string
-		errorCode string
-		want      string
-		notWant   string
+		name       string
+		errorCode  string
+		want       string
+		notWant    string
+		noCardName bool
 	}{
-		{"definite", "readback_mismatch", "「卡 A」没写进去，读回来还是旧数字；已自动再试 1 次", "没读到现在的数字"},
-		{"unknown", "unknown", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去"},
-		{"uncertain", "uncertain", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去"},
+		{"readback mismatch", "readback_mismatch", "「卡 A」没写进去，读回来还是旧数字；已自动再试 1 次", "没读到现在的数字", false},
+		{"refused", "refused", "「卡 A」没写进去，网关拒绝了写入；已自动再试 1 次", "没读到现在的数字", false},
+		{"record failed", "record_failed", "「卡 A」记录写不进；已自动再试 1 次", "没写进去", false},
+		{"unknown", "unknown", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
+		{"uncertain", "uncertain", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
+		{"interrupted", "interrupted", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
+		{"batch timeout", "batch_timeout", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
+		{"needs review", "needs_review", "这批的记录没存全，请到卡详情核对现在的数字；已自动再试 1 次", "没写进去", true},
+		{"snapshot not recorded", "snapshot_not_recorded", "这批的记录没存全，请到卡详情核对现在的数字；已自动再试 1 次", "没写进去", true},
+		// A code the receiver has not been taught must stay neutral: only the
+		// contract's listed failures may claim the write did not land.
+		{"unrecognized code", "brand_new_code", "「卡 A」没成，请到卡详情核对；已自动再试 1 次", "没写进去", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,6 +223,9 @@ func TestLendingFailureCopySeparatesUncertainFromDefinite(t *testing.T) {
 			text := assertCardContains(t, env.sender.lastCard(), "Codex 出错", tc.want, "去控制台处理")
 			if strings.Contains(text, tc.notWant) {
 				t.Fatalf("card text %q must not contain %q", text, tc.notWant)
+			}
+			if tc.noCardName && strings.Contains(text, "「卡 A」") {
+				t.Fatalf("a batch-wide sentence must not name one card: %q", text)
 			}
 		})
 	}

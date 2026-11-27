@@ -170,9 +170,12 @@ func pauseLines(event lending.NotifyEvent) []string {
 func failureLines(event lending.NotifyEvent) []string {
 	uncertain := isUncertainFailure(event.ErrorCode)
 	var lines []string
-	if len(event.Cards) == 0 {
+	if isIncompleteRecordFailure(event.ErrorCode) {
+		// The record is batch-wide, so the sentence is not attached to one card.
+		lines = append(lines, "这批的记录没存全，请到卡详情核对现在的数字")
+	} else if len(event.Cards) == 0 {
 		if uncertain {
-			lines = append(lines, "没读到现在的数字，请到卡详情核对")
+			lines = append(lines, uncertainFailureText)
 		} else {
 			lines = append(lines, definiteFailureReason(event.ErrorCode))
 		}
@@ -183,7 +186,7 @@ func failureLines(event lending.NotifyEvent) []string {
 				name = "凭证"
 			}
 			if uncertain {
-				lines = append(lines, "「"+name+"」没读到现在的数字，请到卡详情核对")
+				lines = append(lines, "「"+name+"」"+uncertainFailureText)
 			} else {
 				lines = append(lines, "「"+name+"」"+definiteFailureReason(event.ErrorCode))
 			}
@@ -265,32 +268,42 @@ func pauseReason(event lending.NotifyEvent) string {
 // former would be wrong, and the operator would look for the wrong thing.
 func isUncertainFailure(code string) bool {
 	switch code {
-	case "unknown", "uncertain":
+	case "unknown", "uncertain", "interrupted", "batch_timeout":
 		return true
 	}
 	return false
 }
 
+// isIncompleteRecordFailure marks outcomes where at least one card was written
+// but the batch record could not be stored, so the page and the gateway can
+// disagree until the operator checks.
+func isIncompleteRecordFailure(code string) bool {
+	switch code {
+	case "needs_review", "snapshot_not_recorded":
+		return true
+	}
+	return false
+}
+
+const uncertainFailureText = "没读到现在的数字，请到卡详情核对"
+
+// definiteFailureReason only speaks for the contract's per-card failure codes.
+// Anything else returns a neutral sentence: naming a failure the engine did not
+// prove is worse than asking the operator to check.
 func definiteFailureReason(code string) string {
 	switch code {
-	case "cpa_rejected":
+	case "refused":
 		return "没写进去，网关拒绝了写入"
 	case "readback_mismatch":
 		return "没写进去，读回来还是旧数字"
-	case "record_unavailable", "record_failed":
+	case "record_failed":
 		return "记录写不进"
-	case "identity_changed":
-		return "没写进去，这张卡换人了"
-	case "interrupted":
-		return "没写进去，写入被打断"
-	case "refused":
-		return "没写进去，网关不接受这个数"
 	case "not_attempted":
 		return "没轮到就停了"
 	case "applied":
 		return "已生效"
 	default:
-		return "没写进去"
+		return "没成，请到卡详情核对"
 	}
 }
 
