@@ -321,6 +321,19 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
 .fs-b .k { color: var(--muted); font-size: var(--fs-13); }
 .fs-f { padding: var(--sp-8) var(--sp-12); border-top: 1px solid var(--line); display: flex; gap: var(--sp-8); }
 .stack { display: grid; gap: var(--sp-12); }
+/* ===== 决定卡里的小示意：供应商与池、数字范围、时间线 ===== */
+.sup { border: 1px dashed var(--blue); border-radius: var(--r-md); padding: var(--sp-8) var(--sp-12); display: grid; gap: var(--sp-8); background: var(--panel); font-size: var(--fs-13); }
+.sup-h { display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; font-size: var(--fs-14); }
+.sup-p { display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; padding: var(--sp-4) var(--sp-8); border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel-2); }
+.sup .mb { margin-left: auto; }
+.nl { display: flex; gap: var(--sp-4); align-items: center; flex-wrap: wrap; font-size: var(--fs-13); color: var(--muted); }
+.tl { display: block; width: 100%; height: auto; }
+.tl .ax { stroke: var(--line); stroke-width: 2; }
+.tl .ev { fill: var(--orange); } .tl .rd { fill: var(--faint); } .tl .wt { fill: var(--brand); }
+.tl text { font-family: var(--font); font-size: var(--fs-12); fill: var(--muted); }
+.tl text.b { fill: var(--text); font-weight: 600; }
+.tl text.w { fill: var(--brand-text); font-weight: 600; }
+.opt .mini .pl { margin-bottom: var(--sp-8); }
 /*@@CSS-NEXT@@*/
 @media (max-width: 860px) {
   header.top { position: static; }
@@ -497,7 +510,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
         <p class="hint">逐张写，每张写完马上读回来核对。</p>
       </div>
       <div class="sheet-f"><span class="mb dis">写完前不能关</span></div>
-    </div></div><div class="cap"><b>写入中</b>不用盯着，几秒的事</div></div>
+    </div></div><div class="cap"><b>写入中</b>不用盯着；卡多时一张张写，要等一会儿</div></div>
     <div class="cell"><div class="dim"><div class="sheet">
       <div class="sheet-h">写好了 <span class="pill brand">2 张都已核对</span></div>
       <div class="sheet-b">
@@ -588,7 +601,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     </div></div></div><div class="cap"><b>待命</b>拿不准就不动，不会因为读不到数据乱改</div></div>
     <div class="cell"><div class="mock"><div class="mock-body"><div class="pl">
       <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="pause"></div>
-      <div class="mg pause"><span class="st">已暂停</span><span class="meta"><b>原因</b> 卡 B 被手动改成了 5（OMC 上次设的是 0）。OMC 不再动任何一张卡，等点「继续托管」。</span><span class="acts"><span class="mb sm out">继续托管</span><span class="mb sm">退出托管</span></span></div>
+      <div class="mg pause"><span class="st">已暂停</span><span class="meta"><b>原因</b> 卡 B 现在是 5，不是 OMC 上次设的 0（有人改过，或 CPA 重启后回到了旧值）。OMC 不再动任何一张卡，等点「继续托管」。</span><span class="acts"><span class="mb sm out">继续托管</span><span class="mb sm">退出托管</span></span></div>
     </div></div></div><div class="cap"><b>已暂停</b>有人手动改了卡（D4 推荐）</div></div>
     <div class="cell"><div class="mock"><div class="mock-body"><div class="pl">
       <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="err"></div>
@@ -611,7 +624,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     </div></div></div><div class="cap"><b>页面上</b>状态条里点「记录」展开，最近的在上面（示意）</div></div>
     <div class="cell stack">
       <div class="fs"><div class="fs-h">OMC 托管 · codex 已调整</div><div class="fs-b"><span>卡 A　0 → −10</span><span>卡 B　−10 → 0</span><span class="k">原因：卡 B 回满，先后翻了　下次最早 11/27 16:24 之后</span></div><div class="fs-f"><span class="mb sm out">在 OMC 里查看</span></div></div>
-      <div class="fs warn"><div class="fs-h">OMC 托管 · codex 已暂停</div><div class="fs-b"><span>卡 B 被手动改成了 5</span><span class="k">OMC 没有再动任何卡，等确认后继续</span></div><div class="fs-f"><span class="mb sm out">去处理</span></div></div>
+      <div class="fs warn"><div class="fs-h">OMC 托管 · codex 已暂停</div><div class="fs-b"><span>卡 B 现在是 5，不是 OMC 上次设的 0</span><span class="k">OMC 没有再动任何卡，等确认后继续</span></div><div class="fs-f"><span class="mb sm out">去处理</span></div></div>
       <div class="cap"><b>飞书</b>示意：每次调了发一条，暂停和出错一定发（D6 推荐）</div>
     </div>
   </div>
@@ -635,9 +648,9 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     <div class="can"><h4>紧急停止，两道闸</h4>
       <div class="mock" style="margin:0 0 8px"><div class="mock-body" style="padding:8px 12px"><div class="pg-h" style="margin:0"><span class="pg-t" style="font-size:var(--fs-16)">额度拆借建议</span><span class="pl-act"><span class="mb warn sm">全部暂停</span></span></div></div></div>
       <ul><li><b>页头「全部暂停」</b>：有托管时才出现；一点，所有托管立刻暂停，已设的数字不动</li>
-      <li><b>部署设置里的总开关</b>：关掉以后，两个按钮和托管全部停用，页面上打不开</li></ul></div>
+      <li><b>部署设置里的总开关</b>：关掉以后，两个按钮和托管全部停用，页面上打不开（账号自动管理已经是这样做的）</li></ul></div>
   </div></div>
-  <div class="eg"><b class="k">验证</b>先在假的网关上验证。线上第一次点这两个按钮、第一次加入托管，只有老板本人。</div>
+  <div class="eg"><b class="k">验证</b>先在假的网关上验证。上线时功能是关着的，老板本人在设置里打开后，才出现这两个按钮；线上第一次点、第一次加入托管，也只有老板本人。</div>
 </section>
 <section class="scr" id="s10" data-k="s10" data-title="10 · 手机宽度（390）">
   <div class="scr-h"><span class="no">10</span><h2>手机宽度（390）：按钮折到第二行，不横向滚动</h2></div>
@@ -694,6 +707,281 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
       <div class="cap"><b>凭证详情 · 暂停或出错</b>标签变橙色；没托管的供应商，标题旁什么也没有</div>
     </div>
   </div>
+</section>
+<section class="scr q" id="q1" data-k="q1" data-d="D1" data-rec="A" data-nov="1" data-title="D1 · 「按推荐配置」一次管多大">
+  <div class="scr-h"><span class="no q">D1</span><h3>请老板定：「按推荐配置」一次管多大？</h3></div>
+  <p>它会真的往 CPA 写数字。管得越大，点一下动的卡越多，写错的影响也越大。</p>
+  <div class="opts" role="radiogroup" aria-label="D1 按推荐配置一次管多大">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">每个池一个按钮</b><span class="pill brand">推荐</span></div>
+      <p class="do">按钮在池标题行（第 2 屏）。一次只写这个池里要改的卡，确认单只列这个池。</p>
+      <div class="mini"><div class="mock"><div class="mock-body">
+        <div class="pl"><div class="pl-h-s" data-name="codex · Pro 200" data-v="change" data-b1="1"></div></div>
+        <div class="pl"><div class="pl-h-s" data-name="commandcode · GOAT" data-demo="示意" data-v="change" data-b1="1"></div></div>
+      </div></div></div>
+      <div class="res">
+        <div class="res-r"><span>一次动</span><span class="res-c">这个池里要改的卡</span></div>
+        <div class="res-r"><span>确认单</span><span class="res-c">几行，一眼核对</span></div>
+        <div class="res-r"><span>写错了</span><span class="res-c">只影响一个池</span></div>
+      </div>
+      <p class="why"><b>推荐理由：</b>每个池的建议各有各的时间，分开点最好对着看；确认单短，不容易看漏；真写错了，影响也只在一个池。</p>
+      <p class="cost"><b>代价：</b>池多时，要一个池一个池地点。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">整页一个总按钮</b></div>
+      <p class="do">按钮放在页头，一次写所有池里要改的卡；确认单按池分组列出。</p>
+      <div class="mini"><div class="mock"><div class="mock-body">
+        <div class="pg-h" style="margin-bottom:8px"><span class="pg-t" style="font-size:var(--fs-16)">额度拆借建议</span><span class="pl-act"><span class="mb pri">全部按推荐配置</span></span></div>
+        <div class="pl"><div class="pl-h-s" data-name="codex · Pro 200" data-v="change"></div></div>
+        <div class="pl"><div class="pl-h-s" data-name="commandcode · GOAT" data-demo="示意" data-v="change"></div></div>
+      </div></div></div>
+      <div class="res">
+        <div class="res-r"><span>一次动</span><span class="res-c">所有池要改的卡</span></div>
+        <div class="res-r"><span>确认单</span><span class="res-c">按池分组，可能很长</span></div>
+        <div class="res-r"><span>写错了</span><span class="res-c">所有池一起受影响</span></div>
+      </div>
+      <p class="why"><b>好处：</b>点一次就都配好。</p>
+      <p class="cost"><b>代价：</b>一次可能写十几张卡，确认单长，核对容易走眼；写错就是全部一起错。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">两个都有</b></div>
+      <p class="do">每个池一个，页头再放一个总的。</p>
+      <div class="res">
+        <div class="res-r"><span>一次动</span><span class="res-c">看点哪个</span></div>
+        <div class="res-r"><span>页面</span><span class="res-c">多一个按钮</span></div>
+      </div>
+      <p class="why"><b>好处：</b>既能一个池一个池配，也能一次配完。</p>
+      <p class="cost"><b>代价：</b>页面上多一个按钮，和「少一点」的方向相反；两个入口要各讲一遍。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么定……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-rec>按推荐（A）</button><button type="button" data-clear>清除选择</button><span class="state"></span></div>
+</section>
+<section class="scr q" id="q2" data-k="q2" data-d="D2" data-rec="A" data-nov="1" data-title="D2 · 加入托管，按供应商还是按池">
+  <div class="scr-h"><span class="no q">D2</span><h3>请老板定：「加入托管」管的是整个供应商，还是一个池？</h3></div>
+  <p>老板说的是「该供应商的凭证」。一个供应商下可能有好几个套餐池（例：codex 有 Pro 200，也可能有别的套餐，后一个是假设）。</p>
+  <div class="opts" role="radiogroup" aria-label="D2 托管的单位">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">按供应商</b><span class="pill brand">推荐</span></div>
+      <p class="do">一个供应商一个开关，它下面所有的池一起托管、一起退出。</p>
+      <div class="mini"><div class="sup"><div class="sup-h"><b>codex</b><span class="mb out sm">加入托管</span></div><div class="sup-p">Pro 200</div><div class="sup-p">另一个套餐的池（假设）</div></div></div>
+      <div class="res">
+        <div class="res-r"><span>开关</span><span class="res-c">一个供应商一个</span></div>
+        <div class="res-r"><span>管的范围</span><span class="res-c">它下面所有的池</span></div>
+        <div class="res-r"><span>退出</span><span class="res-c">整个供应商一起</span></div>
+      </div>
+      <p class="why"><b>推荐理由：</b>就是老板说的「该供应商的凭证」；同一个供应商的卡，在 CPA 里比的是同一个模型，一起托管，数字才不会打架；开关少。账号自动管理里已有「按供应商」的先例（预热）。</p>
+      <p class="cost"><b>代价：</b>想只托管其中一个池，做不到；只能靠「有人手动改就暂停」兜底。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">按池</b></div>
+      <p class="do">每个套餐池各自加入、各自退出。</p>
+      <div class="mini"><div class="sup"><div class="sup-h"><b>codex</b></div><div class="sup-p">Pro 200<span class="mb out sm">加入托管</span></div><div class="sup-p">另一个套餐的池（假设）<span class="mb out sm">加入托管</span></div></div></div>
+      <div class="res">
+        <div class="res-r"><span>开关</span><span class="res-c">每个池一个</span></div>
+        <div class="res-r"><span>管的范围</span><span class="res-c">只这一个池</span></div>
+        <div class="res-r"><span>退出</span><span class="res-c">一个池一个池退</span></div>
+      </div>
+      <p class="why"><b>好处：</b>控制最细，想让哪个池自动就让哪个。</p>
+      <p class="cost"><b>代价：</b>开关多；同一个供应商里一个池托管、另一个池手动，两边的数字在 CPA 里互相比，OMC 只管自己那个池，先后可能出人意料。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么定……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-rec>按推荐（A）</button><button type="button" data-clear>清除选择</button><span class="state"></span></div>
+</section>
+<section class="scr q" id="q3" data-k="q3" data-d="D3" data-rec="B" data-nov="1" data-title="D3 · 什么时候自动调">
+  <div class="scr-h"><span class="no q">D3</span><h3>请老板定：托管之后，OMC 什么时候动手？</h3></div>
+  <p>先后只在有卡回满时才翻（两张卡的例子，4 天内 2 次）。额度读数默认约半小时更新一次，所以下面都按「半小时」来画（示意）。</p>
+  <div class="opts" role="radiogroup" aria-label="D3 什么时候自动调">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">读数一变就调</b></div>
+      <p class="do">额度一刷新，建议和现在不同，立刻写。</p>
+      <div class="mini"><svg class="tl" viewBox="0 0 270 84" role="img" aria-label="时间线：卡 B 回满后，新读数一到就调"><line class="ax" x1="8" y1="50" x2="262" y2="50"/><circle class="ev" cx="36" cy="50" r="6"/><text class="b" x="36" y="28" text-anchor="middle">卡 B 回满</text><rect class="wt" x="76" y="41" width="18" height="18" rx="3"/><text class="w" x="85" y="55" text-anchor="middle">调</text><text x="85" y="76" text-anchor="middle">新读数</text></svg></div>
+      <div class="res">
+        <div class="res-r"><span>回满后</span><span class="res-c">新读数一到就调</span></div>
+        <div class="res-r"><span>读数异常</span><span class="res-c">会跟着写</span></div>
+        <div class="res-r"><span>次数</span><span class="res-c">最多</span></div>
+      </div>
+      <p class="why"><b>好处：</b>最及时。</p>
+      <p class="cost"><b>代价：</b>一次读数不准，就会写到真实网关；调节次数最多。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">变了先确认一次，再调</b><span class="pill brand">推荐</span></div>
+      <p class="do">建议变了，等下一次读数仍是这个结果才写；同一个池两次调节至少隔 30 分钟（示意）。</p>
+      <div class="mini"><svg class="tl" viewBox="0 0 270 84" role="img" aria-label="时间线：卡 B 回满后，第二次读数仍是这个结果才调"><line class="ax" x1="8" y1="50" x2="262" y2="50"/><circle class="ev" cx="36" cy="50" r="6"/><text class="b" x="36" y="28" text-anchor="middle">卡 B 回满</text><circle class="rd" cx="85" cy="50" r="5"/><text x="85" y="76" text-anchor="middle">新读数</text><rect class="wt" x="141" y="41" width="18" height="18" rx="3"/><text class="w" x="150" y="55" text-anchor="middle">调</text><text x="170" y="76" text-anchor="middle">再读一次，没变才调</text></svg></div>
+      <div class="res">
+        <div class="res-r"><span>回满后</span><span class="res-c">约一小时内调</span></div>
+        <div class="res-r"><span>读数异常</span><span class="res-c">不会写</span></div>
+        <div class="res-r"><span>次数</span><span class="res-c">少</span></div>
+      </div>
+      <p class="why"><b>推荐理由：</b>先后只在有卡回满时才会翻，晚半小时没有损失；单次读数异常不会被误写到真实网关。</p>
+      <p class="cost"><b>代价：</b>比 A 晚一个读数周期（约半小时）才生效。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">每天固定时间调一次</b></div>
+      <p class="do">比如每天 03:00，按当时的建议调一次。</p>
+      <div class="mini"><svg class="tl" viewBox="0 0 270 84" role="img" aria-label="时间线：卡 B 回满后，要等到次日 03:00 才调"><line class="ax" x1="8" y1="50" x2="262" y2="50"/><circle class="ev" cx="36" cy="50" r="6"/><text class="b" x="36" y="28" text-anchor="middle">卡 B 回满</text><circle class="rd" cx="85" cy="50" r="5"/><text x="85" y="76" text-anchor="middle">新读数</text><rect class="wt" x="227" y="41" width="18" height="18" rx="3"/><text class="w" x="236" y="55" text-anchor="middle">调</text><text x="232" y="76" text-anchor="middle">次日 03:00</text></svg></div>
+      <div class="res">
+        <div class="res-r"><span>回满后</span><span class="res-c">最长等一天</span></div>
+        <div class="res-r"><span>读数异常</span><span class="res-c">只看当时的</span></div>
+        <div class="res-r"><span>次数</span><span class="res-c">最少</span></div>
+      </div>
+      <p class="why"><b>好处：</b>最省心，调得最少。</p>
+      <p class="cost"><b>代价：</b>卡回满以后，先后要等到第二天才翻，这段时间刚回满的卡还被省着，另一张卡的额度会多用掉一些。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么定……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-rec>按推荐（B）</button><button type="button" data-clear>清除选择</button><span class="state"></span></div>
+</section>
+<section class="scr q" id="q4" data-k="q4" data-d="D4" data-rec="A" data-nov="1" data-title="D4 · 手动改了某张卡以后">
+  <div class="scr-h"><span class="no q">D4</span><h3>请老板定：托管中，有人手动改了某张卡的数字，怎么办？</h3></div>
+  <p>OMC 记得自己上次把每张卡设成几；发现某张卡现在的数字不是那个，就知道有人动过它（也可能是 CPA 重启后回到了旧值）。</p>
+  <div class="opts" role="radiogroup" aria-label="D4 手动改了之后">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">整个暂停，等点「继续」</b><span class="pill brand">推荐</span></div>
+      <p class="do">发现被改过，这个供应商的托管就暂停；点「继续托管」后，从现在的数字重新算。</p>
+      <div class="mini"><div class="mg pause" style="margin:0"><span class="st">已暂停</span><span class="meta">卡 B 现在是 5，不是 OMC 上次设的 0</span></div></div>
+      <div class="res">
+        <div class="res-r"><span>其余的卡</span><span class="res-c">一起停</span></div>
+        <div class="res-r"><span>改过的数</span><span class="res-c">原样保留</span></div>
+        <div class="res-r"><span>要做什么</span><span class="res-c">点「继续托管」</span></div>
+      </div>
+      <p class="why"><b>推荐理由：</b>有人手动改，说明在接手；暂停最稳，不会和人「拉锯」，也不会在被改乱的数字上继续调。</p>
+      <p class="cost"><b>代价：</b>改一张卡，其他卡也跟着停；要记得点继续（页面和飞书会提醒）。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">只放过被改的那张</b></div>
+      <p class="do">被改的卡标「手动」，OMC 不再动它；其余的卡照常调。</p>
+      <div class="mini"><div class="mg ok" style="margin:0"><span class="st">托管中</span><span class="meta">卡 B 是手动设的，OMC 不动它；其余照常</span></div></div>
+      <div class="res">
+        <div class="res-r"><span>其余的卡</span><span class="res-c">照常调</span></div>
+        <div class="res-r"><span>改过的数</span><span class="res-c">保留，不再参与</span></div>
+        <div class="res-r"><span>要做什么</span><span class="res-c">不用管</span></div>
+      </div>
+      <p class="why"><b>好处：</b>不影响别的卡，不用点继续。</p>
+      <p class="cost"><b>代价：</b>被放过的卡数字可能和先后矛盾（比如手动设得很大），其余的卡按不按它算，规则复杂，容易出现意想不到的先后。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">不管，下次建议变了又改回去</b></div>
+      <p class="do">OMC 始终以推荐为准，手动改的数字会被覆盖。</p>
+      <div class="mini"><div class="lg" style="font-size:var(--fs-13)"><div><span class="t">11/25 12:10</span><span class="w">自动</span><span class="wh">卡 B 5 → 0（改回推荐）</span></div></div></div>
+      <div class="res">
+        <div class="res-r"><span>其余的卡</span><span class="res-c">照常调</span></div>
+        <div class="res-r"><span>改过的数</span><span class="res-c">被改回去</span></div>
+        <div class="res-r"><span>要做什么</span><span class="res-c">不用管</span></div>
+      </div>
+      <p class="why"><b>好处：</b>最省事，不会停。</p>
+      <p class="cost"><b>代价：</b>手动改的数字会被悄悄覆盖，容易觉得「被抢了」。不推荐。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么定……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-rec>按推荐（A）</button><button type="button" data-clear>清除选择</button><span class="state"></span></div>
+</section>
+<section class="scr q" id="q5" data-k="q5" data-d="D5" data-rec="A" data-nov="1" data-title="D5 · 保护线：调节的上限，和出错怎么停">
+  <div class="scr-h"><span class="no q">D5</span><h3>请老板定：保护线放多严？（调节的上限，和出错怎么停）</h3></div>
+  <p>数字本来就只在推荐范围里动。这里再加两道线：一天最多调几次，和出了错怎么办。具体的数是示意，开发时按实测定。</p>
+  <div class="opts" role="radiogroup" aria-label="D5 保护线">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">标准</b><span class="pill brand">推荐</span></div>
+      <p class="do">出错先自己再试 1 次，还不行就暂停并通知。</p>
+      <div class="mini"><div class="nl"><span class="cc">−20</span><span class="cc">−10</span><span class="cc in">0</span><span>最高不超过这一组现在最大的数字</span></div></div>
+      <div class="res">
+        <div class="res-r"><span>数字</span><span class="res-c">只在推荐范围里，每档差 10</span></div>
+        <div class="res-r"><span>次数</span><span class="res-c">同一池两次至少隔 30 分钟；每张卡每天最多 4 次</span></div>
+        <div class="res-r"><span>出错</span><span class="res-c">再试 1 次；不行就暂停并通知</span></div>
+      </div>
+      <p class="why"><b>推荐理由：</b>网络抖一下不会就停；真出了问题，会自己停住，不会一直往网关写。</p>
+      <p class="cost"><b>代价：</b>偶尔因为一次抖动停下来，要老板点继续。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">更严</b></div>
+      <p class="do">一出错就暂停，不重试；每张卡每天最多调 2 次。</p>
+      <div class="mini"><div class="nl"><span class="cc">−20</span><span class="cc">−10</span><span class="cc in">0</span><span>范围同 A</span></div></div>
+      <div class="res">
+        <div class="res-r"><span>数字</span><span class="res-c">同 A</span></div>
+        <div class="res-r"><span>次数</span><span class="res-c">每张卡每天最多 2 次</span></div>
+        <div class="res-r"><span>出错</span><span class="res-c">立刻暂停并通知</span></div>
+      </div>
+      <p class="why"><b>好处：</b>最保守，什么都先停下来看。</p>
+      <p class="cost"><b>代价：</b>更容易停，要常点继续；池里卡多时，2 次可能不够用。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">更松</b></div>
+      <p class="do">不限次数；出错只记录，不暂停。</p>
+      <div class="mini"><div class="nl"><span class="cc">−20</span><span class="cc">−10</span><span class="cc in">0</span><span>范围同 A</span></div></div>
+      <div class="res">
+        <div class="res-r"><span>数字</span><span class="res-c">同 A</span></div>
+        <div class="res-r"><span>次数</span><span class="res-c">不限</span></div>
+        <div class="res-r"><span>出错</span><span class="res-c">只记录，接着调</span></div>
+      </div>
+      <p class="why"><b>好处：</b>不打扰，不会停。</p>
+      <p class="cost"><b>代价：</b>真出了问题（连不上 CPA、写不进去）它也不停，一直试一直失败，可能很久才发现。不推荐。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么定……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-rec>按推荐（A）</button><button type="button" data-clear>清除选择</button><span class="state"></span></div>
+</section>
+<section class="scr q" id="q6" data-k="q6" data-d="D6" data-rec="A" data-nov="1" data-title="D6 · 留痕与通知">
+  <div class="scr-h"><span class="no q">D6</span><h3>请老板定：OMC 调了东西，怎么让老板知道？</h3></div>
+  <p>每次调节页面上都有记录（第 8 屏）。要不要再推一条飞书？沿用飞书现有的免打扰时段，免打扰期间的先攒着，早上再发。</p>
+  <div class="opts" role="radiogroup" aria-label="D6 留痕与通知">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">每次调了发一条，暂停和出错也发</b><span class="pill brand">推荐</span></div>
+      <p class="do">页面留记录；飞书每次调节合成一条消息；暂停、出错一定发。</p>
+      <div class="mini"><div class="fs"><div class="fs-h">OMC 托管 · codex 已调整</div><div class="fs-b"><span>卡 A　0 → −10　卡 B　−10 → 0</span></div></div></div>
+      <div class="res">
+        <div class="res-r"><span>页面</span><span class="res-c">每次都有记录</span></div>
+        <div class="res-r"><span>飞书</span><span class="res-c">调了发、暂停发、出错发</span></div>
+        <div class="res-r"><span>条数</span><span class="res-c">两张卡的例子，4 天约 2 条（示意）</span></div>
+      </div>
+      <p class="why"><b>推荐理由：</b>第一次让 OMC 自己动真实网关，每次都让老板知道，出事第一时间看见；嫌烦了，随时改成 B。</p>
+      <p class="cost"><b>代价：</b>消息偏多；卡多时每次调节仍合成一条，不是一张卡一条。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">只在暂停或出错时发</b></div>
+      <p class="do">页面留记录；飞书只在出问题时发。</p>
+      <div class="mini"><div class="fs warn"><div class="fs-h">OMC 托管 · codex 已暂停</div><div class="fs-b"><span>卡 B 现在是 5，不是 OMC 上次设的 0</span></div></div></div>
+      <div class="res">
+        <div class="res-r"><span>页面</span><span class="res-c">每次都有记录</span></div>
+        <div class="res-r"><span>飞书</span><span class="res-c">只有暂停、出错</span></div>
+        <div class="res-r"><span>条数</span><span class="res-c">平时没有</span></div>
+      </div>
+      <p class="why"><b>好处：</b>安静，只有出问题才打扰。</p>
+      <p class="cost"><b>代价：</b>平时它调了什么，要自己点开记录才知道，容易忘了它在动。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">只在页面留记录，不发飞书</b></div>
+      <p class="do">所有事都只在页面上看。</p>
+      <div class="mini"><div class="lg" style="font-size:var(--fs-13)"><div><span class="t">11/25 11:40</span><span class="w">自动</span><span class="wh">卡 A 0 → −10；卡 B −10 → 0</span></div></div></div>
+      <div class="res">
+        <div class="res-r"><span>页面</span><span class="res-c">每次都有记录</span></div>
+        <div class="res-r"><span>飞书</span><span class="res-c">不发</span></div>
+        <div class="res-r"><span>条数</span><span class="res-c">0</span></div>
+      </div>
+      <p class="why"><b>好处：</b>不打扰。</p>
+      <p class="cost"><b>代价：</b>暂停、出错也没人告诉老板，要自己打开页面才发现；托管最怕「它停了没人知道」。不推荐。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么定……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-rec>按推荐（A）</button><button type="button" data-clear>清除选择</button><span class="state"></span></div>
 </section>
 <!--@@BODY-NEXT@@-->
   </main>
