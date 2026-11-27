@@ -3,6 +3,7 @@ import { createWarmupFixture } from '../warmup-fixture.mjs';
 import { fulfillFixture } from '../browser-guard.mjs';
 import { settleLayout, until } from '../harness.mjs';
 import { probeLending } from '../lending-fixtures.mjs';
+import { createLendingWriteProbe } from '../lending-write-probe-fixtures.mjs';
 
 const KNOWN_COOLDOWN_REASON = JSON.stringify({ error: { code: 'credential_quota', message: 'Fixture quota exhausted' } });
 
@@ -1558,6 +1559,7 @@ export async function quotaLending({ base, page, context, check }) {
 async function verifyLendingStates({ base, page, context, check }) {
   const shared = oauthManagementFixtures;
   const clock = { state: 'base', mode: 'lending' };
+  const writeProbe = createLendingWriteProbe({ state: 'hold' });
   const quotaHandler = async (route) => {
     if (clock.mode === 'error') {
       await route.fulfill({ status: 502, json: { error: 'quota read failed' } });
@@ -1572,6 +1574,7 @@ async function verifyLendingStates({ base, page, context, check }) {
       total: shared.quota.length,
     };
     if (clock.mode === 'lending') body.lending = probeLending(clock.state);
+    if (clock.mode === 'write') body.lending = writeProbe.lending();
     if (clock.mode === 'null') body.lending = null;
     await route.fulfill({ json: body });
   };
@@ -1587,6 +1590,7 @@ async function verifyLendingStates({ base, page, context, check }) {
     if (request.method() === 'GET' && new URL(request.url()).pathname.endsWith('/management/quota')) quotaRequests += 1;
   };
   const setState = (state) => { clock.state = state; clock.mode = 'lending'; };
+  const useWrite = (state) => { writeProbe.reset(state); clock.mode = 'write'; };
   const gotoOAuth = async () => {
     await page.goto(`${base}/oauth-management`, { waitUntil: 'domcontentloaded' });
     await page.locator('.terminal-page-head').first().waitFor({ timeout: 20000 });
@@ -1619,6 +1623,18 @@ async function verifyLendingStates({ base, page, context, check }) {
 
   await page.addInitScript(() => window.localStorage.setItem('omc-lang', 'zh'));
   await context.route('**/management/quota', quotaHandler);
+  await context.route('**/management/quota/lending/apply', async (route) => {
+    const body = JSON.parse(route.request().postData() ?? '{}');
+    const result = await writeProbe.apply(body);
+    if (result.status) await fulfillFixture(route, { status: result.status, json: result.json });
+    else await route.fulfill({ json: result });
+  });
+  await context.route('**/management/quota/lending/batches/*/revert', async (route) => {
+    const batchId = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2));
+    const result = route.request().method() === 'GET' ? writeProbe.preview(batchId) : writeProbe.revert(batchId);
+    if (result.status) await fulfillFixture(route, { status: result.status, json: result.json });
+    else await route.fulfill({ json: result });
+  });
   page.on('request', onRequest);
   page.on('request', countQuota);
   try {
@@ -1638,12 +1654,12 @@ async function verifyLendingStates({ base, page, context, check }) {
     setState('keep');
     await gotoOAuth();
     const keep = await entryState();
-    check('nothing to change shows the no-change copy', keep.kind === 'keep' && keep.text === '额度拆借 · 都不用改', JSON.stringify(keep));
+    check('nothing to change drops to the plain entry', keep.kind === 'plain' && keep.text === '额度拆借', JSON.stringify(keep));
 
     setState('balanced');
     await gotoOAuth();
     const balanced = await entryState();
-    check('a close ranking still reads as no change', balanced.kind === 'keep' && balanced.text === '额度拆借 · 都不用改', JSON.stringify(balanced));
+    check('a close ranking reads as the plain entry too', balanced.kind === 'plain' && balanced.text === '额度拆借', JSON.stringify(balanced));
 
     for (const [state, label] of [['single', 'no pool'], ['empty', 'empty overview']]) {
       setState(state);
@@ -1667,10 +1683,12 @@ async function verifyLendingStates({ base, page, context, check }) {
     setState('base');
     await gotoLending();
     check('base: one advised pool', (await page.locator('[data-lending-pool]').count()) === 1 && (await poolState()) === 'advised');
-    check('base: the header says one card needs a change', (await page.locator('[data-lending-pool-verdict]').innerText()).includes('1 张要改'));
+    check('base: the pool title row carries no verdict tag', (await page.locator('[data-lending-pool-verdict]').count()) === 0);
     check('base: one row per card carries its own verdict', (await action('auth-01')) === 'keep' && (await action('auth-02')) === 'change');
     check('base: the current and suggested numbers are both printed', (await suggested('auth-01')) === '0' && (await suggested('auth-02')) === '-10');
-    check('base: the sentence names the change and the card to leave alone', /credential-02/.test(await sentence()) && /-10/.test(await sentence()) && /credential-01/.test(await sentence()));
+    check('base: the sentence names only the card to change', /credential-02/.test(await sentence()) && /-10/.test(await sentence()) && !/credential-01/.test(await sentence()));
+    check('base: an advisory payload without write_enabled offers no write control',
+      (await page.locator('[data-lending-apply]').count()) === 0 && (await page.locator('[data-lending-revert-bar]').count()) === 0);
     check('base: only the changed card offers the way to the field', (await goLink('auth-02').count()) === 1 && (await goLink('auth-01').count()) === 0);
     const goHref = (await goLink('auth-02').getAttribute('href')) || '';
     check('base: the way to the field names the credential and carries no number', goHref.includes('/oauth-management?open=auth-02') && !goHref.includes('-10'), goHref);
@@ -1702,16 +1720,17 @@ async function verifyLendingStates({ base, page, context, check }) {
     // --- Nothing to change, and a ranking too close to act on.
     setState('keep');
     await gotoLending();
-    check('keep: the pool verdict says no change', (await page.locator('[data-lending-pool-verdict]').innerText()).trim() === '不用改');
-    check('keep: the sentence agrees', (await sentence()).includes('现在的设置已经合适，不用改'));
+    check('keep: nothing to change leaves no verdict and no sentence',
+      (await page.locator('[data-lending-pool-verdict]').count()) === 0 && (await page.locator('[data-lending-sentence]').count()) === 0);
     check('keep: no card offers the way to the field', (await page.locator('[data-lending-go]').count()) === 0);
     await page.screenshot({ path: 'tmp/lending-proof/state-keep.png' });
 
     setState('balanced');
     await gotoLending();
-    check('balanced: the sentence calls them about the same', (await sentence()).includes('两张差不多，不用改'));
+    check('balanced: a close ranking leaves no sentence', (await page.locator('[data-lending-sentence]').count()) === 0);
     await openDisclosure('evidence');
     check('balanced: the basis gives both cards the same position and marks the tie', (await evidenceText()).includes('第 1，并列'), await evidenceText());
+    check('balanced: the one-day rule lives in the basis', (await page.locator('[data-lending-disclosure-body="evidence"]').innerText()).includes('差不到 1 天'));
     await page.screenshot({ path: 'tmp/lending-proof/state-balanced.png' });
 
     // --- Held cards and a pool with no ranking.
@@ -1721,14 +1740,18 @@ async function verifyLendingStates({ base, page, context, check }) {
     check('hold: held rows stay hidden until asked for', (await page.locator('[data-lending-disclosure-body="hold"]').count()) === 0);
     await openDisclosure('hold');
     const heldRow = page.locator('[data-lending-hold-card="auth-03"]');
-    check('hold: opening lists the card with its short reason', (await heldRow.innerText()).includes('已用完') && (await heldRow.innerText()).includes('不动'));
+    check('hold: opening lists the card with its short reason and no "not moved" tag',
+      (await heldRow.innerText()).includes('已用完') && !(await heldRow.innerText()).includes('不动'));
     check('hold: a held card has no suggested number', (await cardRow('auth-03').count()) === 0);
     await page.screenshot({ path: 'tmp/lending-proof/state-hold.png' });
 
     setState('noAdvice');
     await gotoLending();
     const noAdvice = page.locator('[data-lending-state="no_advice"]');
-    check('no-advice: the whole pool collapses to one line', (await noAdvice.innerText()).includes('暂无建议') && (await noAdvice.innerText()).includes('2 张都不动'));
+    check('no-advice: the whole pool collapses to one line and its reason counts add up to two',
+      (await noAdvice.innerText()).includes('暂无建议')
+        && /已用完\s*1/.test(await noAdvice.innerText())
+        && /读取失败\s*1/.test(await noAdvice.innerText()));
     check('no-advice: no ranking means no basis to open', (await page.locator('[data-lending-disclosure="evidence"]').count()) === 0);
     await openDisclosure('no-advice');
     check('no-advice: opening lists both held cards', (await page.locator('[data-lending-hold-card]').count()) === 2);
@@ -1766,7 +1789,7 @@ async function verifyLendingStates({ base, page, context, check }) {
     check('outside: opening lists one row per card', (await outsideRows.count()) === 2);
     const firstOutside = await outsideRows.nth(0).innerText();
     const secondOutside = await outsideRows.nth(1).innerText();
-    check('outside: a pooled card names its pool and current number', firstOutside.includes('codex · Team 300') && firstOutside.includes('现在是 0（默认）'), firstOutside);
+    check('outside: a pooled card names its pool and current number without the default note', firstOutside.includes('codex · Team 300') && firstOutside.includes('现在是 0') && !firstOutside.includes('默认'), firstOutside);
     check('outside: a card in no pool names its provider and an unreadable number', secondOutside.includes('claude') && secondOutside.includes('现在是 读不到'), secondOutside);
     await openDisclosure('evidence');
     const outsideEvidence = await page.locator('[data-lending-disclosure-body="evidence"]').innerText();
@@ -1818,10 +1841,12 @@ async function verifyLendingStates({ base, page, context, check }) {
 
     setState('derived');
     await gotoLending();
-    check('derived: a close ranking marks the estimate and still says no change', (await poolState()) === 'advised'
+    check('derived: a close ranking marks the estimate and shows no sentence', (await poolState()) === 'advised'
       && (await page.locator('[data-lending-reference]').count()) === 1
-      && (await sentence()).includes('差不多'));
+      && (await page.locator('[data-lending-sentence]').count()) === 0);
     check('derived: reset instants carry a tilde', (await cardRow('auth-01').innerText()).includes('~'));
+    await openDisclosure('evidence');
+    check('derived: the one-day rule is stated in the basis', (await page.locator('[data-lending-disclosure-body="evidence"]').innerText()).includes('差不到 1 天'));
 
     setState('missingVsZero');
     await gotoLending();
@@ -1899,17 +1924,6 @@ async function verifyLendingStates({ base, page, context, check }) {
       check(`phone ${width}: the cards share one column`, geometry.cards.length >= 2 && new Set(geometry.cards).size === 1, JSON.stringify(geometry.cards));
       await page.screenshot({ path: `tmp/lending-proof/state-base-${width}.png` });
     }
-    const phoneTag = await page.locator('[data-lending-read-only="true"]').first().evaluate((node) => {
-      const box = node.getBoundingClientRect();
-      const style = getComputedStyle(node);
-      return {
-        width: box.width,
-        height: box.height,
-        visible: style.display !== 'none' && style.visibility !== 'hidden' && box.width > 0 && box.height > 0,
-        fontSize: Number.parseFloat(style.fontSize),
-      };
-    });
-    check('phone 390: the read-only tag stays visible when the page title is hidden', phoneTag.visible === true && phoneTag.fontSize >= 13, JSON.stringify(phoneTag));
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoOAuth();
     check('phone: the OAuth entry remains visible and inline', await page.locator('[data-lending-entry]').isVisible()
@@ -1925,14 +1939,17 @@ async function verifyLendingStates({ base, page, context, check }) {
     await detail.waitFor({ timeout: 20000 });
     check('detail: the drawer answers this card without drawing the pool', (await detail.getAttribute('data-lending-detail-state')) === 'keep'
       && (await detail.locator('[data-lending-pool]').count()) === 0
-      && (await detail.innerText()).includes('credential-01：建议设成 0，不用改'));
+      && !(await detail.innerText()).includes('建议设成 0，不用改'));
+    check('detail: the card row keeps the numbers and offers no field link',
+      (await detail.locator('[data-lending-card="auth-01"] [data-lending-suggested]').count()) === 1
+        && (await detail.locator('[data-lending-go]').count()) === 0);
     const detailLink = detail.locator('[data-lending-detail-link]');
     check('detail: the whole-group link points at the mounted page', ((await detailLink.getAttribute('href')) || '').endsWith('/quota-lending') && (await detailLink.innerText()).includes('在额度拆借页查看整组'));
-    check('detail: the panel keeps the read-only tag', (await drawer.innerText()).includes('只提示，不改路由'));
+    check('detail: the old read-only tag is gone from the drawer', !(await drawer.innerText()).includes('只提示，不改路由'));
     await detail.locator('[data-lending-disclosure-toggle="evidence"]').click();
     const detailEvidence = await detail.locator('[data-lending-disclosure-body="evidence"]').innerText();
-    check('detail: the basis omits the page-level read-only sentence',
-      !/(不改 CPA 里任何设置|nothing in CPA is changed)/i.test(detailEvidence), detailEvidence);
+    check('detail: the basis omits the page-level boundary sentence',
+      !/(只会改凭证的优先级|changes only one number)/i.test(detailEvidence), detailEvidence);
     check('detail: the basis keeps the difference from reset advice',
       /(自然重置前的用法|natural reset)/i.test(detailEvidence), detailEvidence);
     await page.screenshot({ path: 'tmp/lending-proof/detail-card.png' });
@@ -1974,7 +1991,8 @@ async function verifyLendingStates({ base, page, context, check }) {
     const inDrawerDetail = openDrawer.locator('[data-lending-view="detail"]');
     await inDrawerDetail.waitFor({ timeout: 20000 });
     check('set-it: the changed card is the one named in the drawer', (await inDrawerDetail.getAttribute('data-lending-detail-state')) === 'change'
-      && (await inDrawerDetail.innerText()).includes('credential-02：建议设成 -10'));
+      && (await inDrawerDetail.locator('[data-lending-card="auth-02"] [data-lending-suggested]').getAttribute('data-lending-suggested')) === '-10'
+      && (await inDrawerDetail.locator('[data-lending-go]').count()) === 1);
     await inDrawerDetail.locator('[data-lending-go="detail"]').click();
     await page.waitForFunction(() => {
       const tab = [...document.querySelectorAll('[role="tab"]')].find((node) => (node.textContent || '').includes('配置'));
@@ -1986,32 +2004,18 @@ async function verifyLendingStates({ base, page, context, check }) {
     // trailing-slash nav key and the two empty states that must not read the same.
     setState('base');
     await gotoLending();
-    const tagInfo = await page.evaluate(() => {
+    const headerInfo = await page.evaluate(() => {
       const head = document.querySelector('.terminal-page-head');
-      const host = document.querySelector('[data-lending-view="page"]');
       if (!head) return { found: false };
-      const tag = [...head.querySelectorAll('*')].find((node) => node.children.length === 0 && (node.textContent || '').trim() === '只提示，不改路由');
-      const title = head.querySelector('.terminal-title');
-      const subtitle = head.querySelector('.terminal-subtitle');
-      if (!tag || !title) return { found: false };
-      const tagBox = tag.getBoundingClientRect();
-      const titleBox = title.getBoundingClientRect();
-      const subtitleBox = subtitle ? subtitle.getBoundingClientRect() : null;
       return {
         found: true,
-        inHeader: head.contains(tag),
-        sameHeading: tag.parentElement === title.parentElement,
-        sameRow: tagBox.top >= titleBox.top - 1 && tagBox.bottom <= titleBox.bottom + 1,
-        besideTitle: tagBox.left >= titleBox.right - 1,
-        onPage: host ? host.contains(tag) : false,
-        subtitleBelow: subtitleBox ? subtitleBox.top >= titleBox.bottom - 1 : false,
-        tagFont: Number.parseFloat(getComputedStyle(tag).fontSize),
+        title: (head.querySelector('.terminal-title')?.textContent ?? '').trim(),
+        hasSubtitle: head.querySelector('.terminal-subtitle') !== null,
+        hasReadOnlyTag: (head.textContent ?? '').includes('只提示，不改路由'),
       };
     });
-    check('header: the read-only tag is in the title row', tagInfo.found === true && tagInfo.inHeader === true && tagInfo.sameHeading === true && tagInfo.sameRow === true && tagInfo.besideTitle === true, JSON.stringify(tagInfo));
-    check('header: the basis follows the title row', tagInfo.subtitleBelow === true, JSON.stringify(tagInfo));
-    check('header: the read-only tag leaves the page body', tagInfo.onPage === false, JSON.stringify(tagInfo));
-    check('header: the tag reads at least 13px', tagInfo.tagFont >= 13, JSON.stringify(tagInfo));
+    check('header: the title is the only heading', headerInfo.found === true && headerInfo.title === '额度拆借建议' && headerInfo.hasSubtitle === false, JSON.stringify(headerInfo));
+    check('header: the old read-only tag is gone', headerInfo.hasReadOnlyTag === false, JSON.stringify(headerInfo));
 
     const readDisclosure = () => page.evaluate(() => {
       const read = (selector) => {
@@ -2045,9 +2049,10 @@ async function verifyLendingStates({ base, page, context, check }) {
     await page.locator('[data-lending-view="page"]').waitFor();
     const englishText = await poolText();
     const englishHeader = await page.locator('.terminal-page-head').innerText();
-    check('English: the page, the verdict and the read-only note are translated', englishHeader.includes('Quota lending advice')
-      && englishText.includes('Set credential-02 to -10') && englishText.includes('No change')
-      && englishHeader.includes('Advice only, routing unchanged'), `${englishHeader} :: ${englishText.slice(0, 300)}`);
+    check('English: the page and its one sentence are translated, without the old verdict', englishHeader.includes('Quota lending advice')
+      && englishText.includes('Set credential-02 to -10')
+      && !englishText.includes('No change')
+      && !englishHeader.includes('Advice only'), `${englishHeader} :: ${englishText.slice(0, 300)}`);
     await page.screenshot({ path: 'tmp/lending-proof/state-base-en.png' });
     setState('twoPools');
     await gotoOAuth();
@@ -2167,7 +2172,8 @@ async function verifyLendingStates({ base, page, context, check }) {
       await page.evaluate((value) => window.localStorage.setItem('omc-theme', value), theme);
       const runs = [];
       for (const state of states) {
-        setState(state);
+        if (state.endsWith('+write')) useWrite(state.slice(0, -'+write'.length));
+        else setState(state);
         await gotoLending();
         await page.waitForFunction((mode) => document.documentElement.getAttribute('data-theme-mode') === mode, theme === 'omc-light' ? 'light' : 'dark');
         await openFolds();
@@ -2182,7 +2188,9 @@ async function verifyLendingStates({ base, page, context, check }) {
       minContrast: Math.min(...runs.map((run) => run.minContrast ?? Infinity)),
       failures: runs.flatMap((run) => (run.failures || []).map((failure) => ({ state: run.state, ...failure }))),
     });
-    const typeStates = ['base', 'hold', 'outside', 'noAdvice', 'cannotEdit'];
+    // `base+write` measures the apply control on a write-enabled payload, so its size and
+    // contrast are held to the same floor as the advice itself (AC-49).
+    const typeStates = ['base', 'base+write', 'hold', 'outside', 'noAdvice', 'cannotEdit'];
     const lightType = summarizeType(await measureTheme('omc-light', typeStates));
     const darkType = summarizeType(await measureTheme('omc-dark', typeStates));
     await page.evaluate(() => window.localStorage.setItem('omc-theme', 'omc-light'));
@@ -2207,22 +2215,124 @@ async function verifyLendingStates({ base, page, context, check }) {
     check('clock: the countdown advances on the page clock', clockAfter !== clockBefore, 'the countdown stayed at one reading');
     check('clock: no extra quota request during the tick', quotaRequests === requestsBefore, `${requestsBefore} -> ${quotaRequests}`);
 
-    // --- Read-only: no apply/write/route/entitlement control and no write request.
-    setState('base');
+    // --- AC-30..AC-37: the control, the sheet, the wait, the result and the undo.
+    useWrite('hold');
+    writeProbe.setManagedState('running');
     await gotoLending();
-    const controls = await page.locator('[data-lending-view="page"] button').evaluateAll((nodes) => nodes.map((node) => (node.textContent || '').trim()));
-    check('read-only: no apply, save, switch or consume control', controls.every((text) => !/apply|save|switch|consume|应用|保存|切换|消耗/i.test(text)), controls.join(' | '));
-    check('read-only: no editable field in the advice', (await page.locator('[data-lending-view="page"] input, [data-lending-view="page"] textarea, [data-lending-view="page"] select').count()) === 0);
-    check('read-only: the full boundary note stays inside the basis', !/(不改 CPA 里任何设置|nothing in CPA is changed)/i.test(await poolText()));
-    await openDisclosure('evidence');
-    check(
-      'read-only: the basis names the boundary',
-      /(不改 CPA 里任何设置|nothing in CPA is changed)/i.test(await page.locator('[data-lending-disclosure-body="evidence"]').innerText()),
-    );
-    check('read-only: no quota, lending or credential-field write was issued', writes.length === 0, writes.join(' | '));
+    check('write: a managed pool hides the apply control',
+      (await page.locator('[data-lending-apply]').count()) === 0 && (await poolState()) === 'advised');
+    writeProbe.setManagedState('paused');
+    await gotoLending();
+    const applyButton = page.locator('[data-lending-apply]');
+    check('write: pausing managed hosting restores the apply control',
+      (await applyButton.count()) === 1 && (await applyButton.innerText()).trim() === 'Set from advice');
+
+    await applyButton.click();
+    const applyDialog = page.locator('[data-lending-apply-dialog]');
+    await applyDialog.locator('.ant-modal').waitFor({ timeout: 10000 });
+    check('write: the sheet names the pool',
+      (await applyDialog.getAttribute('data-lending-apply-dialog')) === 'confirm'
+        && (await page.locator('.ant-modal-title').innerText()).includes('Set from advice · codex · Pro 200'));
+    check('write: the sheet restates the count and the one field',
+      (await page.locator('[data-lending-apply-summary]').innerText()).trim() === 'Write 1 credential; only the priority changes');
+    const applyRow = page.locator('[data-lending-apply-row="auth-02"]');
+    check('write: the sheet shows this card now and its target',
+      (await applyRow.innerText()).includes('0') && (await applyRow.innerText()).includes('-10'));
+    const skippedToggle = page.locator('[data-lending-skipped-toggle]');
+    check('write: the sheet folds the cards it will not write', (await skippedToggle.innerText()).includes('1 not written'));
+    await skippedToggle.click();
+    const skippedText = await page.locator('[data-lending-skipped-body]').innerText();
+    check('write: the folded list keeps the held card and leaves the already-right one out',
+      skippedText.includes('credential-03') && !skippedText.includes('credential-01') && !skippedText.includes('needs no change'), skippedText);
+    check('write: the sheet states the request path and the snapshot',
+      (await applyDialog.innerText()).includes('A higher number is used first')
+        && (await applyDialog.innerText()).includes('The old values are saved before writing, so this can be undone.'));
+
+    const requestsBeforeApply = quotaRequests;
+    const releaseApply = writeProbe.holdApply();
+    await page.locator('.ant-modal-footer').getByRole('button', { name: 'Write' }).click();
+    await page.locator('[data-lending-apply-writing="true"]').waitFor({ timeout: 10000 });
+    check('write: the wait states its progress and blocks a second click',
+      (await applyDialog.getAttribute('data-lending-apply-dialog')) === 'writing'
+        && (await page.locator('[data-lending-apply-writing]').innerText()).includes('Writing 1 credential')
+        && (await page.locator('.ant-modal-footer button').count()) === 0
+        && (await page.locator('.ant-modal-close').count()) === 0);
+    releaseApply();
+    await page.locator('[data-lending-result-rows]').waitFor({ timeout: 10000 });
+    const writtenRow = page.locator('[data-lending-result-card="auth-02"]');
+    check('write: success is titled and each written card is in effect',
+      (await page.locator('.ant-modal-title').innerText()).trim() === 'Written'
+        && (await writtenRow.getAttribute('data-lending-result-status')) === 'applied'
+        && (await writtenRow.innerText()).includes('In effect')
+        && !(await page.locator('[data-lending-result-rows]').innerText()).includes('Saved'));
+    await page.locator('.ant-modal-footer').getByRole('button', { name: 'Done' }).click();
+    await applyDialog.waitFor({ state: 'detached' });
+    await until(async () => (await cardRow('auth-02').locator('[data-lending-now]').getAttribute('data-lending-now')) === '-10',
+      { label: 'the card reads back the new priority' });
+    check('write: the written card reads the new number, the control is gone and the sentence is gone',
+      (await cardRow('auth-02').locator('[data-lending-now]').getAttribute('data-lending-now')) === '-10'
+        && (await page.locator('[data-lending-apply]').count()) === 0
+        && (await page.locator('[data-lending-sentence]').count()) === 0);
+    check('write: the overview was re-read after the write', quotaRequests > requestsBeforeApply, `${requestsBeforeApply} -> ${quotaRequests}`);
+    const revertBar = page.locator('[data-lending-revert-bar]');
+    check('write: the bar names the batch just written',
+      (await revertBar.count()) === 1 && (await revertBar.innerText()).includes('Just set 1 from advice'));
+
+    await revertBar.locator('button').click();
+    const revertDialog = page.locator('[data-lending-revert-dialog]');
+    await revertDialog.locator('.ant-modal').waitFor({ timeout: 10000 });
+    const revertRow = page.locator('[data-lending-revert-row="auth-02"]');
+    check('revert: the preview states the card and both numbers',
+      (await revertDialog.getAttribute('data-lending-revert-dialog')) === 'confirm'
+        && (await revertRow.getAttribute('data-lending-revert-status')) === 'restore'
+        && (await revertRow.innerText()).includes('-10') && (await revertRow.innerText()).includes('0'));
+    await page.locator('.ant-modal-footer').getByRole('button', { name: 'Undo', exact: true }).click();
+    await page.locator('[data-lending-result-rows]').waitFor({ timeout: 10000 });
+    check('revert: the result stays open so each card is readable',
+      (await revertDialog.getAttribute('data-lending-revert-dialog')) === 'result'
+        && (await page.locator('.ant-modal-title').innerText()).trim() === 'Undone'
+        && (await page.locator('[data-lending-result-card="auth-02"]').innerText()).includes('Restored'));
+    await page.locator('.ant-modal-footer').getByRole('button', { name: 'Close' }).click();
+    await revertDialog.waitFor({ state: 'detached' });
+    await until(async () => (await cardRow('auth-02').locator('[data-lending-now]').getAttribute('data-lending-now')) === '0',
+      { label: 'the card reads back the restored priority' });
+    await until(async () => (await page.locator('[data-lending-revert-bar]').count()) === 0,
+      { label: 'the revert bar is gone after the refetch' });
+    check('revert: the advice and the control come back after the undo',
+      (await cardRow('auth-02').locator('[data-lending-now]').getAttribute('data-lending-now')) === '0'
+        && (await page.locator('[data-lending-apply]').count()) === 1
+        && (await page.locator('[data-lending-revert-bar]').count()) === 0);
+
+    // The master switch turns off between the page draw and the click: the refusal is one
+    // sentence, not a retry, and the re-read hides both controls (AC-50, PM 18:3x).
+    const requestsBeforeRefusal = quotaRequests;
+    writeProbe.setWriteEnabled(false);
+    writeProbe.failNext('lending_disabled', 409);
+    await page.locator('[data-lending-apply]').click();
+    await page.locator('.ant-modal-footer').getByRole('button', { name: 'Write' }).click();
+    const refusal = page.getByTestId('lending-apply-failure');
+    await refusal.waitFor({ timeout: 10000 });
+    check('disabled: the refusal is one sentence and offers no retry',
+      (await refusal.innerText()).includes('The master switch is off')
+        && (await page.locator('.ant-modal-footer').getByRole('button', { name: 'Retry' }).count()) === 0);
+    await page.locator('.ant-modal-footer').getByRole('button', { name: 'Close' }).click();
+    await applyDialog.waitFor({ state: 'detached' });
+    await until(async () => (await page.locator('[data-lending-apply]').count()) === 0,
+      { label: 'the refused write re-read the switch' });
+    check('disabled: the re-read hides both write controls',
+      (await page.locator('[data-lending-apply]').count()) === 0
+        && (await page.locator('[data-lending-revert-bar]').count()) === 0
+        && quotaRequests > requestsBeforeRefusal, `${requestsBeforeRefusal} -> ${quotaRequests}`);
+    check('write: every write was the expected lending endpoint',
+      writes.length === 3
+        && writes[0].startsWith('POST ') && writes[0].endsWith('/management/quota/lending/apply')
+        && writes[1].startsWith('POST ') && writes[1].endsWith('/management/quota/lending/batches/batch-probe-1/revert')
+        && writes[2].startsWith('POST ') && writes[2].endsWith('/management/quota/lending/apply'), writes.join(' | '));
   } finally {
     page.off('request', onRequest);
     page.off('request', countQuota);
     await context.unroute('**/management/quota', quotaHandler);
+    await context.unroute('**/management/quota/lending/apply');
+    await context.unroute('**/management/quota/lending/batches/*/revert');
   }
 }

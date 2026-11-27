@@ -255,15 +255,24 @@ async function checkHero() {
     const poolNode = page.locator('[data-lending-pool]');
     await poolNode.waitFor({ timeout: 20_000 });
     report(check, 'lending page pool state is advised', await poolNode.getAttribute('data-lending-state') === 'advised');
-    const verdict = (await page.locator('[data-lending-pool-verdict]').innerText()).trim();
-    report(check, 'the pool headline says one card needs a change', verdict.includes('1 张要改'), verdict);
+    const verdictCount = await page.locator('[data-lending-pool-verdict]').count();
+    report(check, 'the pool title row carries no verdict tag', verdictCount === 0, `count=${verdictCount}`);
     const sentence = (await page.locator('[data-lending-sentence]').innerText()).replace(/[ ]+/g, ' ').trim();
-    report(check, 'the sentence names B at -10 and leaves A alone',
-      sentence.includes('codex-demo-b') && /-10|−10/.test(sentence) && sentence.includes('codex-demo-a') && sentence.includes('不用动'), sentence);
+    report(check, 'the sentence names only B at -10',
+      sentence.includes('codex-demo-b') && /-10|−10/.test(sentence) && !sentence.includes('codex-demo-a'), sentence);
     const rowA = await page.locator('[data-lending-card="auth-lend-hero-a"]').innerText();
     const rowB = await page.locator('[data-lending-card="auth-lend-hero-b"]').innerText();
-    report(check, 'A row says no change', rowA.includes('不用改') && !rowA.includes('要改'), rowA.replace(/[ ]+/g, ' ').trim());
-    report(check, 'B row says now 0, suggests -10 and needs a change', rowB.includes('0') && /-10|−10/.test(rowB) && rowB.includes('要改'), rowB.replace(/[ ]+/g, ' ').trim());
+    report(check, 'A row carries no change tag and no way to the field',
+      !rowA.includes('不用改') && !rowA.includes('要改') && (await page.locator('[data-lending-card="auth-lend-hero-a"] [data-lending-go]').count()) === 0,
+      rowA.replace(/[ ]+/g, ' ').trim());
+    report(check, 'B row says now 0, suggests -10 and offers the field',
+      rowB.includes('0') && /-10|−10/.test(rowB) && !rowB.includes('要改')
+        && (await page.locator('[data-lending-card="auth-lend-hero-b"] [data-lending-go]').count()) === 1,
+      rowB.replace(/[ ]+/g, ' ').trim());
+    // This environment runs a backend that does not send `write_enabled` yet, so the advice must
+    // render without either write control (AC-50).
+    report(check, 'a backend without write_enabled offers no write control',
+      (await page.locator('[data-lending-apply]').count()) === 0 && (await page.locator('[data-lending-revert-bar]').count()) === 0);
     const goLink = page.locator('[data-lending-card="auth-lend-hero-b"] [data-lending-go="page"]');
     const goHref = (await goLink.getAttribute('href')) || '';
     report(check, 'B offers the way to the field without a number', (await goLink.count()) === 1 && goHref.includes('auth-lend-hero-b') && !goHref.includes('10'), goHref);

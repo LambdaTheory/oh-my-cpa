@@ -295,7 +295,7 @@ export const SCENARIOS = [
   },
   {
     id: 'quota-lending',
-    name: 'the OAuth entry stays inline and the lending page carries the complete advice',
+    name: 'the OAuth entry names only a count and the lending page applies, reads back and undoes its advice',
     options: { viewport: { width: 1440, height: 900 }, routes: oauthManagementProbeRoutes() },
     run: quotaLending,
   },

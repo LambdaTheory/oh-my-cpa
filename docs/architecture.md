@@ -2514,8 +2514,11 @@ are never marshalled directly. The console projects that same object with
 `web/src/pages/quota/lendingAdvice.ts`, re-reading only the clock-dependent figures against
 the page clock. The complete advice is rendered on `/quota-lending`; the OAuth header only
 summarises pool states in a link, and the credential drawer reads the same projection for
-that card. No route applies the advice: CPA routing weights stay outside this
-projection, and a suggestion is never written back.
+that card. A separate path writes the advice, and only when the deployment enables it: a
+confirmed batch sets CPA's credential priority for the cards that need a change, keeps the
+pre-write numbers for a bounded revert window, and leaves weights, routing, enablement and
+every other setting untouched. With the switch off the projection is read-only again and the
+console offers neither the apply control nor the revert bar.
 
 ### Account-level auto-management
 

@@ -301,30 +301,40 @@ only it can measure: the panel's geometry against the grid, the grid's own scrol
 refetch lifecycle.
 
 `web/tests/lending-advice.component.test.tsx` owns the advice page body and the drawer
-block. On the page it pins one row per ranked credential with the current number, the
-suggested number and the change/no-change verdict; the unreadable current number shown as
-an em dash with no verdict; the card the console cannot edit; the held-card fold; the
-no-advice fold; the same-model outside fold; long names with the full spelling inside the
-basis; the basis that stays folded until opened; the absent state; and the invariant that
-no state offers an apply, write, route-switch or entitlement control. The full read-only
-sentence lives inside the page's basis rather than on the main screen; the drawer keeps
+block. On the page it pins one row per ranked credential with the reading, the current
+number, the suggested number and the set-it path only where a number must change; the
+deleted supplementary copy and status labels absent from page and drawer in both languages;
+the copy the PRD keeps, including the reading time and the basis table; the unreadable
+current number shown as an em dash with no control; the card the console cannot edit; the
+held-card fold; the no-advice fold; the same-model outside fold; long names with the full
+spelling inside the basis; the basis that stays folded until opened; the absent state; and
+that the apply control and revert bar appear only when the backend allows writing. The write
+boundary lives inside the page's basis rather than on the main screen; the drawer keeps
 only the header tag and does not repeat it (AC-28). In the drawer it answers one card with
-its number, verdict, reason or outside sentence, and keeps the reset-advice difference note.
+its number, reason or outside sentence, and keeps the reset-advice difference note.
 `web/tests/quota-lending-mount.component.test.tsx` owns the mount module and every link that reads
 it: the route constant, the highlighted nav key, the route mounting, the history guard, the OAuth
-header entry's three states and its absence when `lending` is missing or `null`, the entry count as
+header entry's two labels and its absence when `lending` is missing or `null`, the entry count as
 the sum of every pool's `needs_change_count`, and the credential detail href with its hidden state.
 `scripts/test-oauth-workspace.ts` owns the `open` query intent behind "去设置": the bounded parse,
 the one-shot consumption and the credential it selects.
 `web/tests/auth-file-drawer-section.component.test.tsx` owns the drawer's `sectionRequest` token:
 an open drawer moves to the configuration section when the request changes.
 `web/tests/quota-lending-page.component.test.tsx` owns the page shell: the back control appears
-only with an entry behind it, the read-only tag in the header title row, the basis subtitle,
-and the empty state for `lending: null`.
+only with an entry behind it, the pool rows and the apply control drawn from the overview, and the
+empty state for `lending: null`.
 `scripts/test-quota-lending.ts` owns the pure derivation behind the page: priority text,
-the pool headline and sentence, hold counts, labels and notes, rank and outside labels, the
-entry count and three states, `lendingBasisMS` naming the oldest reading, `groupLendingUnpooled`
-counting each reason once per credential, and `lendingDetailFor` selecting the pool a card shows.
+the pool sentence, hold counts, labels and notes, rank and outside labels, the entry count and
+two states, `groupLendingUnpooled` counting each reason once per credential, and
+`lendingDetailFor` selecting the pool a card shows.
+`scripts/test-lending-apply.ts` owns the write path's pure layer: when the apply control
+appears across the switch and managed states, the folded "not written" list, the request built
+from the sheet's rows, the four result shapes, retrying only the attempted failures, the
+read-back merge and the revert merge, and each refusal's answer.
+`web/tests/lending-apply.component.test.tsx` owns the rendered write surfaces: the
+confirmation sheet, the writing state that cannot be closed, the four result screens, the
+revert preview and confirmation, each refusal shown without a blank page, and both controls
+absent when the payload carries no `write_enabled`.
 `scripts/test-oauth-sort.ts` and `scripts/test-auth-file-logic.ts` own the "soonest natural reset"
 sort: short windows excluded, nulls last, equal instants ordered by lower remaining then name.
 The credential-quota suite adds the exact/derived/text-only reset label, the fast-reset high/low

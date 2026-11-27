@@ -70,17 +70,20 @@ route or reading evidence stays unknown, and the advice does not choose a route.
   The dashboard combines inferred remaining allowance with endurance for Codex, Claude,
   Antigravity, Ollama and Step, labels estimate error, folds providers and counts shortages
   using the 10%-remaining-or-exhaust-before-reset rule. Suggestions remain manual.
-- Read-only cross-credential quota lending advice ranks credentials that share a provider
+- Cross-credential quota lending advice ranks credentials that share a provider
   and plan by which resets later, and turns that ranking into the integer priority CPA accepts.
-  Each card shows the current priority, the suggested value and whether it needs a change, so
-  the operator can type the number; cards outside the ranking fold away with their reason,
+  Each card shows the current priority, the suggested value and whether it needs a change; a card
+  that needs one offers "Set it", which opens the existing priority field without carrying a
+  value. Cards outside the ranking fold away with their reason,
   same-model credentials outside the pool get a folded reminder, and the basis explains how the
-  order was made, how long the advice holds and why nothing is written. The advice holds until
-  the earliest reset in the ranking. It is advice only: it writes no CPA priority or weight,
-  switches no routing, spends no reset entitlement, and no apply, write or spend control exists.
-  "Set it" opens the existing priority field without carrying a value. The complete advice has
-  its own page (`/quota-lending`) under the Capabilities group in the navigation; the OAuth
-  workspace keeps a one-line entry that reads "N to change", "no change" or just the name.
+  order was made and how long the advice holds. The advice holds until the earliest reset in the
+  ranking. When the deployment enables writing and managed hosting is not running, "Set from
+  advice" writes only the priority of the cards that need a change: a confirmation sheet restates
+  the numbers, the result reads back each card, and the batch can be undone for seven days. It
+  never changes weights, routing, enablement or any other setting and spends no reset
+  entitlement. The complete advice has its own page (`/quota-lending`) under the Capabilities
+  group in the navigation; the OAuth workspace keeps a one-line entry that reads "N to change"
+  or just the name.
 - Feishu sends one scheduled prediction digest for exhaustion or under-use findings and
   replaces the ordinary digest for that minute; prediction never changes routing,
   credentials or models.
