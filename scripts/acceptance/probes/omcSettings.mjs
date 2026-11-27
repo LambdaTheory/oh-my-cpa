@@ -30,6 +30,15 @@ export async function omcSettings({ base, page, check, context, expectProblem })
     }
     return route.fallback();
   });
+  // The managed-lending group reads and writes its own server setting. Without this the group
+  // renders its read-failure state, and the page's list of setting names would be incomplete.
+  const lendingSettings = { enabled: false, enabled_source: 'web', notification_level: 'all' };
+  await page.route('**/omc/api/**/management/quota/lending/settings', async (route) => {
+    if (route.request().method() === 'PUT') {
+      Object.assign(lendingSettings, JSON.parse(route.request().postData() ?? '{}'));
+    }
+    return route.fulfill({ json: lendingSettings });
+  });
 
   await page.goto(`${base}/omc-settings`, { waitUntil: 'domcontentloaded' });
   await page.locator('.omc-settings-page').waitFor({ timeout: 20_000 });
@@ -236,6 +245,8 @@ export async function omcSettings({ base, page, check, context, expectProblem })
     'Model icons in request list',
     'Scheduled quota refresh',
     'Refresh after a quota resets',
+    'Apply recommendations and managed mode',
+    'Feishu notifications for managed mode',
     'Request records',
     'Oh My CPA plugin registry',
     'Theme mode',

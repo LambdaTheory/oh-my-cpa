@@ -1638,12 +1638,12 @@ async function verifyLendingStates({ base, page, context, check }) {
     setState('keep');
     await gotoOAuth();
     const keep = await entryState();
-    check('nothing to change shows the no-change copy', keep.kind === 'keep' && keep.text === '额度拆借 · 都不用改', JSON.stringify(keep));
+    check('nothing to change drops to the plain entry', keep.kind === 'plain' && keep.text === '额度拆借', JSON.stringify(keep));
 
     setState('balanced');
     await gotoOAuth();
     const balanced = await entryState();
-    check('a close ranking still reads as no change', balanced.kind === 'keep' && balanced.text === '额度拆借 · 都不用改', JSON.stringify(balanced));
+    check('a close ranking also drops to the plain entry', balanced.kind === 'plain' && balanced.text === '额度拆借', JSON.stringify(balanced));
 
     for (const [state, label] of [['single', 'no pool'], ['empty', 'empty overview']]) {
       setState(state);

@@ -70,6 +70,8 @@ import { touchErgonomics } from './probes/touchErgonomics.mjs';
 import { scrollSmoothing } from './probes/scrollSmoothing.mjs';
 import { requestListTouch } from './probes/requestListTouch.mjs';
 import { oauthWindowWarmup, oauthManagement, oauthVertexImport, oauthModelRules, oauthTokenCapacity, oauthAuthorizationOutcomes, oauthWorkspaceScale, oauthPluginConnections, quotaLending, oauthManagementFixtures, oauthManagementProbeRoutes } from './probes/oauthManagement.mjs';
+import { managedEntryScenario, managedSettingsScenario } from './lending-managed-probes/probes.mjs';
+import { managedFixtures } from './lending-managed-probes/fixtures.mjs';
 import { customIconLibrary, customIconProbeRoutes, iconPickerStacking, pickerCatalog, pickerProvider, providerIconPick, providerModelPicker } from './probes/providerConsole.mjs';
 import { routePreloading } from './probes/routePreloading.mjs';
 import { systemInformationNarrow, systemInformationPage, systemVersionFeedback, systemHealthAnomalies, systemUpdateIndicator, systemFixtures } from './probes/systemInformation.mjs';
@@ -112,6 +114,8 @@ const pricingBookWrites = [];
 const configBackupsLog = [];
 /** The live routing scenario's fixture, which the probe tells when a request is stored. */
 const routingLive = routingFixtures();
+const managedEntry = managedEntryScenario();
+const managedSettings = managedSettingsScenario();
 
 const routeErrorFixtures = () => [
   [(url) => url.pathname.endsWith('/dashboard'), () => chartDashboard],
@@ -298,6 +302,18 @@ export const SCENARIOS = [
     name: 'the OAuth entry stays inline and the lending page carries the complete advice',
     options: { viewport: { width: 1440, height: 900 }, routes: oauthManagementProbeRoutes() },
     run: quotaLending,
+  },
+  {
+    id: 'quota-lending-managed-entry',
+    name: 'the OAuth entry counts what to change and adds one light marker while a provider is managed',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedEntry.clock) },
+    run: managedEntry.run,
+  },
+  {
+    id: 'quota-lending-managed-settings',
+    name: 'the managed-lending switch and its notification level persist, and a deployment force-off wins',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedSettings.clock) },
+    run: managedSettings.run,
   },
   { id: 'oauth-window-warmup', name: 'OAuth window warmup settings and guarded phone editor', options: { routes: oauthManagementProbeRoutes() }, run: oauthWindowWarmup },
   { id: 'oauth-vertex-import', name: 'Vertex import file lifecycle', options: {routes: oauthManagementProbeRoutes()}, run: oauthVertexImport },

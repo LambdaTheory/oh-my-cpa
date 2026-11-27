@@ -1,0 +1,224 @@
+/**
+ * Fixtures for the managed-lending surfaces.
+ *
+ * The advice body reuses the shared projection so a probe cannot drift from the page it is
+ * checking, and adds only the fields this phase introduced: `write_enabled`, `managed_state` and
+ * `managed_reason_code`. The shared file itself stays untouched; the managed routes and the two
+ * provider pools are this phase's own.
+ */
+import { probeLending } from '../lending-fixtures.mjs';
+import { oauthManagementFixtures } from '../probes/oauthManagement.mjs';
+
+export const MANAGED_PROVIDER = 'codex';
+const HOUR = 3_600_000;
+
+/** The reason code each state's bar is expected to translate, per contract 5.2. */
+export const STATE_REASON = {
+  running: 'joined',
+  idle: 'awaiting_next_reading',
+  paused: 'manual_priority_change',
+  failed: 'write_failed',
+};
+
+/**
+ * One provider's managed state object.
+ *
+ * `paused` carries the backend's supplement so the probe can see the two halves join as a
+ * sentence; `idle` has neither an adjustment nor a next instant, which is what makes the bar say
+ * "standing by" instead of keeping a stale promise.
+ */
+export function managedStatus(state, now = Date.now()) {
+  const base = {
+    provider: MANAGED_PROVIDER,
+    state,
+    reason_code: STATE_REASON[state] ?? '',
+    reason: '',
+    since_ms: now - 2 * HOUR,
+    last_adjustment: null,
+    next_earliest_ms: null,
+    daily_limit_reached: false,
+  };
+  if (state === 'running') {
+    return {
+      ...base,
+      last_adjustment: {
+        occurred_at_ms: now - HOUR,
+        batch_id: 'probe-batch-1',
+        cards: [
+          { name: 'codex-a.json', old_priority: 0, new_priority: 10 },
+          { name: 'codex-b.json', old_priority: 10, new_priority: 20 },
+        ],
+      },
+      next_earliest_ms: now + HOUR / 2,
+    };
+  }
+  if (state === 'paused') {
+    return { ...base, reason: 'codex-b.json is 10' };
+  }
+  return base;
+}
+
+function secondPool(pool) {
+  return {
+    ...pool,
+    id: 'codex:plus',
+    plan_type: 'plus',
+    plan_label: 'codex · Plus',
+    cards: pool.cards.map((card, index) => ({
+      ...card,
+      auth_index: `plus-${card.auth_index}`,
+      name: `plus-${card.name}`,
+      display_name: card.display_name ? `plus-${card.display_name}` : undefined,
+      tier: card.tier === undefined ? undefined : index + 1,
+    })),
+  };
+}
+
+/**
+ * The advice body for one managed state.
+ *
+ * Two pools under one provider by default: the status bar is a per-provider claim, so both have to
+ * read the same state. `poolCount: 1` is for scenarios that only need the OAuth entry.
+ */
+export function managedOverview(state, { now = Date.now(), poolCount = 2, writeEnabled = true } = {}) {
+  const base = probeLending('base', now);
+  const first = {
+    ...base.pools[0],
+    managed_state: state,
+    managed_reason_code: STATE_REASON[state] ?? '',
+  };
+  const pools = poolCount === 1 ? [first] : [first, secondPool(first)];
+  return { ...base, write_enabled: writeEnabled, managed_enabled: true, pools };
+}
+
+export function managedAdjustments(now = Date.now()) {
+  return {
+    items: [
+      {
+        id: 2,
+        occurred_at_ms: now - HOUR,
+        completed_at_ms: now - HOUR + 2_000,
+        source: 'auto',
+        action: 'write',
+        pool_id: 'codex:pro',
+        provider: MANAGED_PROVIDER,
+        auth_index: 'auth-02',
+        name: 'codex-b.json',
+        display_name: 'credential-02',
+        old_priority: 10,
+        new_priority: -10,
+        reason: 'a card refilled and the order flipped',
+        result: 'success',
+        error_code: '',
+        batch_id: 'probe-batch-2',
+      },
+      {
+        id: 1,
+        occurred_at_ms: now - 3 * HOUR,
+        completed_at_ms: now - 3 * HOUR + 2_000,
+        source: 'manual',
+        action: 'write',
+        pool_id: 'codex:pro',
+        provider: MANAGED_PROVIDER,
+        auth_index: 'auth-01',
+        name: 'codex-a.json',
+        display_name: 'credential-01',
+        old_priority: 0,
+        new_priority: 10,
+        reason: 'joined, configured first',
+        result: 'failure',
+        error_code: 'readback_mismatch',
+        batch_id: 'probe-batch-1',
+      },
+    ],
+    next_cursor: '',
+  };
+}
+
+/** A mutable clock so one scenario can change the gateway's answer between reloads. */
+export function createManagedClock(state = 'running') {
+  return {
+    state,
+    poolCount: 2,
+    writeEnabled: true,
+    lendingMode: 'lending',
+    settings: { enabled: false, enabled_source: 'web', notification_level: 'all' },
+    saveBodies: [],
+    writes: [],
+  };
+}
+
+/**
+ * The managed routes plus the shared OAuth fixtures, in dispatcher order.
+ *
+ * The lending route is first so the shared table's unmanaged advice never shadows it. `lendingMode`
+ * controls the degraded states: `missing` omits the key, `null` sends it empty.
+ */
+export function managedFixtures(clock) {
+  const now = Date.now();
+  return [
+    [
+      (url, method) => method === 'GET' && url.pathname.endsWith('/management/quota'),
+      () => {
+        const body = {
+          summary: { total_credentials: 2, healthy_count: 2, warning_count: 0, exhausted_count: 0, cooldown_count: 0, attention_count: 0 },
+          quotas: oauthManagementFixtures.quota,
+          total: oauthManagementFixtures.quota.length,
+        };
+        if (clock.lendingMode === 'lending') body.lending = managedOverview(clock.state, { now, poolCount: clock.poolCount, writeEnabled: clock.writeEnabled });
+        if (clock.lendingMode === 'null') body.lending = null;
+        return body;
+      },
+    ],
+    [
+      (url, method) => method === 'GET' && url.pathname.endsWith('/management/quota/lending/managed'),
+      () => ({ providers: clock.state === 'not_managed' ? [] : [managedStatus(clock.state, now)] }),
+    ],
+    [
+      (url, method) => method === 'GET' && url.pathname.endsWith('/management/quota/lending/adjustments'),
+      () => managedAdjustments(now),
+    ],
+    [
+      (url, method) => method === 'GET' && url.pathname.endsWith('/management/quota/lending/settings'),
+      () => clock.settings,
+    ],
+    [
+      (url, method) => method === 'PUT' && url.pathname.endsWith('/management/quota/lending/settings'),
+      (url, method, request) => {
+        const body = JSON.parse(request.postData() ?? '{}');
+        clock.saveBodies.push(body);
+        clock.settings = { ...clock.settings, ...body };
+        return clock.settings;
+      },
+    ],
+    [
+      (url, method) => method === 'POST' && /\/management\/quota\/lending\/managed\/providers\/[^/]+\/pause$/.test(url.pathname),
+      () => {
+        clock.writes.push('pause');
+        return { managed: managedStatus('paused', now) };
+      },
+    ],
+    [
+      (url, method) => method === 'POST' && /\/management\/quota\/lending\/managed\/providers\/[^/]+\/resume$/.test(url.pathname),
+      () => {
+        clock.writes.push('resume');
+        return { managed: managedStatus('running', now) };
+      },
+    ],
+    [
+      (url, method) => method === 'DELETE' && /\/management\/quota\/lending\/managed\/providers\/[^/]+$/.test(url.pathname),
+      () => {
+        clock.writes.push('exit');
+        return { managed: managedStatus('not_managed', now) };
+      },
+    ],
+    [
+      (url, method) => method === 'POST' && url.pathname.endsWith('/management/quota/lending/managed/pause-all'),
+      () => {
+        clock.writes.push('pause-all');
+        return { providers: [managedStatus('paused', now)] };
+      },
+    ],
+    ...oauthManagementFixtures.routes,
+  ];
+}

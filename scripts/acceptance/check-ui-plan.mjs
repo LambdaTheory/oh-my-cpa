@@ -210,6 +210,13 @@ const SCENARIO_PATHS = [
     prefix: 'web/src/pages/quota/',
     scenarios: ['quota-lending', 'oauth-management', 'oauth-vertex-import', 'oauth-model-rules', 'oauth-token-capacity', 'oauth-authorization-outcomes', 'oauth-workspace-scale', 'oauth-plugin-connections', 'overlay-back', 'mobile-console'],
   },
+  // The managed-lending surfaces live under the lending page but are their own scenarios: the four
+  // state bars, the phone fold, the OAuth entry's marker, and the settings group that turns the two
+  // buttons on. `web/src/pages/quota/` stays the advice page's rule.
+  {
+    prefix: 'web/src/pages/quota/managed/',
+    scenarios: ['quota-lending-managed-entry', 'quota-lending-managed-settings', 'quota-lending-managed-running', 'quota-lending-managed-idle', 'quota-lending-managed-paused', 'quota-lending-managed-failed', 'quota-lending-managed-narrow', 'quota-lending', 'mobile-console'],
+  },
   // The remaining list surfaces ADR 0012 converted. Each renders rows on a phone and a table
   // otherwise, and `phone-lists` is the scenario that reads both renderings of each; without a
   // rule they fall through to "an unrecognised frontend path widens the plan", which is safe but
@@ -352,6 +359,10 @@ const SCENARIO_PATHS = [
   {
     prefix: 'web/src/components/settings/FontSettings',
     scenarios: ['font-library', 'omc-settings', 'mobile-console'],
+  },
+  {
+    prefix: 'web/src/components/settings/LendingManagedSettings',
+    scenarios: ['omc-settings', 'quota-lending-managed-settings', 'mobile-console'],
   },
   // The rail's visibility panel, the model it lists and the hook it writes through. The panel is
   // what the scenario drives and the rail it redraws is the shell's, which is why the scenario is

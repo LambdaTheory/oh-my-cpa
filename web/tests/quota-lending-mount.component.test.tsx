@@ -178,7 +178,7 @@ describe('quota lending mount module', () => {
     expect(await screen.findByTestId('quota-lending-page')).toBeTruthy();
   });
 
-  it('speaks the three entry states from the backend counts', () => {
+  it('speaks the two entry states from the backend counts', () => {
     const change = renderEntry(overview([oneChangePool()]));
     const changeLink = screen.getByRole('link');
     expect(changeLink.getAttribute('href')).toBe(QUOTA_LENDING_PATH);
@@ -190,9 +190,10 @@ describe('quota lending mount module', () => {
 
     const keep = renderEntry(overview([keepPool()]));
     const keepLink = screen.getByRole('link');
-    expect(keepLink.getAttribute('data-lending-entry')).toBe('keep');
+    expect(keepLink.getAttribute('data-lending-entry')).toBe('plain');
     expect(keepLink.getAttribute('data-lending-entry-count')).toBe('0');
-    expect(keepLink.textContent).toContain('Quota lending · no change');
+    expect(keepLink.textContent).toBe('Quota lending');
+    expect(keepLink.textContent).not.toContain('no change');
     expect(keepLink.querySelector('span[aria-hidden="true"]')).toBeNull();
     keep.unmount();
 
