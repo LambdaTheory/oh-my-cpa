@@ -192,9 +192,9 @@ func failureLines(event lending.NotifyEvent) []string {
 			}
 		}
 	}
-	if event.Retried > 0 {
-		// One retry count for the event, on the line it qualifies, so the sentence
-		// reads as the single statement the operator sees for one card.
+	if uncertain && event.Retried > 0 {
+		// Only the uncertain sentence carries the retry clause; a definite
+		// failure's copy is complete without it.
 		last := len(lines) - 1
 		lines[last] += fmt.Sprintf("；已自动再试 %d 次", event.Retried)
 	}
@@ -293,7 +293,7 @@ const uncertainFailureText = "没读到现在的数字，请到卡详情核对"
 func definiteFailureReason(code string) string {
 	switch code {
 	case "refused":
-		return "没写进去，网关拒绝了写入"
+		return "没写进去，CPA 没有接受"
 	case "readback_mismatch":
 		return "没写进去，读回来还是旧数字"
 	case "record_unavailable", "record_failed":
