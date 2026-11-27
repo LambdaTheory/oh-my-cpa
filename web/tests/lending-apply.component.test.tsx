@@ -119,7 +119,7 @@ describe('set from advice', () => {
 
     fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
     expect(screen.getByText('Set from advice · codex · Pro 200')).toBeTruthy();
-    expect(screen.getByText('Write 1 credentials; only the priority changes')).toBeTruthy();
+    expect(screen.getByText('Write 1 credential; only the priority changes')).toBeTruthy();
     const row = document.querySelector('[data-lending-apply-row="secondary"]') as HTMLElement;
     expect(row.textContent).toContain('0');
     expect(row.textContent).toContain('-10');
@@ -142,7 +142,7 @@ describe('set from advice', () => {
     fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
     fireEvent.click(screen.getByRole('button', { name: 'Write' }));
 
-    expect(await screen.findByText(/Writing 1 credentials/)).toBeTruthy();
+    expect(await screen.findByText(/Writing 1 credential/)).toBeTruthy();
     expect(document.querySelector('.ant-modal-close')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Write' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();

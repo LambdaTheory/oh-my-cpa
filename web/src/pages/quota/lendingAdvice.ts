@@ -18,7 +18,7 @@ import type {
  * reset instants.
  */
 
-export type LendingEntryKind = 'change' | 'keep' | 'plain';
+export type LendingEntryKind = 'change' | 'plain';
 
 /** The name-bearing part of a pool card or an outside card. */
 export interface LendingNamedCard {
@@ -42,17 +42,16 @@ export interface LendingEntryState {
 }
 
 /**
- * The OAuth header entry's three states from the backend's own counts.
+ * The OAuth header entry's two labels from the backend's own counts.
  *
- * Any pool with a card to change wins; otherwise a pool that did produce a ranking means there is
- * advice and none of it asks for action; only pools without a ranking at all fall back to the
- * plain label.
+ * Any pool with a card to change names the count; everything else reads the plain label. A pool
+ * with nothing to change has no control beside the entry, so a separate "no change" label would
+ * only restate the missing count (AC-14b, AC-47).
  */
 export function lendingEntryState(lending: LendingOverview | null | undefined): LendingEntryState | null {
   if (!lending) return null;
   const changeCount = lending.pools.reduce((sum, pool) => sum + pool.needs_change_count, 0);
   if (changeCount > 0) return { kind: 'change', changeCount };
-  if (lending.pools.some((pool) => pool.state === 'advised')) return { kind: 'keep', changeCount: 0 };
   return { kind: 'plain', changeCount: 0 };
 }
 

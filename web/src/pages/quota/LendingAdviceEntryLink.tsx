@@ -24,9 +24,7 @@ export function LendingAdviceEntryLink({ lending }: LendingAdviceEntryLinkProps)
     ? t(state.changeCount === 1 ? 'quota.lending.entry_change_one' : 'quota.lending.entry_change_other', {
       n: state.changeCount,
     })
-    : state.kind === 'keep'
-      ? t('quota.lending.entry_keep')
-      : t('quota.lending.entry_plain');
+    : t('quota.lending.entry_plain');
   return (
     <Link
       to={QUOTA_LENDING_PATH}

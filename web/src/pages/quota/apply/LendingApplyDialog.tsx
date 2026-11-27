@@ -232,7 +232,7 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
       {step === 'confirm' && (
         <>
           <p className={styles.lead} data-lending-apply-summary="true">
-            {t('quota.lending.apply.write_n', { n: cards.length })}
+            {t(cards.length === 1 ? 'quota.lending.apply.write_one' : 'quota.lending.apply.write_other', { n: cards.length })}
           </p>
           <div className={styles.rows} data-lending-apply-list="true">
             {cards.map((card) => (
@@ -254,7 +254,9 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
       {step === 'writing' && (
         <div className={styles.writing} role="status" aria-live="polite" data-lending-apply-writing="true">
           <Spin />
-          <span>{t('quota.lending.apply.writing', { n: lastPayload?.cards.length ?? cards.length })}</span>
+          <span>{t((lastPayload?.cards.length ?? cards.length) === 1
+            ? 'quota.lending.apply.writing_one'
+            : 'quota.lending.apply.writing_other', { n: lastPayload?.cards.length ?? cards.length })}</span>
         </div>
       )}
       {step === 'result' && failure && (

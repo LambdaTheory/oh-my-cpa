@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { requestResponse } from './client';
 
 /**
@@ -131,15 +131,20 @@ export function revertLendingBatch(batchId: string): Promise<LendingWriteRespons
 /**
  * The one query the page re-reads after a write. Both hooks invalidate it, and the caller also
  * patches the held payload with the read-back numbers so the screen agrees before the refetch
- * lands (AC-34).
+ * lands (AC-34). A refused batch invalidates too: the refusal is a switch that moved after the
+ * page loaded, so the next read is what tells the page to hide its controls (AC-50).
  */
 export const LENDING_QUOTA_QUERY_KEY = ['management-quota'] as const;
+
+function reReadQuota(queryClient: QueryClient) {
+  void queryClient.invalidateQueries({ queryKey: LENDING_QUOTA_QUERY_KEY });
+}
 
 export function useLendingApplyMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: applyLendingRecommendation,
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: LENDING_QUOTA_QUERY_KEY }); },
+    onSettled: () => reReadQuota(queryClient),
   });
 }
 
@@ -151,6 +156,6 @@ export function useLendingRevertMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: revertLendingBatch,
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: LENDING_QUOTA_QUERY_KEY }); },
+    onSettled: () => reReadQuota(queryClient),
   });
 }

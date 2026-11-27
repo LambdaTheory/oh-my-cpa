@@ -296,9 +296,11 @@ test('the entry count is the sum of needs_change_count and its state comes from 
   };
   assert.deepEqual(lendingEntryState(overview), { kind: 'change', changeCount: 2 });
 
+  // A ranking with nothing to change has no count to name, so the entry drops to the plain label
+  // rather than telling the reader what the absent control already says (AC-14b).
   assert.deepEqual(
     lendingEntryState({ ...overview, pools: [makePool([member('a', 'A')], { needs_change_count: 0 })] }),
-    { kind: 'keep', changeCount: 0 },
+    { kind: 'plain', changeCount: 0 },
   );
   assert.deepEqual(
     lendingEntryState({ ...overview, pools: [makePool([], { state: 'no_advice', needs_change_count: 0 })] }),
