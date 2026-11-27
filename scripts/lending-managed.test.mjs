@@ -250,3 +250,57 @@ test('a restart also abandons a held control request so a server can close', asy
   await harness.stop();
   await assert.rejects(pending);
 });
+
+test('a drop rule applies the write and still breaks the connection', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    await harness.control.addWriteRule({ nth: 1, drop: { apply: true } });
+    await assert.rejects(harness.client.patchPriority('codex-demo-a.json', 5));
+    await expectPriority(harness.client, 'codex-demo-a.json', 5);
+    expectWrites(await harness.control.requests(), [{ name: 'codex-demo-a.json', priority: 5 }]);
+  });
+});
+
+test('a drop rule leaves the value alone when it breaks the connection', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    await harness.control.addWriteRule({ nth: 1, drop: { apply: false } });
+    await assert.rejects(harness.client.patchPriority('codex-demo-a.json', 5));
+    await expectPriority(harness.client, 'codex-demo-a.json', 0);
+  });
+});
+
+test('a read rule fails the first credential-list read after a write', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    await harness.control.addReadRule({ after: 'write', nth: 1, respond: { status: 500 } });
+    assert.equal((await harness.client.patchPriority('codex-demo-a.json', 3)).status, 200);
+    const failed = await fetch(`${harness.cpaURL}/v8/management/credentials`, {
+      headers: { Authorization: `Bearer ${harness.client.managementKey}` },
+    });
+    assert.equal(failed.status, 500);
+    const files = await harness.client.credentials();
+    assert.ok(files.some((file) => file.name === 'codex-demo-a.json'));
+  });
+});
+
+test('a read rule leaves one card out of the list for a set number of reads', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    await harness.control.addReadRule({ after: 'write', nth: 1, times: 2, omit: ['codex-demo-d.json'] });
+    assert.equal((await harness.client.patchPriority('codex-demo-a.json', 3)).status, 200);
+    const read = async () => (await fetch(`${harness.cpaURL}/v8/management/credentials`, {
+      headers: { Authorization: `Bearer ${harness.client.managementKey}` },
+    })).json();
+    assert.equal((await read()).files.some((file) => file.name === 'codex-demo-d.json'), false);
+    assert.equal((await read()).files.some((file) => file.name === 'codex-demo-d.json'), false);
+    assert.equal((await read()).files.some((file) => file.name === 'codex-demo-d.json'), true);
+  });
+});
+
+test('read rules can be listed, replaced and cleared over the control door', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    await harness.control.addReadRule({ after: 'write', nth: 1, respond: { status: 502 } });
+    assert.equal((await harness.control.readRules()).length, 1);
+    await harness.control.setReadRules([{ after: 'write', nth: 2, respond: { status: 503 } }]);
+    assert.deepEqual((await harness.control.readRules()).map((rule) => rule.nth), [2]);
+    await harness.control.clearReadRules();
+    assert.equal((await harness.control.readRules()).length, 0);
+  });
+});

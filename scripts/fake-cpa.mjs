@@ -413,6 +413,14 @@ export function createFakeCpaServer({
   const volatileWriteNames = new Set();
   const controlWrites = [];
   const heldWrites = new Set();
+  // Read rules answer the credential-list read that follows a write: a gateway
+  // that loses the card or the connection after accepting a write makes the write
+  // "unknown", not "failed". `nth` is the first read after the most recent write
+  // and `times` covers that many consecutive reads, so a rule can spoil the
+  // readback once or twice and then let it through.
+  const readRules = [];
+  let hasWritten = false;
+  let readsSinceWrite = 0;
 
   const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -441,6 +449,17 @@ export function createFakeCpaServer({
     return null;
   };
 
+  const matchReadRule = (index) => {
+    for (const rule of readRules) {
+      if (rule.after === 'write' && !hasWritten) continue;
+      if (rule.times !== 0 && (rule.remaining ?? 1) <= 0) continue;
+      if (rule.nth != null && index < rule.nth) continue;
+      if (rule.times !== 0) rule.remaining = (rule.remaining ?? rule.times ?? 1) - 1;
+      return rule;
+    }
+    return null;
+  };
+
   const restoreAfterRestart = () => {
     const restored = [];
     for (const file of authFiles) {
@@ -458,6 +477,26 @@ export function createFakeCpaServer({
     }
     heldWrites.clear();
     return restored;
+  };
+
+  const applyWriteFields = (target, payload, rule) => {
+    if (!target || rule?.skipApply === true) return;
+    if (payload.priority !== undefined) target.priority = payload.priority;
+    if (payload.weight !== undefined) target.weight = payload.weight;
+    if (payload.note !== undefined) target.note = payload.note;
+    if (payload.prefix !== undefined) target.prefix = payload.prefix;
+    if (payload.proxy_url !== undefined) target.proxy_url = payload.proxy_url;
+    if (payload.disable_cooling !== undefined) target.disable_cooling = payload.disable_cooling;
+    if (payload.websockets !== undefined) target.websockets = payload.websockets;
+    if (payload.using_api !== undefined) target.using_api = payload.using_api;
+    if (payload.excluded_models !== undefined) target.excluded_models = payload.excluded_models;
+    if (payload.expired !== undefined) target.expired = payload.expired;
+    // CPA removes the retry override on null rather than storing it.
+    if (payload.request_retry === null) delete target.request_retry;
+    else if (payload.request_retry !== undefined) target.request_retry = payload.request_retry;
+    if (payload.request_scoped_errors !== undefined) target.request_scoped_errors = payload.request_scoped_errors;
+    if (payload.model_aliases !== undefined) target.model_aliases = payload.model_aliases;
+    if (rule?.volatile) volatileWriteNames.add(target.name);
   };
 
   let oauthModelAliases = {
@@ -834,10 +873,21 @@ export function createFakeCpaServer({
     if (request.method === 'GET' && path === '/credentials') {
       const override = url.searchParams.get('legacy_host');
       const legacy = override === null ? legacyHostEnabled : ['1', 'true'].includes(override.toLowerCase());
+      if (hasWritten) readsSinceWrite += 1;
+      const readRule = matchReadRule(readsSinceWrite);
+      if (readRule?.respond) {
+        json(response, readRule.respond.status, readRule.respond.body ?? { error: readRule.respond.error ?? 'injected read failure' });
+        return;
+      }
       // A legacy host omits the selection it never made; the credential keeps
       // advertising the provider, which is what the fallback has to resolve.
+      let files = legacy ? authFiles.map(({ quota_plugin_id: _selected, ...file }) => file) : authFiles;
+      if (readRule?.omit?.length) {
+        const omit = new Set(readRule.omit);
+        files = files.filter((file) => !omit.has(file.name));
+      }
       json(response, 200, {
-        files: legacy ? authFiles.map(({ quota_plugin_id: _selected, ...file }) => file) : authFiles,
+        files,
       });
       return;
     }
@@ -912,6 +962,8 @@ export function createFakeCpaServer({
       try { payload = JSON.parse(bodyText || '{}'); } catch {}
       const target = authFiles.find(f => f.name === payload.name);
       writeCounter += 1;
+      hasWritten = true;
+      readsSinceWrite = 0;
       const rule = matchWriteRule(payload, target, writeCounter);
       if (rule?.delayMs) await delay(rule.delayMs);
       if (rule?.hang) {
@@ -924,6 +976,13 @@ export function createFakeCpaServer({
         json(response, rule.respond.status, rule.respond.body ?? { error: rule.respond.error ?? 'injected write failure' });
         return;
       }
+      if (rule?.drop) {
+        // The full request has been read; drop the connection before any answer so
+        // the caller sees a broken write whose outcome it cannot know.
+        if (rule.drop.apply !== false) applyWriteFields(target, payload, rule);
+        response.destroy();
+        return;
+      }
       if (target?.runtime_only) {
         // Real CPA rejects plugin virtual credentials outright. Runtime-only cards
         // are refused here too: the console already disables the write, and a
@@ -931,24 +990,7 @@ export function createFakeCpaServer({
         json(response, 409, { error: 'plugin virtual auth cannot be modified directly; edit or delete the source auth file' });
         return;
       }
-      if (target && rule?.skipApply !== true) {
-        if (payload.priority !== undefined) target.priority = payload.priority;
-        if (payload.weight !== undefined) target.weight = payload.weight;
-        if (payload.note !== undefined) target.note = payload.note;
-        if (payload.prefix !== undefined) target.prefix = payload.prefix;
-        if (payload.proxy_url !== undefined) target.proxy_url = payload.proxy_url;
-        if (payload.disable_cooling !== undefined) target.disable_cooling = payload.disable_cooling;
-        if (payload.websockets !== undefined) target.websockets = payload.websockets;
-        if (payload.using_api !== undefined) target.using_api = payload.using_api;
-        if (payload.excluded_models !== undefined) target.excluded_models = payload.excluded_models;
-        if (payload.expired !== undefined) target.expired = payload.expired;
-        // CPA removes the retry override on null rather than storing it.
-        if (payload.request_retry === null) delete target.request_retry;
-        else if (payload.request_retry !== undefined) target.request_retry = payload.request_retry;
-        if (payload.request_scoped_errors !== undefined) target.request_scoped_errors = payload.request_scoped_errors;
-        if (payload.model_aliases !== undefined) target.model_aliases = payload.model_aliases;
-        if (rule?.volatile) volatileWriteNames.add(target.name);
-      }
+      applyWriteFields(target, payload, rule);
       json(response, 200, { status: 'ok' });
       return;
     }
@@ -1650,8 +1692,12 @@ export function createFakeCpaServer({
     setWriteRules(rules) { writeRules.splice(0, writeRules.length, ...rules.map((rule) => ({ ...rule }))); },
     clearWriteRules() { writeRules.length = 0; },
     writeRules() { return writeRules.map((rule) => ({ ...rule })); },
+    addReadRule(rule) { readRules.push({ ...rule }); return readRules.length; },
+    setReadRules(rules) { readRules.splice(0, readRules.length, ...rules.map((rule) => ({ ...rule }))); },
+    clearReadRules() { readRules.length = 0; },
+    readRules() { return readRules.map((rule) => ({ ...rule })); },
     writeCount() { return writeCounter; },
-    resetWriteCounters() { writeCounter = 0; },
+    resetWriteCounters() { writeCounter = 0; hasWritten = false; readsSinceWrite = 0; },
     // Mark a card's priority writes as memory-only: they read back until a
     // restart, which then restores the seeded number.
     setWritePersistence(name, durable) {

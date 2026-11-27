@@ -69,6 +69,21 @@ export function fakeCpaControl(fakeCpa, method, path, body = {}) {
     case 'DELETE /write-rules':
       fixture.clearWriteRules();
       return { rules: [] };
+    case 'GET /read-rules':
+      return { rules: fixture.readRules() };
+    case 'PUT /read-rules': {
+      if (!Array.isArray(body?.rules)) throw new ControlError(400, 'read-rules needs a rules array');
+      fixture.setReadRules(body.rules);
+      return { rules: fixture.readRules() };
+    }
+    case 'POST /read-rules': {
+      if (body?.rule == null || typeof body.rule !== 'object') throw new ControlError(400, 'read-rules needs a rule object');
+      fixture.addReadRule(body.rule);
+      return { rules: fixture.readRules() };
+    }
+    case 'DELETE /read-rules':
+      fixture.clearReadRules();
+      return { rules: [] };
     case 'POST /write-persistence': {
       if (typeof body?.name !== 'string' || body.name === '') throw new ControlError(400, 'write-persistence needs a credential name');
       fixture.setWritePersistence(body.name, body.durable !== false);
