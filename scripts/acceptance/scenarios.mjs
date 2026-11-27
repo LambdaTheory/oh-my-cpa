@@ -325,7 +325,7 @@ export const SCENARIOS = [
   },
   ...managedStates.map(({ state, scenario }) => ({
     id: `quota-lending-managed-${state}`,
-    name: `a ${state} provider shows the same bar on every pool, with only the actions that state allows`,
+    name: `the ${state} bar reads the same on every pool of one provider, with only the actions that state allows`,
     options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(scenario.clock) },
     run: scenario.run,
   })),

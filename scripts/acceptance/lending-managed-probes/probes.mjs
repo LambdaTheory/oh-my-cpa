@@ -7,7 +7,7 @@
  * settings group and the entry are reachable today; the pool bars arrive with the page mount and
  * their scenarios are registered with it.
  */
-import { until, settleLayout } from '../harness.mjs';
+import { until, settleLayout, measureStable } from '../harness.mjs';
 import { createManagedClock, managedFixtures } from './fixtures.mjs';
 
 const STATE_LABEL = {
@@ -58,7 +58,7 @@ export function managedStateScenario(state) {
       await until(async () => (await rows.count()) === 2, { label: 'the adjustment records to load' });
       const first = (await rows.first().innerText()).replace(/\s+/g, ' ');
       check('the newest adjustment is read first, with its source, move and reason',
-        first.includes('automatic') && first.includes('10 → -10') && first.includes('Applied')
+        /automatic/i.test(first) && first.includes('10 → -10') && first.includes('Applied')
           && first.includes('a card refilled and the order flipped'), first);
       check('the log links to the operation audit',
         (await bar.getByRole('link', { name: 'See everything in the operation audit' }).getAttribute('href') ?? '').endsWith('/audit'));
@@ -221,11 +221,14 @@ export function managedNarrowScenario() {
     await page.getByRole('button', { name: 'Leave managed mode' }).click();
     const dialog = page.locator('.ant-modal:visible');
     await dialog.waitFor({ timeout: 10_000 });
-    const box = await dialog.evaluate((node) => {
-      const rect = node.getBoundingClientRect();
-      return { width: rect.width, viewport: window.innerWidth };
-    });
-    check('the confirmation takes the phone width', box.width >= box.viewport - 2, JSON.stringify(box));
+    const width = await measureStable(
+      () => dialog.evaluate((node) => node.getBoundingClientRect().width),
+      { page, label: 'the leave confirmation width' },
+    );
+    const viewport = await page.evaluate(() => window.innerWidth);
+    // antd keeps an 8px gutter on each side of a 100%-wide dialog, so "the phone width" is the
+    // viewport minus that gutter, not the raw viewport.
+    check('the confirmation takes the phone width', width >= viewport - 20, `${width} of ${viewport}`);
     const buttons = page.locator('.ant-modal:visible .ant-btn-block');
     check('both confirmation buttons span the dialog', (await buttons.count()) === 2);
     await page.getByRole('button', { name: /Cancel/ }).click();

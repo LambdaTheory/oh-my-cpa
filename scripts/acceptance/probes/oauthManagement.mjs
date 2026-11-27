@@ -1635,6 +1635,9 @@ async function verifyLendingStates({ base, page, context, check }) {
     if (result.status) await fulfillFixture(route, { status: result.status, json: result.json });
     else await route.fulfill({ json: result });
   });
+  // This probe moves managed state through the lending payload alone, so the managed list answers
+  // empty and the status bar reads the state the pool itself carries.
+  await context.route('**/management/quota/lending/managed', (route) => route.fulfill({ json: { providers: [] } }));
   page.on('request', onRequest);
   page.on('request', countQuota);
   try {
@@ -2217,15 +2220,23 @@ async function verifyLendingStates({ base, page, context, check }) {
 
     // --- AC-30..AC-37: the control, the sheet, the wait, the result and the undo.
     useWrite('hold');
+    await gotoLending();
+    check('write: an unmanaged pool offers both ways in, the manual control and the managed one',
+      (await page.locator('[data-lending-apply]').count()) === 1
+        && (await page.locator('[data-lending-managed-join]').count()) === 1);
     writeProbe.setManagedState('running');
     await gotoLending();
     check('write: a managed pool hides the apply control',
       (await page.locator('[data-lending-apply]').count()) === 0 && (await poolState()) === 'advised');
+    check('write: while a managed pool runs, joining is gone as well',
+      (await page.locator('[data-lending-managed-join]').count()) === 0);
     writeProbe.setManagedState('paused');
     await gotoLending();
     const applyButton = page.locator('[data-lending-apply]');
     check('write: pausing managed hosting restores the apply control',
       (await applyButton.count()) === 1 && (await applyButton.innerText()).trim() === 'Set from advice');
+    check('write: a paused managed pool still cannot be joined again',
+      (await page.locator('[data-lending-managed-join]').count()) === 0);
 
     await applyButton.click();
     const applyDialog = page.locator('[data-lending-apply-dialog]');
