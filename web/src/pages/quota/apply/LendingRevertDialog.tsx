@@ -8,7 +8,7 @@ import {
 import { useT } from '../../../i18n';
 import { Notice } from '../../../components/feedback';
 import { lendingPriorityText } from '../lendingAdvice';
-import { applyOutcomeKind, hasUnknownCard, isEveryCardInEffect } from './lendingWriteModel';
+import { applyOutcomeKind, hasUnknownCard, isWrittenWithoutFailures } from './lendingWriteModel';
 import { describeWriteFailure, type WriteFailure } from './LendingApplyDialog';
 import { WriteResultRows } from './LendingWriteResult';
 import styles from './LendingApply.module.css';
@@ -92,7 +92,7 @@ export function LendingRevertDialog({ batchId, open, onClose, onReverted }: Lend
           : t('quota.lending.revert.result.unknown_title_first');
       }
       if (outcome === 'needs_review') {
-        return isEveryCardInEffect(response)
+        return isWrittenWithoutFailures(response)
           ? t('quota.lending.revert.result.success')
           : t('quota.lending.revert.result.partial', { restored: response.counts.applied });
       }
@@ -125,6 +125,16 @@ export function LendingRevertDialog({ batchId, open, onClose, onReverted }: Lend
         canRestore ? (
           <Button key="revert" type="primary" onClick={() => { void run(); }}>
             {t('quota.lending.revert.confirm')}
+          </Button>
+        ) : null,
+      ];
+    }
+    if (outcome === 'partial' || outcome === 'unknown' || outcome === 'needs_review') {
+      return [
+        <Button key="leave" onClick={onClose}>{t('quota.lending.apply.result.leave')}</Button>,
+        batchId ? (
+          <Button key="retry" type="primary" onClick={() => { void loadPreview(batchId); }}>
+            {t('quota.lending.apply.result.retry_one')}
           </Button>
         ) : null,
       ];
@@ -220,18 +230,25 @@ interface LendingRevertBarProps {
   poolId: string;
   batchId: string;
   count?: number;
+  source?: 'manual' | 'auto';
   onRevert: (batchId: string) => void;
 }
 
 /** The one line under a pool right after a write: what was just set, and the way back from it. */
-export function LendingRevertBar({ poolId, batchId, count, onRevert }: LendingRevertBarProps) {
+export function LendingRevertBar({ poolId, batchId, count, source, onRevert }: LendingRevertBarProps) {
   const t = useT();
   return (
-    <div className={styles['revert-bar']} data-lending-revert-bar={poolId}>
+    <div
+      className={styles['revert-bar']}
+      data-lending-revert-bar={poolId}
+      data-lending-revert-source={source ?? 'manual'}
+    >
       <button type="button" className={styles['revert-link']} onClick={() => onRevert(batchId)}>
-        {count == null
-          ? t('quota.lending.revert.bar_plain')
-          : t('quota.lending.revert.bar', { n: count })}
+        {source === 'auto'
+          ? t('quota.lending.revert.bar_auto')
+          : count == null
+            ? t('quota.lending.revert.bar_plain')
+            : t('quota.lending.revert.bar', { n: count })}
       </button>
     </div>
   );

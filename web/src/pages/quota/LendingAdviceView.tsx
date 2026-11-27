@@ -457,6 +457,7 @@ function PoolBlock({
           poolId={pool.id}
           batchId={pool.revert_batch_id}
           count={revertCounts?.[pool.revert_batch_id] ?? pool.revert_card_count}
+          source={pool.revert_source}
           onRevert={onRevert}
         />
       )}
@@ -525,6 +526,7 @@ function NoAdvicePool({
           poolId={pool.id}
           batchId={pool.revert_batch_id}
           count={revertCounts?.[pool.revert_batch_id] ?? pool.revert_card_count}
+          source={pool.revert_source}
           onRevert={onRevert}
         />
       )}

@@ -330,12 +330,14 @@ two states, `groupLendingUnpooled` counting each reason once per credential, and
 `scripts/test-lending-apply.ts` owns the write path's pure layer: when the apply control
 appears across the switch and managed states, the folded "not written" list, the request built
 from the sheet's rows, the five result shapes, retrying only the attempted failures, the
-read-back merge (including an already-applied retry) and the revert merge, and each refusal's
-answer.
+card-driven result classification (a skip-only batch still reads as written), the retry's
+remaining count, the read-back merge (including an already-applied retry) and the revert merge,
+and each refusal's answer.
 `web/tests/lending-apply.component.test.tsx` owns the rendered write surfaces: the
 confirmation sheet, the writing state that cannot be closed, the five result screens, the
-needs-review warning, the revert preview and confirmation, each refusal shown without a blank page, and both controls
-absent when the payload carries no `write_enabled`.
+needs-review warning, the skip-only written title, the one-card retry message, the revert-source
+label, the revert preview and confirmation, each refusal shown without a blank page, and both
+controls absent when the payload carries no `write_enabled`.
 `scripts/test-oauth-sort.ts` and `scripts/test-auth-file-logic.ts` own the "soonest natural reset"
 sort: short windows excluded, nulls last, equal instants ordered by lower remaining then name.
 The credential-quota suite adds the exact/derived/text-only reset label, the fast-reset high/low

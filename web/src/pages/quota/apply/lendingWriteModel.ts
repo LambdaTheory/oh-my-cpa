@@ -101,18 +101,44 @@ export function hasUnknownCard(response: LendingWriteResponse): boolean {
   return response.cards.some((card) => card.status === UNKNOWN_WRITE_STATUS);
 }
 
-/** True when every requested card is in effect (`applied` or `already_applied`). */
-export function isEveryCardInEffect(response: LendingWriteResponse): boolean {
-  return response.counts.requested > 0 && response.counts.applied === response.counts.requested;
+export function isCardInEffect(card: LendingWriteCardResult): boolean {
+  return card.status === 'applied' || card.status === 'already_applied';
+}
+
+export function isCardFailed(card: LendingWriteCardResult): boolean {
+  return card.status === 'refused' || card.status === 'readback_mismatch' || card.status === 'record_failed';
+}
+
+/** True when something was written and nothing failed, was left unattempted or is uncertain. */
+export function isWrittenWithoutFailures(response: LendingWriteResponse): boolean {
+  if (hasUnknownCard(response)) return false;
+  if (response.cards.some((card) => isCardFailed(card) || card.status === 'not_attempted')) return false;
+  return response.cards.some(isCardInEffect);
 }
 
 export function applyOutcomeKind(response: LendingWriteResponse): ApplyOutcomeKind {
   if (response.result === 'needs_review') return 'needs_review';
   if (response.result === 'interrupted') return 'interrupted';
   if (hasUnknownCard(response)) return 'unknown';
-  if (response.result === 'success') return 'success';
-  if (response.result === 'partial') return 'partial';
+  const isInEffect = response.cards.some(isCardInEffect);
+  const isFailed = response.cards.some(isCardFailed);
+  const isStopped = response.cards.some((card) => card.status === 'not_attempted');
+  // A batch that only skipped cards during the pre-write check still reads as written: nothing
+  // failed, so "写了一半" would overstate it (PRD v1.0.2, Q-6).
+  if (isFailed || isStopped) return isInEffect ? 'partial' : 'nothing';
+  if (isInEffect) return 'success';
+  if (response.cards.some((card) => card.status.startsWith('skipped_'))) return 'skipped';
   return response.counts.failed > 0 ? 'nothing' : 'skipped';
+}
+
+/** How many later cards in the batch a one-card retry leaves untouched (PRD v1.0.2, Q-24). */
+export function cardsBehindRetry(
+  response: LendingWriteResponse,
+  retried: LendingWriteCardResult,
+): number {
+  const index = response.cards.findIndex((card) => card.auth_index === retried.auth_index);
+  if (index < 0) return 0;
+  return response.cards.slice(index + 1).filter((card) => !isCardInEffect(card)).length;
 }
 
 export interface WriteFailureShape {
@@ -220,6 +246,7 @@ export function mergeApplyIntoOverview(
             revert_batch_id: revert.batch_id,
             revert_expires_at_ms: revert.expires_at_ms,
             revert_available: revert.available,
+            revert_source: 'manual',
           }
           : {}),
       });
