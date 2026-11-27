@@ -127,10 +127,7 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 	// were not written are adopted at their current value, so a later manual edit
 	// to any of them is detected. Adopting after the writes avoids overwriting a
 	// just-written baseline with the pre-write value.
-	appliedValue := make(map[string]struct {
-		value   int
-		batchID string
-	})
+	written := make(map[string]struct{})
 	lastBatchID := ""
 	var adjustment []AdjustmentCard
 	appliedPools := make(map[string]string)
@@ -143,10 +140,7 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 			if card.NewPriority != nil {
 				value = *card.NewPriority
 			}
-			appliedValue[card.AuthIndex] = struct {
-				value   int
-				batchID string
-			}{value: value, batchID: apply.BatchID}
+			written[card.AuthIndex] = struct{}{}
 			appliedPools[apply.PoolID] = apply.BatchID
 			lastBatchID = apply.BatchID
 			adjustment = append(adjustment, AdjustmentCard{AuthIndex: card.AuthIndex, Name: card.Name, OldPriority: card.OldPriority, NewPriority: value})
@@ -157,19 +151,17 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 			if !card.PriorityKnown || card.Priority == nil {
 				continue
 			}
-			value := *card.Priority
-			batchID := lastBatchID
-			if applied, ok := appliedValue[card.AuthIndex]; ok {
-				value = applied.value
-				batchID = applied.batchID
+			if _, ok := written[card.AuthIndex]; ok {
+				// The engine recorded this card's baseline with the batch that wrote it.
+				continue
 			}
+			value := *card.Priority
 			if err := s.store.UpsertPriorityBaseline(ctx, Baseline{
 				AuthIndex:   card.AuthIndex,
 				Name:        card.Name,
 				Provider:    normalized,
 				Priority:    value,
 				Source:      lending.SourceManual,
-				BatchID:     batchID,
 				UpdatedAtMS: nowMS,
 			}); err != nil {
 				return JoinResult{}, err

@@ -59,7 +59,8 @@ func TestRepoKeyIdentityMigration068From067PreservesOldRegistration(t *testing.T
 	}
 	if wantCount, wantMax := 62+later, versions[len(versions)-1]; ledgerCount != wantCount || maxVersion != wantMax {
 		t.Fatalf("post-upgrade ledger count/max = %d/%d, want %d/%d", ledgerCount, maxVersion, wantCount, wantMax)
-	}	repo := New(db)
+	}
+	repo := New(db)
 	binding, err := repo.GetActiveRepoKeyBinding(ctx, "default", "legacy-org/existing-repo")
 	if err != nil || binding.ID != "existing" || binding.KeyFingerprint != "synthetic-fp-existing" {
 		t.Fatal("canonical lookup lost the old key registration")

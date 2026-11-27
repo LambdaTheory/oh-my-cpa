@@ -184,36 +184,26 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 	automationService := handler.BuildAutomationService()
 	handler.SetAutomation(automationService)
 	// Quota-lending writes share the console's global provider-write gate, so a
-	// batch cannot interleave with another whole-list configuration write.
-	handler.SetLendingEngine(handler.BuildLendingEngine())
+	// batch cannot interleave with another whole-list configuration write. Its
+	// master switch resolves through the handler, which reads the managed settings
+	// table, so the console, the loop and the engine cannot disagree.
+	lendingEngine := handler.BuildLendingEngine()
+	handler.SetLendingEngine(lendingEngine)
 
 	// Quota-lending managed hosting shares one service between the HTTP routes and
 	// the background pass, so a pause and a pass cannot interleave. The advice comes
 	// from the handler's own projection, which is the same one the lending page reads.
 	managedService := managed.New(managed.Deps{
-		Store:    repo,
-		Writer:   nil,
-		Notifier: lending.NopNotifier{},
-		Audit:    handler.ManagedAudit(),
-		Advice:   handler.LendingAdvice,
-		Now:      time.Now,
-		Location: repo.Timezone().Location,
-		Enabled: func(webEnabled bool) bool {
-			if cfg.Lending.Enabled != nil {
-				return *cfg.Lending.Enabled
-			}
-			return webEnabled
-		},
-		EnabledSource: func(webEnabled bool) string {
-			if cfg.Lending.Enabled == nil {
-				return "web"
-			}
-			if *cfg.Lending.Enabled {
-				return "env_force_on"
-			}
-			return "env_force_off"
-		},
-		LoopAllowed: cfg.Lending.Enabled == nil || *cfg.Lending.Enabled,
+		Store:         repo,
+		Writer:        handler.BuildManagedWriter(lendingEngine),
+		Notifier:      lending.NopNotifier{},
+		Audit:         handler.ManagedAudit(),
+		Advice:        handler.LendingAdvice,
+		Now:           time.Now,
+		Location:      repo.Timezone().Location,
+		Enabled:       managed.DeploymentSwitch(cfg.Lending.Enabled),
+		EnabledSource: managed.DeploymentSource(cfg.Lending.Enabled),
+		LoopAllowed:   cfg.Lending.Enabled == nil || *cfg.Lending.Enabled,
 		Options: managed.Options{
 			PoolInterval:   cfg.Lending.PoolInterval,
 			CardDailyLimit: cfg.Lending.CardDailyLimit,
@@ -233,6 +223,11 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		logger.Warn("feishu notifications could not be built", "error", feishuErr)
 	} else {
 		handler.SetFeishuAPI(feishuAPI)
+		// Managed-lending notifications: the loop emits every state change, the bot
+		// filters by the operator's level, queues through a quiet window and delivers.
+		// Both seams are set before either loop starts.
+		managedService.SetNotifier(feishuAPI.Service())
+		feishuAPI.Service().SetNotifyLevel(managedService.NotifyLevel)
 	}
 
 	// Zero-config pricing: the service syncs from OpenRouter once at startup and

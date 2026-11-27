@@ -434,6 +434,7 @@ func decodeManagedLendingJSON(writer http.ResponseWriter, request *http.Request,
 // the AC-39 eligibility verdict. It is a read: no state is changed.
 func (h *Handler) applyManagedOverview(ctx context.Context, dto *lendingOverviewDTO, result quota.LendingResult) {
 	statuses := map[string]managed.ProviderStatus{}
+	nowMS := h.now().UnixMilli()
 	if h.managed != nil {
 		if view, err := h.managed.Settings(ctx); err == nil {
 			dto.WriteEnabled = view.Enabled
@@ -451,12 +452,14 @@ func (h *Handler) applyManagedOverview(ctx context.Context, dto *lendingOverview
 			pool.ManagedReasonCode = status.ReasonCode
 		}
 		pool.ManagedEligible, pool.ManagedEligibilityReason = managed.ProviderEligibility(result, pool.Provider)
+		h.applyPoolRevert(ctx, pool, nowMS)
 	}
 }
 
 // applyManagedDetail is the detail route's version of the same decoration.
 func (h *Handler) applyManagedDetail(ctx context.Context, dto *lendingDetailDTO, result quota.LendingResult) {
 	statuses := map[string]managed.ProviderStatus{}
+	nowMS := h.now().UnixMilli()
 	if h.managed != nil {
 		if view, err := h.managed.Settings(ctx); err == nil {
 			dto.WriteEnabled = view.Enabled
@@ -475,4 +478,50 @@ func (h *Handler) applyManagedDetail(ctx context.Context, dto *lendingDetailDTO,
 		dto.Pool.ManagedReasonCode = status.ReasonCode
 	}
 	dto.Pool.ManagedEligible, dto.Pool.ManagedEligibilityReason = managed.ProviderEligibility(result, dto.Pool.Provider)
+	h.applyPoolRevert(ctx, dto.Pool, nowMS)
+}
+
+// applyPoolRevert fills the one-click revert bar's pointers. The bar only appears
+// while the latest manual write batch is inside its window and at least one card
+// it wrote still holds the value OMC set; a card an operator has edited since then
+// is not restorable and must not make the bar promise a revert it would skip.
+func (h *Handler) applyPoolRevert(ctx context.Context, pool *lendingPoolDTO, nowMS int64) {
+	if h.repo == nil {
+		return
+	}
+	batch, err := h.repo.LatestRevertableLendingBatch(ctx, pool.ID, nowMS)
+	if err != nil || batch == nil {
+		return
+	}
+	snapshots, err := h.repo.LendingSnapshots(ctx, batch.ID)
+	if err != nil {
+		if h.logger != nil {
+			h.logger.Warn("lending revert snapshots read failed", "batch", batch.ID, "error", err)
+		}
+		return
+	}
+	current := make(map[string]*int, len(pool.Cards))
+	for _, card := range pool.Cards {
+		current[card.AuthIndex] = card.Priority
+	}
+	restorable := 0
+	for _, snapshot := range snapshots {
+		if !snapshot.Written {
+			continue
+		}
+		priority, ok := current[snapshot.AuthIndex]
+		if !ok || priority == nil || *priority != snapshot.NewPriority {
+			continue
+		}
+		restorable++
+	}
+	if restorable == 0 {
+		return
+	}
+	pool.RevertBatchID = batch.ID
+	expiresAtMS := batch.RevertExpiresAtMS
+	pool.RevertExpiresAtMS = &expiresAtMS
+	cardCount := batch.AppliedCount
+	pool.RevertCardCount = &cardCount
+	pool.RevertAvailable = true
 }

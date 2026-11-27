@@ -120,6 +120,79 @@ func TestLendingDisabledRefusesEveryWrite(t *testing.T) {
 	}
 }
 
+// TestQuotaLendingExposesRevertCardCount pins the page-refresh contract: the
+// overview and the credential detail both carry the batch and the number of cards
+// it actually wrote, so the revert bar can say how many cards it would restore
+// without a follow-up request.
+func TestQuotaLendingExposesRevertCardCount(t *testing.T) {
+	fixture := startLendingWriteFixture(t, true)
+	response, payload := fixture.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply", fixture.applyBody(t))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("apply status = %d: %s", response.StatusCode, payload)
+	}
+	var applied lendingApplyResultDTO
+	if err := json.Unmarshal(payload, &applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied.BatchID == "" || applied.Counts.Applied == 0 {
+		t.Fatalf("apply = %+v, want a written batch", applied)
+	}
+
+	response, payload = fixture.do(t, http.MethodGet, "/omc/api/v1/management/quota", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("overview status = %d: %s", response.StatusCode, payload)
+	}
+	var overview struct {
+		Lending *lendingOverviewDTO `json:"lending"`
+	}
+	if err := json.Unmarshal(payload, &overview); err != nil {
+		t.Fatal(err)
+	}
+	if overview.Lending == nil {
+		t.Fatal("overview carries no lending object")
+	}
+	assertRevertPointers(t, findLendingPoolDTO(t, overview.Lending.Pools, "codex:pro"), applied)
+
+	response, payload = fixture.do(t, http.MethodGet, "/omc/api/v1/management/quota/codex-b", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("detail status = %d: %s", response.StatusCode, payload)
+	}
+	var detail struct {
+		Lending *lendingDetailDTO `json:"lending"`
+	}
+	if err := json.Unmarshal(payload, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Lending == nil || detail.Lending.Pool == nil {
+		t.Fatal("detail carries no lending pool")
+	}
+	assertRevertPointers(t, detail.Lending.Pool, applied)
+}
+
+func findLendingPoolDTO(t *testing.T, pools []lendingPoolDTO, id string) *lendingPoolDTO {
+	t.Helper()
+	for index := range pools {
+		if pools[index].ID == id {
+			return &pools[index]
+		}
+	}
+	t.Fatalf("pool %q is missing from %+v", id, pools)
+	return nil
+}
+
+func assertRevertPointers(t *testing.T, pool *lendingPoolDTO, applied lendingApplyResultDTO) {
+	t.Helper()
+	if !pool.RevertAvailable || pool.RevertBatchID != applied.BatchID {
+		t.Fatalf("revert pointers = %+v, want the available batch %s", pool, applied.BatchID)
+	}
+	if pool.RevertExpiresAtMS == nil || *pool.RevertExpiresAtMS <= 0 {
+		t.Fatalf("revert_expires_at_ms = %v, want a positive instant", pool.RevertExpiresAtMS)
+	}
+	if pool.RevertCardCount == nil || *pool.RevertCardCount != applied.Counts.Applied {
+		t.Fatalf("revert_card_count = %v, want %d", pool.RevertCardCount, applied.Counts.Applied)
+	}
+}
+
 func TestLendingRevertExpiredAndMissing(t *testing.T) {
 	fixture := startLendingWriteFixture(t, true)
 	seedLendingBatch(t, fixture, "batch-expired", lendingContractNowMS-1)

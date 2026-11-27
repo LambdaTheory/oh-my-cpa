@@ -54,19 +54,3 @@ CREATE TABLE IF NOT EXISTS quota_lending_settings (
 );
 INSERT OR IGNORE INTO quota_lending_settings (id, web_enabled, notification_level, updated_at_ms)
 VALUES (1, 0, 'all', 0);
-
--- The write engine owns quota_lending_priority_baseline in migration 069. Declaring
--- the same table here with IF NOT EXISTS keeps the managed slice runnable and its
--- tests meaningful before that migration lands; on a database that has 069 this is a
--- no-op, and 069 remains the authority on the columns.
-CREATE TABLE IF NOT EXISTS quota_lending_priority_baseline (
-	auth_index TEXT PRIMARY KEY,
-	name TEXT NOT NULL,
-	provider TEXT NOT NULL,
-	priority INTEGER NOT NULL,
-	source TEXT NOT NULL,
-	batch_id TEXT NOT NULL,
-	updated_at_ms INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_quota_lending_priority_baseline_provider
-ON quota_lending_priority_baseline(provider);

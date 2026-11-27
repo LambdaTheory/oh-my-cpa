@@ -34,20 +34,56 @@ func (c *testClock) Advance(duration time.Duration) { c.Set(c.Now().Add(duration
 
 type fakeWriter struct {
 	mu      sync.Mutex
+	store   *fakeStore
 	calls   []WriteRequest
 	respond func(WriteRequest, int) (WriteResult, error)
 }
 
-func (w *fakeWriter) ApplyPool(_ context.Context, request WriteRequest) (WriteResult, error) {
+func (w *fakeWriter) ApplyPool(ctx context.Context, request WriteRequest) (WriteResult, error) {
 	w.mu.Lock()
 	w.calls = append(w.calls, request)
 	index := len(w.calls)
 	respond := w.respond
+	store := w.store
 	w.mu.Unlock()
+	var result WriteResult
+	var err error
 	if respond != nil {
-		return respond(request, index)
+		result, err = respond(request, index)
+	} else {
+		result = successfulWrite(request, index)
 	}
-	return successfulWrite(request, index), nil
+	// The real engine records the baseline of every card it wrote; the fake does
+	// the same so the loop reads it back through LastSet, not from its own write.
+	if err == nil && store != nil {
+		for _, card := range result.Cards {
+			if card.Status != CardApplied {
+				continue
+			}
+			value := card.TargetPriority
+			if card.NewPriority != nil {
+				value = *card.NewPriority
+			}
+			_ = store.UpsertPriorityBaseline(ctx, Baseline{
+				AuthIndex: card.AuthIndex,
+				Name:      card.Name,
+				Priority:  value,
+				Source:    request.Source,
+				BatchID:   result.BatchID,
+			})
+		}
+	}
+	return result, err
+}
+
+func (w *fakeWriter) LastSet(_ context.Context, authIndex string) (int, bool, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.store == nil {
+		return 0, false, nil
+	}
+	baseline, ok := w.store.baselines[authIndex]
+	return baseline.Priority, ok, nil
 }
 
 func (w *fakeWriter) callCount() int {
@@ -118,9 +154,10 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	store := newFakeStore()
 	env := &testEnv{
-		store:    newFakeStore(),
-		writer:   &fakeWriter{},
+		store:    store,
+		writer:   &fakeWriter{store: store},
 		notifier: &fakeNotifier{},
 		clock:    &testClock{now: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)},
 		enabled:  func(webEnabled bool) bool { return webEnabled },

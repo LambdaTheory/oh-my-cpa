@@ -33,9 +33,9 @@ type Service struct {
 	mu sync.Mutex
 }
 
-// New builds the service from its dependencies. A missing writer is a real state
-// while the write engine is not wired yet: reads and control actions work, joins
-// answer "engine unavailable", and the loop does nothing.
+// New builds the service from its dependencies. The application wires the write
+// engine; a missing writer keeps reads and control actions working, but joins
+// answer "engine unavailable", which is what a handler test without one sees.
 func New(deps Deps) *Service {
 	options := deps.Options.normalized()
 	service := &Service{
@@ -79,6 +79,19 @@ func (s *Service) Configured() bool { return s != nil && s.store != nil }
 
 // Options returns the effective options, for the wiring and tests.
 func (s *Service) Options() Options { return s.options }
+
+// SetNotifier attaches the delivery side after construction: the bot is built
+// after this service, whose events it receives. It must run before the loop
+// starts, because notify reads the field without the service lock.
+func (s *Service) SetNotifier(notifier lending.Notifier) {
+	if s == nil {
+		return
+	}
+	if notifier == nil {
+		notifier = lending.NopNotifier{}
+	}
+	s.notifier = notifier
+}
 
 func (s *Service) loggerOrDefault() *slog.Logger {
 	if s.logger != nil {

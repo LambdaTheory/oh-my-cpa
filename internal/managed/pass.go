@@ -563,21 +563,6 @@ func (s *Service) recordApplied(ctx context.Context, state *ProviderState, work 
 	day := s.dayKey(s.nowTime())
 	for index := range applied {
 		card := &applied[index]
-		newPriority := card.TargetPriority
-		if card.NewPriority != nil {
-			newPriority = *card.NewPriority
-		}
-		if err := s.store.UpsertPriorityBaseline(ctx, Baseline{
-			AuthIndex:   card.AuthIndex,
-			Name:        card.Name,
-			Provider:    state.Provider,
-			Priority:    newPriority,
-			Source:      lending.SourceAuto,
-			BatchID:     batchID,
-			UpdatedAtMS: nowMS,
-		}); err != nil {
-			return nil, 0, err
-		}
 		count, err := s.store.IncrementCardDailyCount(ctx, card.AuthIndex, day, nowMS)
 		if err != nil {
 			return nil, 0, err
@@ -654,28 +639,23 @@ func (s *Service) rebaseline(ctx context.Context, provider string, pools []quota
 }
 
 func (s *Service) detectManualChange(ctx context.Context, pools []quota.LendingPool) (bool, ReasonValues, error) {
-	indexes := make([]string, 0)
-	for _, pool := range pools {
-		for _, card := range pool.Cards {
-			indexes = append(indexes, card.AuthIndex)
-		}
-	}
-	baselines, err := s.store.ListPriorityBaselines(ctx, indexes)
-	if err != nil {
-		return false, ReasonValues{}, err
+	if s.writer == nil {
+		return false, ReasonValues{}, nil
 	}
 	for _, pool := range pools {
 		for _, card := range pool.Cards {
 			if !card.PriorityKnown || card.Priority == nil {
 				continue
 			}
-			baseline, ok := baselines[card.AuthIndex]
+			lastSet, ok, err := s.writer.LastSet(ctx, card.AuthIndex)
+			if err != nil {
+				return false, ReasonValues{}, err
+			}
 			if !ok {
 				continue
 			}
-			if baseline.Priority != *card.Priority {
+			if lastSet != *card.Priority {
 				current := *card.Priority
-				lastSet := baseline.Priority
 				return true, ReasonValues{
 					CardName:        displayCardName(card),
 					AuthIndex:       card.AuthIndex,
@@ -689,15 +669,14 @@ func (s *Service) detectManualChange(ctx context.Context, pools []quota.LendingP
 }
 
 func (s *Service) lastSetFor(ctx context.Context, authIndex string) (*int, error) {
-	baselines, err := s.store.ListPriorityBaselines(ctx, []string{authIndex})
-	if err != nil {
+	if s.writer == nil {
+		return nil, nil
+	}
+	value, ok, err := s.writer.LastSet(ctx, authIndex)
+	if err != nil || !ok {
 		return nil, err
 	}
-	if baseline, ok := baselines[authIndex]; ok {
-		value := baseline.Priority
-		return &value, nil
-	}
-	return nil, nil
+	return &value, nil
 }
 
 func (s *Service) dailyLimitReached(ctx context.Context, works []poolWork, day string) (workCard, int, bool, error) {

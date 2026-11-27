@@ -37,6 +37,10 @@ func (w *recordingManagedWriter) ApplyPool(_ context.Context, request managed.Wr
 	return managed.WriteResult{BatchID: "test-batch", Result: managed.WriteSuccess, Cards: cards}, nil
 }
 
+func (w *recordingManagedWriter) LastSet(context.Context, string) (int, bool, error) {
+	return 0, false, nil
+}
+
 func startManagedLendingContract(t *testing.T) (quotaLendingContract, *recordingManagedWriter) {
 	t.Helper()
 	contract, cleanup := startLendingContractServer(t)

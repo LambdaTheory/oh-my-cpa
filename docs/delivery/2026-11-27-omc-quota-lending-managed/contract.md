@@ -348,7 +348,7 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 暂停 / 出错的 `reason_code` 必须是稳定枚举；状态条把 `reason_code` 翻成文案，`reason` 只作补充。
 
 - `restart_unverified`：启动时发现上次进程停在一个写到一半的批次上；先暂停，等人核对，不接着写。
-- `joined`：刚加入托管时的待命原因。
+- `joined`：刚加入托管时的原因；先配好写了卡时状态是 `running`，没有要写的卡时是 `idle`。
 - `adjusted`：循环自己写完一批之后的运行中原因。
 
 ### 5.3 接口
@@ -499,6 +499,7 @@ PM 在派发里补的规则，S8 按此实现：
 | `managed_eligibility_reason` | string | 否 | 不能托管时的稳定原因：`no_pool`、`no_long_window` |
 | `revert_batch_id` | string | 否 | 可以一键撤回的最近一个手动批次；没有则省略 |
 | `revert_expires_at_ms` | int64 | 否 | 该批次的撤回到期时刻；`revert_batch_id` 有值时才有 |
+| `revert_card_count` | int | 否 | 该批次实际写成的张数（批次的 `applied_count`）；`revert_batch_id` 有值时才有 |
 | `revert_available` | bool | 是 | 现在是否可以显示撤回条（有效期内且至少一张可恢复） |
 
 `lending.detail` 里的 `pool` 用同一组字段；没有池时 `pool` 仍为 `null`，不因新字段改变。

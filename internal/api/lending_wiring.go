@@ -37,21 +37,7 @@ func (h *Handler) BuildLendingEngine() *lending.Engine {
 		CardDailyLimit:    h.cfg.Lending.CardDailyLimit,
 		WriteRetry:        h.cfg.Lending.WriteRetry,
 		LoopInterval:      h.cfg.Lending.LoopInterval,
-		Enabled:           h.lendingEnabled,
+		Enabled:           h.lendingWriteEnabled,
 	}
 	return lending.New(lendingStore{repo: h.repo}, lendingWriteGate{gate: &h.providerWrites}, h.now, options)
-}
-
-// lendingEnabled resolves the deployment-side half of the master switch. The
-// PRD ships the feature off: an unset OMCPA_LENDING_ENABLED means the web switch
-// is the only way on, and S10 replaces this with the settings table that reads
-// it. Until then the safe reading is "off unless the deployment forces it on".
-func (h *Handler) lendingEnabled(context.Context) (bool, string) {
-	if h.cfg.Lending.Enabled == nil {
-		return false, "master_switch_off"
-	}
-	if *h.cfg.Lending.Enabled {
-		return true, ""
-	}
-	return false, "master_switch_off"
 }

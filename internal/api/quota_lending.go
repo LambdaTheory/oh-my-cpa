@@ -51,6 +51,10 @@ type lendingPoolDTO struct {
 	ManagedReasonCode        string                  `json:"managed_reason_code,omitempty"`
 	ManagedEligible          bool                    `json:"managed_eligible"`
 	ManagedEligibilityReason string                  `json:"managed_eligibility_reason,omitempty"`
+	RevertBatchID            string                  `json:"revert_batch_id,omitempty"`
+	RevertExpiresAtMS        *int64                  `json:"revert_expires_at_ms,omitempty"`
+	RevertCardCount          *int                    `json:"revert_card_count,omitempty"`
+	RevertAvailable          bool                    `json:"revert_available"`
 }
 
 type lendingCardDTO struct {

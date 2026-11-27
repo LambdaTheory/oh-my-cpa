@@ -357,6 +357,9 @@ type JoinResult struct {
 // cards, and the engine owns the write window, the read-back and the ledger.
 type Writer interface {
 	ApplyPool(ctx context.Context, request WriteRequest) (WriteResult, error)
+	// LastSet is the "value OMC set last" baseline the engine owns; absent means
+	// OMC never wrote that card.
+	LastSet(ctx context.Context, authIndex string) (int, bool, error)
 }
 
 // AdviceFunc is the same quota.ProjectLendingAdvice projection the page reads.
@@ -409,4 +412,30 @@ type Deps struct {
 	LoopAllowed bool
 	Options     Options
 	Logger      *slog.Logger
+}
+
+// DeploymentSwitch folds the deployment-side tristate into the effective master
+// switch: an unset OMCPA_LENDING_ENABLED leaves the stored web switch in charge,
+// and a set value overrides it. The application wiring and the assembly test call
+// this one function, so the default and the wiring cannot drift apart.
+func DeploymentSwitch(deployment *bool) func(bool) bool {
+	return func(webEnabled bool) bool {
+		if deployment != nil {
+			return *deployment
+		}
+		return webEnabled
+	}
+}
+
+// DeploymentSource names where the effective switch came from.
+func DeploymentSource(deployment *bool) func(bool) string {
+	return func(bool) string {
+		if deployment == nil {
+			return "web"
+		}
+		if *deployment {
+			return "env_force_on"
+		}
+		return "env_force_off"
+	}
 }

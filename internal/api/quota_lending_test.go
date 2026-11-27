@@ -243,7 +243,7 @@ func TestQuotaLendingDTOAllowlist(t *testing.T) {
 		t.Fatalf("pools = %+v", pools)
 	}
 	pool := pools[0].(map[string]any)
-	assertLendingKeys(t, pool, []string{"id", "provider", "plan_type", "plan_label", "window_kind", "state", "valid_until_ms", "observed_at_ms", "fresh_until_ms", "is_reference", "is_balanced", "needs_change_count", "hold_count", "reason_codes", "cards", "outside_cards", "managed_state", "managed_reason_code", "managed_eligible", "managed_eligibility_reason"})
+	assertLendingKeys(t, pool, []string{"id", "provider", "plan_type", "plan_label", "window_kind", "state", "valid_until_ms", "observed_at_ms", "fresh_until_ms", "is_reference", "is_balanced", "needs_change_count", "hold_count", "reason_codes", "cards", "outside_cards", "managed_state", "managed_reason_code", "managed_eligible", "managed_eligibility_reason", "revert_available"})
 	cards := pool["cards"].([]any)
 	if len(cards) != 2 {
 		t.Fatalf("cards = %+v", cards)

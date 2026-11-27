@@ -129,6 +129,10 @@ func (h *Handler) lendingEngineOrError(writer http.ResponseWriter) *lending.Engi
 func (h *Handler) lendingSession(request *http.Request, client *management.Client) lending.Session {
 	return lending.Session{
 		Gateway: client,
+		// The engine refuses a revert while the managed loop holds the provider
+		// (running or idle), so the console points the operator at "pause" instead
+		// of racing the next pass.
+		ManagedState: h.lendingManagedState,
 		Advice: func(ctx context.Context) (quota.LendingResult, error) {
 			overview, err := h.buildQuotaOverview(ctx, client)
 			if err != nil {

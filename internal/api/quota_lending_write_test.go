@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/managed"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
@@ -29,20 +30,52 @@ type lendingWriteFixture struct {
 
 func startLendingWriteFixture(t *testing.T, enabled bool) *lendingWriteFixture {
 	t.Helper()
+	return startLendingWriteServerAt(t, &enabled, 0)
+}
+
+// startLendingWriteServerAt wires the real handler, engine, adapter and managed
+// service over the fake gateway. deployment is the tristate the application reads
+// from OMCPA_LENDING_ENABLED: nil leaves the switch to the stored web setting.
+// upgradedFrom > 0 builds the database at that migration first, so an upgrade path
+// runs the same router a fresh install does.
+func startLendingWriteServerAt(t *testing.T, deployment *bool, upgradedFrom int) *lendingWriteFixture {
+	t.Helper()
 	fixture := &lendingWriteFixture{priorities: map[string]int{
 		"codex-a.json": 0,
 		"codex-b.json": 0,
 	}}
 	now := time.UnixMilli(lendingContractNowMS).UTC()
-	client, baseURL, repo := startDashboardTestServer(t, fixture.serve, func(appHandler *Handler) {
+	hook := func(appHandler *Handler) {
 		appHandler.nowFn = func() time.Time { return now }
 		// The test must not wait the production five seconds to prove a busy
 		// console refuses a write.
 		appHandler.providerWrites.acquireTimeout = 20 * time.Millisecond
-		appHandler.cfg.Lending.Enabled = &enabled
-		appHandler.SetLendingEngine(appHandler.BuildLendingEngine())
+		appHandler.cfg.Lending.Enabled = deployment
+		engine := appHandler.BuildLendingEngine()
+		appHandler.SetLendingEngine(engine)
+		// The master switch is one judgment: the settings table combined with the
+		// deployment value. Console write tests go through the same seam as
+		// production instead of trusting the engine's flag alone.
+		appHandler.SetManaged(managed.New(managed.Deps{
+			Store:         appHandler.repo,
+			Writer:        appHandler.BuildManagedWriter(engine),
+			Advice:        appHandler.LendingAdvice,
+			Now:           func() time.Time { return now },
+			Location:      func() *time.Location { return time.UTC },
+			Enabled:       managed.DeploymentSwitch(deployment),
+			EnabledSource: managed.DeploymentSource(deployment),
+			LoopAllowed:   deployment == nil || *deployment,
+		}))
 		fixture.handler = appHandler
-	})
+	}
+	var client *http.Client
+	var baseURL string
+	var repo *repository.Repository
+	if upgradedFrom > 0 {
+		client, baseURL, repo = startDashboardTestServerUpgraded(t, upgradedFrom, fixture.serve, hook)
+	} else {
+		client, baseURL, repo = startDashboardTestServer(t, fixture.serve, hook)
+	}
 	fixture.client = client
 	fixture.baseURL = baseURL
 	fixture.repo = repo
