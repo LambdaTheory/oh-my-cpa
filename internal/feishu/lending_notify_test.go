@@ -185,9 +185,10 @@ func TestLendingFailureExplainsTheCardAndWhereToGo(t *testing.T) {
 	}
 }
 
-// An unreadable result must not be described as a failed write: the write may
-// have landed, so the operator is sent to check the current number instead.
-func TestLendingFailureCopySeparatesUncertainFromDefinite(t *testing.T) {
+// The managed core normalizes ErrorCode to a closed set. Pin the copy for every
+// member, and keep a value outside it (the engine's cpa_rejected) on the neutral
+// sentence: an unreadable result must not be described as a failed write.
+func TestLendingFailureCopyPinsTheClosedErrorCodeSet(t *testing.T) {
 	cases := []struct {
 		name       string
 		errorCode  string
@@ -198,18 +199,13 @@ func TestLendingFailureCopySeparatesUncertainFromDefinite(t *testing.T) {
 	}{
 		{"readback mismatch", "readback_mismatch", "「卡 A」没写进去，读回来还是旧数字", "没读到现在的数字", false, false},
 		{"refused", "refused", "「卡 A」没写进去，CPA 没有接受", "网关", false, false},
-		{"record failed", "record_failed", "「卡 A」记录写不进，没有改动任何卡", "没写进去", false, false},
 		{"record unavailable", "record_unavailable", "「卡 A」记录写不进，没有改动任何卡", "没写进去", false, false},
 		{"gateway unavailable", "gateway_unavailable", "「卡 A」连不上 CPA，没有改动任何卡", "没写进去", false, false},
 		{"unknown", "unknown", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false, true},
-		{"uncertain", "uncertain", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false, true},
-		{"interrupted", "interrupted", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false, true},
-		{"batch timeout", "batch_timeout", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false, true},
 		{"needs review", "needs_review", "这批的记录没存全，请到卡详情核对现在的数字", "没写进去", true, false},
-		{"snapshot not recorded", "snapshot_not_recorded", "这批的记录没存全，请到卡详情核对现在的数字", "没写进去", true, false},
-		// A code the receiver has not been taught must stay neutral: only the
-		// contract's listed failures may claim the write did not land.
-		{"unrecognized code", "brand_new_code", "「卡 A」没成，请到卡详情核对", "没写进去", false, false},
+		{"internal error", "internal_error", "「卡 A」没成，请到卡详情核对", "没写进去", false, false},
+		// Outside the closed set; must never borrow a definite sentence.
+		{"engine-only code", "cpa_rejected", "「卡 A」没成，请到卡详情核对", "没写进去", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -600,11 +596,13 @@ func TestLendingFailureCopyCoversTheCodeTable(t *testing.T) {
 	definite := []struct{ code, want string }{
 		{"refused", "没写进去，CPA 没有接受"},
 		{"readback_mismatch", "没写进去，读回来还是旧数字"},
-		{"record_failed", "记录写不进，没有改动任何卡"},
 		{"record_unavailable", "记录写不进，没有改动任何卡"},
 		{"gateway_unavailable", "连不上 CPA，没有改动任何卡"},
-		{"not_attempted", "没轮到就停了"},
-		{"applied", "已生效"},
+		{"not_attempted", "没成，请到卡详情核对"},
+		{"applied", "没成，请到卡详情核对"},
+		{"internal_error", "没成，请到卡详情核对"},
+		{"cpa_rejected", "没成，请到卡详情核对"},
+		{"record_failed", "没成，请到卡详情核对"},
 		{"brand_new_code", "没成，请到卡详情核对"},
 	}
 	for _, tc := range definite {
@@ -617,19 +615,24 @@ func TestLendingFailureCopyCoversTheCodeTable(t *testing.T) {
 			t.Errorf("definiteFailureReason(%q) uses 网关: %q", tc.code, got)
 		}
 	}
-	for _, code := range []string{"unknown", "uncertain", "interrupted", "batch_timeout"} {
+	for _, code := range []string{"unknown"} {
 		if !isUncertainFailure(code) {
 			t.Errorf("isUncertainFailure(%q) = false, want true", code)
 		}
 	}
-	for _, code := range []string{"refused", "readback_mismatch", "record_failed", "not_attempted", "brand_new_code"} {
+	for _, code := range []string{"refused", "readback_mismatch", "record_unavailable", "gateway_unavailable", "needs_review", "internal_error", "cpa_rejected", "uncertain", "interrupted", "batch_timeout", "not_attempted"} {
 		if isUncertainFailure(code) {
 			t.Errorf("isUncertainFailure(%q) = true, want false", code)
 		}
 	}
-	for _, code := range []string{"needs_review", "snapshot_not_recorded"} {
+	for _, code := range []string{"needs_review"} {
 		if !isIncompleteRecordFailure(code) {
 			t.Errorf("isIncompleteRecordFailure(%q) = false, want true", code)
+		}
+	}
+	for _, code := range []string{"snapshot_not_recorded", "unknown", "internal_error"} {
+		if isIncompleteRecordFailure(code) {
+			t.Errorf("isIncompleteRecordFailure(%q) = true, want false", code)
 		}
 	}
 }
