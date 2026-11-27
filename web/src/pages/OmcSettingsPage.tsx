@@ -34,6 +34,7 @@ import { FeishuSettingsPanel } from '../components/feishu/FeishuSettingsPanel';
 import { SettingRow } from '../components/common/SettingRow';
 import { FontSettings } from '../components/settings/FontSettings';
 import { DataRetentionSettings } from '../components/settings/DataRetentionSettings';
+import { LendingManagedSettingsGroup } from '../components/settings/LendingManagedSettings';
 import { SidebarNavSettings } from '../components/settings/SidebarNavSettings';
 import { usePreference } from '../hooks/usePreference';
 import { Notice } from '../components/feedback';
@@ -213,6 +214,8 @@ export const OmcSettingsPage: React.FC = () => {
       </div>
 
       <QuotaAutoRefreshGroup />
+
+      <LendingManagedSettingsGroup />
 
       <DataRetentionSettings />
 

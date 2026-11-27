@@ -43,7 +43,7 @@ export function managedStateOf(pool: LendingPool): LendingManagedState {
   return pool.managed_state ?? 'not_managed';
 }
 
-export function isManagedState(state: LendingManagedState): boolean {
+export function isManagedState(state: LendingManagedState): state is Exclude<LendingManagedState, 'not_managed'> {
   return state !== 'not_managed';
 }
 

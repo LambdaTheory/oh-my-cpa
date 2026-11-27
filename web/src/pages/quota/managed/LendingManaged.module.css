@@ -1,0 +1,201 @@
+/* The managed-lending surfaces: one status bar, the two dialogs, the records list, and the one
+   header action. They sit inside the existing pool and page rhythm, so the spacing is the console's
+   small steps rather than a new scale. */
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.disabled-note {
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+.bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.bar-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bar-state {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.bar-summary {
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+.bar-summary .moves {
+  color: var(--fg);
+}
+
+.moves {
+  font-family: var(--font-mono);
+}
+
+.bar-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.join-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.join-column-title {
+  margin: 0 0 4px;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.join-column-body {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+
+.join-block {
+  margin-top: 14px;
+}
+
+.join-heading {
+  margin: 0 0 4px;
+  font-size: var(--text-base);
+}
+
+.join-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.join-row {
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  line-height: 1.7;
+}
+
+.join-empty {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+.result-head {
+  margin: 0 0 8px;
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.result-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.result-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-soft);
+  font-size: var(--text-md);
+}
+
+.result-name {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.result-move {
+  font-family: var(--font-mono);
+  color: var(--fg-2);
+}
+
+.result-status {
+  color: var(--fg-2);
+}
+
+.progress {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+.records {
+  margin-top: 4px;
+}
+
+.record {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border-soft);
+  font-size: var(--text-md);
+}
+
+.record-when {
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+
+.record-move {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.record-reason {
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.record-failed .record-move {
+  color: var(--warn);
+}
+
+.records-tools {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: var(--text-md);
+}
+
+.records-empty {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+@media (max-width: 760px) {
+  .join-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .result-row,
+  .record {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}

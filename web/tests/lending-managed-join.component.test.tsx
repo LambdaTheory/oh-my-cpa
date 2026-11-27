@@ -1,0 +1,208 @@
+import type { ReactNode } from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App as AntdApp } from 'antd';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { I18nProvider } from '../src/i18n';
+import { LendingManagedJoinButton } from '../src/pages/quota/managed/LendingManagedJoinButton';
+import { LendingManagedJoinDialog } from '../src/pages/quota/managed/LendingManagedJoinDialog';
+import type { LendingApplyResponse, LendingManagedJoinResponse } from '../src/api/lendingManaged';
+import type { LendingCard, LendingOverview, LendingPool } from '../src/types/quota';
+
+vi.mock('../src/api/lendingManaged', () => ({
+  joinLendingManaged: vi.fn(),
+}));
+
+import { joinLendingManaged } from '../src/api/lendingManaged';
+
+const NOW = Date.parse('2026-11-27T10:00:00Z');
+const joinMock = vi.mocked(joinLendingManaged);
+
+function card(overrides: Partial<LendingCard> = {}): LendingCard {
+  return {
+    auth_index: 'a1',
+    name: 'codex-a.json',
+    display_name: 'A',
+    role: 'suggested',
+    priority: 0,
+    priority_known: true,
+    priority_is_default: true,
+    is_comparable: true,
+    can_edit_priority: true,
+    suggested_priority: 10,
+    needs_change: true,
+    reason_codes: [],
+    ...overrides,
+  };
+}
+
+function pool(overrides: Partial<LendingPool> = {}): LendingPool {
+  return {
+    id: 'codex:pro',
+    provider: 'codex',
+    plan_type: 'pro',
+    state: 'advised',
+    is_reference: false,
+    is_balanced: false,
+    needs_change_count: 1,
+    hold_count: 0,
+    reason_codes: [],
+    cards: [card()],
+    outside_cards: [],
+    ...overrides,
+  };
+}
+
+function lending(pools: LendingPool[], overrides: Partial<LendingOverview> = {}): LendingOverview {
+  return {
+    generated_at_ms: NOW,
+    pools,
+    unpooled_count: 0,
+    unpooled: [],
+    write_enabled: true,
+    ...overrides,
+  };
+}
+
+function apply(overrides: Partial<LendingApplyResponse> = {}): LendingApplyResponse {
+  return {
+    batch_id: 'batch-1',
+    pool_id: 'codex:pro',
+    provider: 'codex',
+    source: 'manual',
+    result: 'partial',
+    counts: { requested: 2, applied: 1, failed: 0, skipped: 1, not_attempted: 0 },
+    cards: [
+      {
+        auth_index: 'a1',
+        name: 'codex-a.json',
+        status: 'applied',
+        old_priority: 0,
+        target_priority: 10,
+        new_priority: 10,
+        error_code: '',
+        message: '',
+      },
+      {
+        auth_index: 'a2',
+        name: 'codex-b.json',
+        status: 'skipped_changed',
+        old_priority: 20,
+        target_priority: 10,
+        new_priority: 20,
+        error_code: '',
+        message: '',
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function wrap(children: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <I18nProvider><AntdApp>{children}</AntdApp></I18nProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent: () => false,
+  }));
+  joinMock.mockReset();
+});
+
+describe('the join-managed control', () => {
+  it('is absent while the master switch is off', () => {
+    const value = pool();
+    wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={lending([value], { write_enabled: false })} />);
+    expect(screen.queryByRole('button', { name: '加入托管' })).toBeNull();
+  });
+
+  it('is absent once the provider is managed', () => {
+    const value = pool({ managed_state: 'running' });
+    wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={lending([value])} />);
+    expect(screen.queryByRole('button', { name: '加入托管' })).toBeNull();
+  });
+
+  it('is disabled with the reason when every card lacks a long window', () => {
+    const value = pool({
+      cards: [card({ role: 'hold', needs_change: false, suggested_priority: undefined, reason_codes: ['no_long_window'] })],
+    });
+    wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={lending([value])} />);
+    const button = screen.getByRole('button', { name: '加入托管' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText('所有卡都缺长额度窗口，刷新读数也不会变好')).toBeTruthy();
+  });
+
+  it('stays available when only some cards are held by a window', () => {
+    const value = pool({
+      cards: [
+        card(),
+        card({ auth_index: 'a2', name: 'codex-b.json', display_name: 'B', role: 'hold', needs_change: false, suggested_priority: undefined, reason_codes: ['no_long_window'] }),
+      ],
+    });
+    wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={lending([value])} />);
+    expect((screen.getByRole('button', { name: '加入托管' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText('所有卡都缺长额度窗口，刷新读数也不会变好')).toBeNull();
+  });
+
+  it('opens the confirmation with the three columns and the configure-first rows', () => {
+    const value = pool();
+    wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={lending([value])} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    expect(screen.getByText('把 codex 的凭证交给 OMC 托管？')).toBeTruthy();
+    expect(screen.getByText('包括 codex 下所有的池。')).toBeTruthy();
+    expect(screen.getByText('OMC 会做')).toBeTruthy();
+    expect(screen.getByText('OMC 不会做')).toBeTruthy();
+    expect(screen.getByText('随时能做')).toBeTruthy();
+    expect(screen.getByText('加入时先配好现在要改的')).toBeTruthy();
+    expect(screen.getByText('A 现在 0 → 设成 10')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /取\s*消/ })).toBeTruthy();
+  });
+
+  it('says only the order will be watched when there is nothing to configure', () => {
+    const value = pool({
+      cards: [card({ needs_change: false, suggested_priority: undefined, role: 'hold', reason_codes: ['fresh_reading'] })],
+    });
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={() => {}} />);
+    expect(screen.getByText('加入后只在先后变了才调')).toBeTruthy();
+  });
+
+  it('closes and reports success when the configure-first write completed', async () => {
+    const onClose = vi.fn();
+    const value = pool();
+    joinMock.mockResolvedValue({ managed: { provider: 'codex' }, apply: null } as LendingManagedJoinResponse);
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('keeps managed mode off and states the per-card outcome when the write was partial', async () => {
+    const onClose = vi.fn();
+    const value = pool();
+    joinMock.mockResolvedValue({
+      managed: { provider: 'codex' },
+      apply: apply(),
+    } as unknown as LendingManagedJoinResponse);
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    expect(await screen.findByText('托管没有开启')).toBeTruthy();
+    expect(screen.getByText('写了一半')).toBeTruthy();
+    expect(screen.getByText('刚刚有人改过，这次没写')).toBeTruthy();
+    expect(screen.getByText('已生效')).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

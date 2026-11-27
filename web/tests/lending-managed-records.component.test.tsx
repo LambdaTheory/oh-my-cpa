@@ -1,0 +1,116 @@
+import type { PropsWithChildren } from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { I18nProvider } from '../src/i18n';
+import { LendingManagedRecords } from '../src/pages/quota/managed/LendingManagedRecords';
+import type { LendingAdjustmentItem, LendingAdjustmentsPage } from '../src/api/lendingManaged';
+
+vi.mock('../src/api/lendingManaged', () => ({
+  fetchLendingAdjustments: vi.fn(),
+}));
+
+vi.mock('../src/utils/TimeZoneProvider', () => ({
+  TimeZoneProvider: ({ children }: PropsWithChildren) => <>{children}</>,
+  useTimeZone: () => 'UTC',
+  useTimeZoneSetting: () => ['UTC', () => {}],
+}));
+
+import { fetchLendingAdjustments } from '../src/api/lendingManaged';
+
+const fetchMock = vi.mocked(fetchLendingAdjustments);
+
+function item(overrides: Partial<LendingAdjustmentItem> = {}): LendingAdjustmentItem {
+  return {
+    id: 1,
+    occurred_at_ms: Date.parse('2026-11-27T09:00:00Z'),
+    completed_at_ms: Date.parse('2026-11-27T09:00:02Z'),
+    source: 'auto',
+    action: 'write',
+    pool_id: 'codex:pro',
+    provider: 'codex',
+    auth_index: 'a1',
+    name: 'codex-a.json',
+    old_priority: 0,
+    new_priority: 10,
+    reason: '卡 B 回满，先后翻了',
+    result: 'success',
+    error_code: '',
+    batch_id: 'batch-1',
+    ...overrides,
+  };
+}
+
+function page(items: LendingAdjustmentItem[], nextCursor = ''): LendingAdjustmentsPage {
+  return { items, next_cursor: nextCursor };
+}
+
+function renderRecords() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <I18nProvider><LendingManagedRecords provider="codex" /></I18nProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  fetchMock.mockReset();
+});
+
+describe('the managed adjustment records', () => {
+  it('reads the newest row first with time, source, card and reason', async () => {
+    fetchMock.mockResolvedValue(page([
+      item(),
+      item({ id: 2, auth_index: 'a2', name: 'codex-b.json', old_priority: null, new_priority: 20, source: 'manual', result: 'failure' }),
+    ]));
+    const { container } = renderRecords();
+    const rows = await waitFor(() => {
+      const found = container.querySelectorAll('[data-lending-managed-record]');
+      expect(found.length).toBe(2);
+      return found;
+    });
+    expect(rows[0].textContent).toContain('11/27 09:00 · 自动');
+    expect(rows[0].textContent).toContain('codex-a.json 0 → 10 · 已生效');
+    expect(rows[0].textContent).toContain('原因：卡 B 回满，先后翻了');
+    expect(rows[1].textContent).toContain('11/27 09:00 · 手动');
+    expect(rows[1].textContent).toContain('codex-b.json — → 20 · 没写进去');
+  });
+
+  it('asks for the next page only when the operator opens it', async () => {
+    fetchMock.mockImplementation(async (_query) => {
+      const cursor = _query?.cursor;
+      return cursor ? page([item({ id: 3, auth_index: 'a3', name: 'codex-c.json' })]) : page([item()], 'cursor-1');
+    });
+    const { container } = renderRecords();
+    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(1));
+    fireEvent.click(screen.getByRole('button', { name: '看更早的' }));
+    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(2));
+    expect(fetchMock).toHaveBeenLastCalledWith({ provider: 'codex', limit: 20, cursor: 'cursor-1' });
+    expect(screen.queryByRole('button', { name: '看更早的' })).toBeNull();
+  });
+
+  it('states an empty log instead of an empty box', async () => {
+    fetchMock.mockResolvedValue(page([]));
+    renderRecords();
+    expect(await screen.findByText('还没有记录')).toBeTruthy();
+  });
+
+  it('offers a retry when the log could not be read', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(page([item()]));
+    const { container } = renderRecords();
+    expect(await screen.findByRole('button', { name: /重\s*试/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(1));
+  });
+
+  it('links to the operation audit for the rows this list truncates', async () => {
+    fetchMock.mockResolvedValue(page([item()]));
+    renderRecords();
+    const link = await screen.findByRole('link', { name: '在操作审计里看全部' });
+    expect(link.getAttribute('href')).toBe('/audit');
+  });
+});

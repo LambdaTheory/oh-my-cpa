@@ -1,0 +1,147 @@
+import type { PropsWithChildren } from 'react';
+import { render, screen } from '@testing-library/react';
+import { App as AntdApp } from 'antd';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { I18nProvider } from '../src/i18n';
+import { LendingManagedStatusBar } from '../src/pages/quota/managed/LendingManagedStatusBar';
+import type { LendingManagedStatus } from '../src/api/lendingManaged';
+import type { LendingPool } from '../src/types/quota';
+
+vi.mock('../src/api/lendingManaged', () => ({
+  fetchLendingManaged: vi.fn(),
+  pauseLendingManaged: vi.fn(),
+  resumeLendingManaged: vi.fn(),
+  exitLendingManaged: vi.fn(),
+  fetchLendingAdjustments: vi.fn(),
+}));
+
+vi.mock('../src/utils/TimeZoneProvider', () => ({
+  TimeZoneProvider: ({ children }: PropsWithChildren) => <>{children}</>,
+  useTimeZone: () => 'UTC',
+  useTimeZoneSetting: () => ['UTC', () => {}],
+}));
+
+import { fetchLendingManaged } from '../src/api/lendingManaged';
+
+const NOW = Date.parse('2026-11-27T10:00:00Z');
+const managedMock = vi.mocked(fetchLendingManaged);
+
+function pool(overrides: Partial<LendingPool> = {}): LendingPool {
+  return {
+    id: 'codex:pro',
+    provider: 'codex',
+    plan_type: 'pro',
+    state: 'advised',
+    is_reference: false,
+    is_balanced: false,
+    needs_change_count: 0,
+    hold_count: 0,
+    reason_codes: [],
+    cards: [],
+    outside_cards: [],
+    managed_state: 'running',
+    ...overrides,
+  };
+}
+
+function status(overrides: Partial<LendingManagedStatus> = {}): LendingManagedStatus {
+  return {
+    provider: 'codex',
+    state: 'running',
+    reason_code: '',
+    reason: '',
+    since_ms: NOW,
+    last_adjustment: {
+      occurred_at_ms: NOW - 3_600_000,
+      batch_id: 'batch-1',
+      cards: [
+        { name: 'codex-a.json', old_priority: 0, new_priority: 10 },
+        { name: 'codex-b.json', old_priority: 10, new_priority: 20 },
+      ],
+    },
+    next_earliest_ms: NOW + 1_800_000,
+    daily_limit_reached: false,
+    ...overrides,
+  };
+}
+
+function renderBar(value: LendingPool, writeEnabled = true) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <I18nProvider>
+          <AntdApp><LendingManagedStatusBar pool={value} writeEnabled={writeEnabled} /></AntdApp>
+        </I18nProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent: () => false,
+  }));
+  managedMock.mockReset();
+  managedMock.mockResolvedValue({ providers: [status()] });
+});
+
+describe('the managed status bar', () => {
+  it('states the last adjustment, the next earliest instant and the three actions while running', async () => {
+    const { container } = renderBar(pool());
+    await screen.findByText('最近一次：11/27 09:00，codex-a.json 0 → 10、codex-b.json 10 → 20');
+    expect(container.textContent).toContain('下次最早 11/27 10:30 之后');
+    expect(screen.getByRole('button', { name: /记\s*录/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /暂\s*停/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '退出托管' })).toBeTruthy();
+    expect(container.textContent).not.toContain('OMC 不再动任何一张卡');
+  });
+
+  it('says standing by when there is no usable advice', async () => {
+    managedMock.mockResolvedValue({ providers: [status({ state: 'idle', reason_code: 'awaiting_next_reading', last_adjustment: null, next_earliest_ms: null })] });
+    const { container } = renderBar(pool());
+    expect(await screen.findByText('托管中 · 待命')).toBeTruthy();
+    expect(container.textContent).toContain('现在没有可用的建议');
+    expect(screen.getByRole('button', { name: /暂\s*停/ })).toBeTruthy();
+  });
+
+  it('keeps resume unavailable and leave available while the master switch is off', () => {
+    renderBar(pool({ managed_state: 'paused', managed_reason_code: 'master_switch_off' }), false);
+    expect(screen.getByText('已暂停')).toBeTruthy();
+    const resume = screen.getByRole('button', { name: '继续托管' }) as HTMLButtonElement;
+    expect(resume.disabled).toBe(true);
+    const leave = screen.getByRole('button', { name: '退出托管' }) as HTMLButtonElement;
+    expect(leave.disabled).toBe(false);
+    expect(screen.getByText('总开关已关')).toBeTruthy();
+  });
+
+  it('names a manual change as one possible cause of a pause', async () => {
+    managedMock.mockResolvedValue({ providers: [status({ state: 'paused', reason_code: 'manual_priority_change', reason: 'codex-a is 10' })] });
+    renderBar(pool({ managed_state: 'paused', managed_reason_code: 'manual_priority_change' }));
+    expect(await screen.findByText('有人改过，或 CPA 重启后回到了旧值 · codex-a is 10')).toBeTruthy();
+  });
+
+  it('offers retry and leave after a failed write, with the reason in words', () => {
+    managedMock.mockResolvedValue({ providers: [status({ state: 'failed', reason_code: 'write_failed', last_adjustment: null, next_earliest_ms: null })] });
+    renderBar(pool({ managed_state: 'failed', managed_reason_code: 'write_failed' }));
+    expect(screen.getByText('已暂停 · 出错')).toBeTruthy();
+    expect(screen.getByText('写入失败，某卡没写进去，读回来还是旧数字；已自动再试 1 次')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /重\s*试/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '继续托管' })).toBeNull();
+  });
+
+  it('renders nothing for a pool that is not managed', () => {
+    const { container } = renderBar(pool({ managed_state: 'not_managed' }));
+    expect(container.textContent).toBe('');
+    expect(managedMock).not.toHaveBeenCalled();
+  });
+});

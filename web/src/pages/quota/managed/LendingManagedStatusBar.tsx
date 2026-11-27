@@ -1,0 +1,213 @@
+import React from 'react';
+import { Button } from 'antd';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiErrorCode } from '../../../api/client';
+import {
+  exitLendingManaged,
+  fetchLendingManaged,
+  pauseLendingManaged,
+  resumeLendingManaged,
+  type LendingManagedStatus,
+} from '../../../api/lendingManaged';
+import { Tag, type TagTone } from '../../../components/common/Tag';
+import { useToast } from '../../../components/feedback';
+import { useT } from '../../../i18n';
+import type { LendingPool } from '../../../types/quota';
+import { formatShortDateTime } from '../quotaFormat';
+import {
+  isHaltedState,
+  isManagedState,
+  managedCardLineText,
+  managedReasonText,
+  managedStateLabel,
+  managedStateOf,
+} from './managedCopy';
+import { LendingManagedExitDialog } from './LendingManagedExitDialog';
+import { LendingManagedRecords } from './LendingManagedRecords';
+import styles from './LendingManaged.module.css';
+
+interface LendingManagedStatusBarProps {
+  pool: LendingPool;
+  /** The web master switch: with it off, "Resume" and "Retry" cannot run, but pausing and leaving can. */
+  writeEnabled: boolean;
+  /** The revert control the manual-write surface supplies; absent until that surface is mounted. */
+  revertAction?: React.ReactNode;
+}
+
+const STATE_TONES: Record<'running' | 'idle' | 'paused' | 'failed', TagTone> = {
+  running: 'success',
+  idle: 'neutral',
+  paused: 'warn',
+  failed: 'danger',
+};
+
+type ManagedAction = 'pause' | 'resume' | 'exit';
+
+const ACTION_SUCCESS_KEYS: Record<ManagedAction, string> = {
+  pause: 'quota.lending.managed.action_paused',
+  resume: 'quota.lending.managed.action_resumed',
+  exit: 'quota.lending.managed.action_exited',
+};
+
+/**
+ * The one line under a managed pool's header.
+ *
+ * A pool that is not managed renders nothing and asks for nothing: the status object is a managed
+ * provider's own read, and an unmanaged pool has no use for it.
+ */
+export function LendingManagedStatusBar(props: LendingManagedStatusBarProps) {
+  if (!isManagedState(managedStateOf(props.pool))) return null;
+  return <StatusBarBody {...props} />;
+}
+
+/** The bar itself: four states, the actions each allows, and the records fold. */
+function StatusBarBody({ pool, writeEnabled, revertAction }: LendingManagedStatusBarProps) {
+  const t = useT();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [isRecordsOpen, setIsRecordsOpen] = React.useState(false);
+  const [isExitOpen, setIsExitOpen] = React.useState(false);
+  const managedQuery = useQuery({
+    queryKey: ['lending-managed'],
+    queryFn: fetchLendingManaged,
+    staleTime: 15_000,
+    refetchInterval: 60_000,
+  });
+  const status: LendingManagedStatus | undefined = managedQuery.data?.providers
+    .find((entry) => entry.provider === pool.provider);
+  // The managed list is per provider, the pool carries the same state; preferring the list keeps
+  // every pool of one provider saying the same thing even if a pool payload lagged a refresh.
+  const state = status?.state ?? managedStateOf(pool);
+  if (!isManagedState(state)) return null;
+
+  const mutation = useMutation({
+    mutationFn: (action: ManagedAction) => {
+      if (action === 'pause') return pauseLendingManaged(pool.provider);
+      if (action === 'resume') return resumeLendingManaged(pool.provider);
+      return exitLendingManaged(pool.provider);
+    },
+    onSuccess: (_response, action) => {
+      void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
+      void queryClient.invalidateQueries({ queryKey: ['lending-managed'] });
+      void queryClient.invalidateQueries({ queryKey: ['lending-managed-adjustments', pool.provider] });
+      toast.success(t(ACTION_SUCCESS_KEYS[action]));
+      if (action === 'exit') setIsExitOpen(false);
+    },
+    onError: (error) => {
+      const code = apiErrorCode(error);
+      if (code === 'lending_disabled') {
+        toast.warning(t('quota.lending.managed.master_switch_off_notice'));
+        void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
+        void queryClient.invalidateQueries({ queryKey: ['lending-managed'] });
+        return;
+      }
+      if (code === 'write_busy' || code === 'lending_batch_busy') {
+        toast.warning(t('quota.lending.managed.write_busy'));
+        return;
+      }
+      if (code === 'lending_not_managed') {
+        toast.warning(t('quota.lending.managed.not_managed_error'));
+        void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
+        void queryClient.invalidateQueries({ queryKey: ['lending-managed'] });
+        return;
+      }
+      toast.error(t('quota.lending.managed.action_failed'), { error });
+    },
+  });
+
+  const isBusy = mutation.isPending;
+  const last = status?.last_adjustment;
+  const reasonCode = status?.reason_code ?? pool.managed_reason_code;
+  const reasonText = isHaltedState(state) ? managedReasonText(reasonCode, status?.reason, t) : undefined;
+  const lastText = last
+    ? t('quota.lending.managed.last', {
+      time: formatShortDateTime(last.occurred_at_ms),
+      cards: last.cards.map((card) => managedCardLineText({
+        name: card.name,
+        oldPriority: card.old_priority,
+        newPriority: card.new_priority,
+      }, t)).join(t('quota.lending.list_separator')),
+    })
+    : t('quota.lending.managed.last_none');
+
+  return (
+    <section className={styles.bar} data-lending-managed-bar={state} data-lending-managed-provider={pool.provider}>
+      <div className={styles['bar-head']}>
+        <Tag tone={STATE_TONES[state]} data-lending-managed-state-label={state}>
+          {managedStateLabel(state, t)}
+        </Tag>
+        <span className={styles['bar-summary']}>
+          {state === 'idle' ? t('quota.lending.managed.idle_note') : (
+            <>
+              {state === 'running' && <span className={styles.moves}>{lastText}</span>}
+              {state === 'running' && status?.next_earliest_ms != null && (
+                <span>
+                  {' · '}
+                  {t('quota.lending.managed.next_earliest', { time: formatShortDateTime(status.next_earliest_ms) })}
+                </span>
+              )}
+              {reasonText && <span data-lending-managed-reason={reasonCode}>{reasonText}</span>}
+            </>
+          )}
+        </span>
+      </div>
+      <div className={styles['bar-actions']}>
+        <Button
+          size="small"
+          onClick={() => setIsRecordsOpen((open) => !open)}
+          aria-expanded={isRecordsOpen}
+          data-lending-managed-action="records"
+        >
+          {t('quota.lending.managed.records')}
+        </Button>
+        {(state === 'running' || state === 'idle') && (
+          <Button
+            size="small"
+            disabled={isBusy}
+            onClick={() => mutation.mutate('pause')}
+            data-lending-managed-action="pause"
+          >
+            {t('quota.lending.managed.pause')}
+          </Button>
+        )}
+        {state === 'paused' && (
+          <Button
+            size="small"
+            disabled={!writeEnabled || isBusy}
+            onClick={() => mutation.mutate('resume')}
+            data-lending-managed-action="resume"
+          >
+            {t('quota.lending.managed.resume')}
+          </Button>
+        )}
+        {state === 'failed' && (
+          <Button
+            size="small"
+            disabled={!writeEnabled || isBusy}
+            onClick={() => mutation.mutate('resume')}
+            data-lending-managed-action="retry"
+          >
+            {t('quota.lending.managed.retry')}
+          </Button>
+        )}
+        {state === 'failed' && revertAction}
+        <Button
+          size="small"
+          disabled={isBusy}
+          onClick={() => setIsExitOpen(true)}
+          data-lending-managed-action="exit"
+        >
+          {t('quota.lending.managed.exit')}
+        </Button>
+      </div>
+      {isRecordsOpen && <LendingManagedRecords provider={pool.provider} />}
+      <LendingManagedExitDialog
+        open={isExitOpen}
+        provider={pool.provider}
+        isExiting={isBusy}
+        onCancel={() => { if (!isBusy) setIsExitOpen(false); }}
+        onConfirm={() => mutation.mutate('exit')}
+      />
+    </section>
+  );
+}
