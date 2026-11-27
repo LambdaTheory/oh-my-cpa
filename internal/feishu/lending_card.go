@@ -296,8 +296,10 @@ func definiteFailureReason(code string) string {
 		return "没写进去，网关拒绝了写入"
 	case "readback_mismatch":
 		return "没写进去，读回来还是旧数字"
-	case "record_failed":
-		return "记录写不进"
+	case "record_unavailable", "record_failed":
+		return "记录写不进，没有改动任何卡"
+	case "gateway_unavailable":
+		return "连不上 CPA，没有改动任何卡"
 	case "not_attempted":
 		return "没轮到就停了"
 	case "applied":
