@@ -82,6 +82,7 @@ export function createLendingControl({ baseURL, fetchImpl = fetch } = {}) {
     setPriority: (name, priority) => call('POST', '/priority', { name, priority }),
     refill: (name) => call('POST', '/refill', { name }),
     restart: async () => (await call('POST', '/restart')).restored,
+    setListening: (up) => call('POST', '/listen', { up }),
     writeRules: async () => (await call('GET', '/write-rules')).rules ?? [],
     setWriteRules: async (rules) => (await call('PUT', '/write-rules', { rules })).rules ?? [],
     addWriteRule: async (rule) => (await call('POST', '/write-rules', { rule })).rules ?? [],

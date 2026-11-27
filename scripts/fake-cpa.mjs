@@ -193,6 +193,9 @@ export function createFakeCpaServer({
   // is meant to see instead of mixing them with the general-purpose codex seats.
   lendingFixture = null,
   omitBaseCredentials = false,
+  // Put the F-SECRET fake tokens in every scene card, so a suite can prove no
+  // response carries them. Off by default: a scene's file is metadata elsewhere.
+  lendingSecret = false,
   // Keep the server to the lending scene alone: no base seats and no plugin
   // credentials. The experience environment uses this so the two cards are the page.
   lendingOnly = false,
@@ -371,7 +374,7 @@ export function createFakeCpaServer({
   const disabledCredentialIndexes = new Set();
   // The lending scenes are credential sets of their own: a scenario that swaps
   // from one to another must not leave the previous scene's seats behind.
-  let activeLending = lendingFixture ? createCpaLendingFixture(lendingFixture, { seedMS: nowMS() }) : null;
+  let activeLending = lendingFixture ? createCpaLendingFixture(lendingFixture, { seedMS: nowMS(), secret: lendingSecret }) : null;
   let syncedLendingIDs = new Set();
   let authFiles = JSON.parse(JSON.stringify((omitBaseCredentials || lendingOnly) ? [] : baseAuthFiles));
   const syncPluginQuotaCredentials = () => {
@@ -881,7 +884,14 @@ export function createFakeCpaServer({
       }
       // A legacy host omits the selection it never made; the credential keeps
       // advertising the provider, which is what the fallback has to resolve.
-      let files = legacy ? authFiles.map(({ quota_plugin_id: _selected, ...file }) => file) : authFiles;
+      // The list is metadata, as a real gateway's is: a scene's fake tokens live
+      // in the file and leave only through the download route.
+      let files = authFiles.map((file) => {
+        const { access_token: _access, refresh_token: _refresh, api_key: _key, ...metadata } = file;
+        if (!legacy) return metadata;
+        const { quota_plugin_id: _selected, ...withoutSelection } = metadata;
+        return withoutSelection;
+      });
       if (readRule?.omit?.length) {
         const omit = new Set(readRule.omit);
         files = files.filter((file) => !omit.has(file.name));
@@ -941,6 +951,12 @@ export function createFakeCpaServer({
         ...(target.request_retry === undefined ? {} : { request_retry: target.request_retry }),
         ...(target.request_scoped_errors === undefined ? {} : { request_scoped_errors: target.request_scoped_errors }),
         ...(target.model_aliases === undefined ? {} : { model_aliases: target.model_aliases }),
+        // Download is the one route that returns a whole auth file, so a scene
+        // built with the secret option puts its fake tokens here. The credential
+        // list stays metadata-only, as a real gateway keeps it.
+        ...(target.access_token === undefined ? {} : { access_token: target.access_token }),
+        ...(target.refresh_token === undefined ? {} : { refresh_token: target.refresh_token }),
+        ...(target.api_key === undefined ? {} : { api_key: target.api_key }),
       });
       return;
     }
@@ -1627,6 +1643,11 @@ export function createFakeCpaServer({
     }
     json(response, 404, { error: 'not found' });
   });
+  // N3: "the gateway is down" is the listener going away, not an error answer.
+  // The port is remembered so the same address comes back, and the control door
+  // lives on its own server so it keeps answering while this one is closed.
+  let listenPort = null;
+  server.on('listening', () => { listenPort = server.address()?.port ?? listenPort; });
   // The live controls an in-process scenario needs to walk the same gateway
   // through states that a real deployment only reaches by upgrading: a legacy
   // host generation and a plugin answer that is cached or failing. Tests that
@@ -1638,7 +1659,7 @@ export function createFakeCpaServer({
     // Swap the lending scene without restarting the fixture. The reset instants are
     // anchored at this call, which is also how a run reseeds the hero scene.
     setLendingFixture(name) {
-      activeLending = name ? createCpaLendingFixture(name, { seedMS: nowMS() }) : null;
+      activeLending = name ? createCpaLendingFixture(name, { seedMS: nowMS(), secret: lendingSecret }) : null;
       // A scene is a new baseline: its seeded priorities are what a restart goes
       // back to, not the numbers a previous run wrote over the old scene.
       initialPriorities = new Map();
@@ -1723,6 +1744,31 @@ export function createFakeCpaServer({
       const target = authFiles.find((file) => file.name === name);
       if (!target || !activeLending) return undefined;
       return activeLending.refill(target.auth_index, nowMS());
+    },
+    // N3: take the listener away and put it back on the same port. A caller that
+    // connects while it is down is refused by the OS, which is what "CPA is
+    // unreachable" looks like from the console; the control door is a separate
+    // server and stays up.
+    setListening(up) {
+      if (up) {
+        if (server.listening) return Promise.resolve(listenPort);
+        if (listenPort == null) return Promise.reject(new Error('the fake CPA has never listened, so there is no port to restore'));
+        return new Promise((resolve, reject) => {
+          const onError = (error) => { server.off('listening', onListening); reject(error); };
+          const onListening = () => { server.off('error', onError); resolve(listenPort); };
+          server.once('error', onError);
+          server.once('listening', onListening);
+          server.listen(listenPort, '127.0.0.1');
+        });
+      }
+      if (!server.listening) return Promise.resolve(listenPort);
+      return new Promise((resolve, reject) => {
+        server.close((error) => {
+          if (error && error.code !== 'ERR_SERVER_NOT_RUNNING') reject(error);
+          else resolve(listenPort);
+        });
+        server.closeAllConnections?.();
+      });
     },
   };
   return { server, requests, controlWrites, fixture };

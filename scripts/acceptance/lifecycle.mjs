@@ -65,7 +65,11 @@ export async function closeBrowser(browser) {
 export async function closeServer(server) {
   if (!server) return;
   server.closeAllConnections?.();
-  await withinBudget(new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())), 2000, 'fixture server shutdown');
+  // A fixture that took its listener away is already closed; teardown stays
+  // idempotent instead of turning that into a shutdown failure.
+  await withinBudget(new Promise((resolve, reject) => server.close(error => (
+    error && error.code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : resolve()
+  ))), 2000, 'fixture server shutdown');
 }
 
 // Watchdog, signal and normal-finally callers share one teardown. Stop is visible

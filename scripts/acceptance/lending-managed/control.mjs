@@ -54,6 +54,12 @@ export function fakeCpaControl(fakeCpa, method, path, body = {}) {
     }
     case 'POST /restart':
       return { restored: fixture.restart() };
+    case 'POST /listen': {
+      if (typeof body?.up !== 'boolean') throw new ControlError(400, 'listen needs up: true or false');
+      // Refusing connections is a state of the listener, not a rule: the route
+      // resolves once the same port either stopped accepting or accepts again.
+      return fixture.setListening(body.up).then((port) => ({ listening: body.up, port }));
+    }
     case 'GET /write-rules':
       return { rules: fixture.writeRules() };
     case 'PUT /write-rules': {
@@ -132,7 +138,7 @@ export function createLendingControlServer({ fakeCpa, extraRoutes = {} } = {}) {
         send(result?.status ?? 200, result?.payload ?? {});
         return;
       }
-      const payload = fakeCpaControl(fakeCpa, request.method, url.pathname, body);
+      const payload = await fakeCpaControl(fakeCpa, request.method, url.pathname, body);
       if (payload == null) throw new ControlError(404, `unknown control route: ${route}`);
       send(200, payload);
     } catch (error) {
