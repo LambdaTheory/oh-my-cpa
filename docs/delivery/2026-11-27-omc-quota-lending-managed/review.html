@@ -361,7 +361,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     <div class="fl-s on"><b>3 OMC 自己调</b>建议变了才动，留记录</div><span class="fl-a" aria-hidden="true">→</span>
     <div class="fl-s ok"><b>4 随时退出</b>已设的数字保持不变</div>
   </div>
-  <p class="hint" style="margin-top:12px">例子里的数字：卡 A、卡 B 取老板 11/23 09:00 的读数（卡 B 在 11/25 11:26 已回满，今天线上的数字不同）；「现在」的优先级是假设，都按 0。其余数字标「示意」。</p>
+  <p class="hint" style="margin-top:12px">例子里的数字：卡 A、卡 B 取老板 11/23 09:00 的读数（卡 B 在 11/25 11:26 已回满，今天线上的数字不同）；「现在」的优先级是假设，都按 0。其余数字标「示意」。图中的界面是线框，最终样子以开发时为准。</p>
   <div class="dsum" id="decsum"></div>
   <div class="howto"><b>怎么看这一页</b>　往下每屏一图一例，文字只做图注。看完点标题旁的「没问题 / 有疑问 / 要改」；六件事（D1～D6）每件都画了选项，直接点选，页首随时汇总；没点选的按推荐定稿。点右上角「导出评审」把意见和选择一起导出。</div>
 </section>
@@ -394,6 +394,143 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     <figcaption>改后（同一页）：页头只剩标题；每张卡「现在」下面没有「默认」；「看依据」里原来那句改成新边界的说法。</figcaption>
   </div>
   <div class="eg"><b class="k">例</b>主屏一眼读到的只有：<b>卡 1 要设成 −10</b>，以及两个按钮。</div>
+</section>
+<section class="scr" id="s2" data-k="s2" data-title="2 · 两个按钮放哪，什么时候能点">
+  <div class="scr-h"><span class="no">2</span><h2>两个按钮放池标题行：紧挨着「N 张要改」</h2></div>
+  <p class="lead">每个池一行标题，按钮就放在右边，不加新的一行字。哪几种情况有哪个按钮：</p>
+  <div class="grid2">
+    <div class="cell">
+      <div class="mock"><div class="mock-body"><div class="pl">
+        <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="change" data-n="1" data-b1="1" data-b2="join"></div>
+        <p class="say" style="margin:0">把卡 B 设成 −10；卡 A 不用动</p>
+      </div></div></div>
+      <div class="cap"><b>有要改</b>两个按钮都在</div>
+    </div>
+    <div class="cell">
+      <div class="mock"><div class="mock-body"><div class="pl">
+        <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="join"></div>
+        <p class="say" style="margin:0">现在的设置已经合适，不用改</p>
+      </div></div></div>
+      <div class="cap"><b>都不用改</b>没有「按推荐配置」，只剩「加入托管」</div>
+    </div>
+    <div class="cell">
+      <div class="mock"><div class="mock-body"><div class="pl">
+        <div class="pl-h"><span class="pl-name">commandcode · GOAT</span><span class="pill ghost">暂无建议</span><span class="pill ghost">余量低于 10% 2</span><span class="pill ghost">额度类型不同 1</span><span class="pl-act"><span class="mb out">加入托管</span></span></div>
+      </div></div></div>
+      <div class="cap"><b>暂无建议</b>老板线上现在这样（11/27 14:39 的读数，转述）：一行，只有「加入托管」</div>
+    </div>
+    <div class="cell">
+      <div class="mock"><div class="mock-body"><div class="pl">
+        <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="on"></div>
+        <div class="mg ok"><span class="st">托管中</span><span class="meta">最近一次 11/25 11:40 · 下次最早 11/27 16:24 之后</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
+      </div></div></div>
+      <div class="cap"><b>已托管</b>按钮换成一条状态条（第 7 屏）</div>
+    </div>
+  </div>
+  <div class="eg"><b class="k">规则</b>「按推荐配置」只在这个池有「要改」且这张卡「能在这里改」时出现；已托管的池不出现。「加入托管」每个池都有。每张卡旁的「去设置」照旧保留，用来只改一张。</div>
+</section>
+<section class="scr" id="s3" data-k="s3" data-title="3 · 点「按推荐配置」：先弹确认单">
+  <div class="scr-h"><span class="no">3</span><h2>点「按推荐配置」：先看清单，点了确认才写</h2></div>
+  <p class="lead">写之前把「哪几张卡、现在 → 设成几」列出来，老板点确认才动。</p>
+  <div class="grid2">
+    <div class="cell">
+      <div class="dim"><div class="sheet">
+        <div class="sheet-h">按推荐配置 · codex · Pro 200</div>
+        <div class="sheet-b">
+          <p><i class="cn">1</i> 写 1 张卡，只改优先级这一个数</p>
+          <div class="wr"><b>卡 B</b><span class="mv">现在 <b>0</b> → 设成 <b>−10</b></span></div>
+          <p class="hint">卡 A 不用改，不动。</p>
+          <p class="hint"><i class="cn">2</i> 写完以后：卡 A 先接请求，它的额度用完（被上游拒绝）才轮到卡 B。</p>
+          <p class="hint"><i class="cn">3</i> 写之前自动存一份原值，写完可以一键撤回。</p>
+        </div>
+        <div class="sheet-f"><span class="mb">取消</span><span class="mb pri">确认写入</span></div>
+      </div></div>
+      <div class="cap"><b>确认单</b>只列要写的卡；卡 B 的「现在 0」是假设</div>
+    </div>
+    <div class="cell">
+      <div class="dim"><div class="sheet">
+        <div class="sheet-h">清单有变化，先别写</div>
+        <div class="sheet-b">
+          <div class="wr fail"><b>卡 B</b><span class="mv">清单上 <b>0</b> · 现在 <b>5</b></span><span class="why">刚刚有人把这张卡改成 5，这次不写它。</span></div>
+          <p class="hint">确认的那一刻，OMC 会再核对一次：卡现在的数字还是清单上的，才写。</p>
+        </div>
+        <div class="sheet-f"><span class="mb">关闭</span><span class="mb pri">重新看清单</span></div>
+      </div></div>
+      <div class="cap"><b>万一清单过期了</b>不一样的卡这次跳过，并告诉老板（示意）</div>
+    </div>
+  </div>
+</section>
+<section class="scr" id="s4" data-k="s4" data-title="4 · 写的过程与三种结果">
+  <div class="scr-h"><span class="no">4</span><h2>写的过程，和三种结果：全成功、写了一半、一张没成</h2></div>
+  <p class="lead">例：11/25 卡 B 回满之后，先后翻过来，两张卡都要改：卡 A 0 → −10，卡 B −10 → 0（按 11/23 读数推演，示意）。</p>
+  <div class="grid2">
+    <div class="cell"><div class="dim"><div class="sheet">
+      <div class="sheet-h">正在写入 · codex · Pro 200</div>
+      <div class="sheet-b">
+        <div class="wr"><b>卡 A</b><span class="mv">0 → <b>−10</b></span><span class="pill info">写入中</span></div>
+        <div class="wr"><b>卡 B</b><span class="mv">−10 → <b>0</b></span><span class="pill ghost">等着</span></div>
+        <div class="prog2"><i style="width:35%"></i></div>
+        <p class="hint">逐张写，每张写完马上读回来核对。</p>
+      </div>
+      <div class="sheet-f"><span class="mb dis">写完前不能关</span></div>
+    </div></div><div class="cap"><b>写入中</b>不用盯着，几秒的事</div></div>
+    <div class="cell"><div class="dim"><div class="sheet">
+      <div class="sheet-h">写好了 <span class="pill brand">2 张都已核对</span></div>
+      <div class="sheet-b">
+        <div class="wr"><b>卡 A</b><span class="mv">0 → <b>−10</b></span><span class="pill brand">已核对</span></div>
+        <div class="wr"><b>卡 B</b><span class="mv">−10 → <b>0</b></span><span class="pill brand">已核对</span></div>
+        <p class="hint">现在卡 B 先接请求，卡 A 的额度回满前被省着。</p>
+      </div>
+      <div class="sheet-f"><span class="mb">撤回这次</span><span class="mb pri">完成</span></div>
+    </div></div><div class="cap"><b>全部成功</b>「已核对」是写完又读回来，确实是新数字</div></div>
+    <div class="cell"><div class="dim"><div class="sheet">
+      <div class="sheet-h">写了 1 张，1 张没写进去</div>
+      <div class="sheet-b">
+        <div class="wr"><b>卡 A</b><span class="mv">0 → <b>−10</b></span><span class="pill brand">已核对</span></div>
+        <div class="wr fail"><b>卡 B</b><span class="mv">−10 → <b>0</b></span><span class="pill bad">没写进去</span><span class="why">CPA 没有接受这次修改，读回来还是 −10。</span></div>
+        <p class="hint">现在两张一样大（都是 −10），轮流接请求；卡 B 写成功后才排到前面。</p>
+      </div>
+      <div class="sheet-f"><span class="mb">先放着</span><span class="mb">撤回已写的</span><span class="mb pri">重试卡 B</span></div>
+    </div></div><div class="cap"><b>写了一半</b>一张失败，后面的不写；写失败的那张是哪张、为什么，写在它那一行</div></div>
+    <div class="cell"><div class="dim"><div class="sheet">
+      <div class="sheet-h">没写成功，没有改动任何卡</div>
+      <div class="sheet-b">
+        <div class="wr fail"><b>卡 A</b><span class="mv">0 → <b>−10</b></span><span class="pill bad">没写进去</span><span class="why">连不上 CPA。</span></div>
+        <div class="wr"><b>卡 B</b><span class="mv">−10 → <b>0</b></span><span class="pill ghost">没试</span><span class="why">前面一张失败，后面的不写。</span></div>
+      </div>
+      <div class="sheet-f"><span class="mb">关闭</span><span class="mb pri">重试</span></div>
+    </div></div><div class="cap"><b>一张都没成</b>原样没动，没有东西要撤回</div></div>
+  </div>
+  <div class="eg"><b class="k">顺序</b>按「最该省着用的卡先写」的顺序写。所以不管在哪一步停下，都不会出现「该省的卡反而排在前面」，最差是两张暂时一样大。</div>
+</section>
+<section class="scr" id="s5" data-k="s5" data-title="5 · 写完页面怎么变，怎么撤回">
+  <div class="scr-h"><span class="no">5</span><h2>写完：页面马上更新；不满意，一点撤回</h2></div>
+  <p class="lead">接上一屏：两张卡都写好了。「现在」一栏换成读回来的新数字，「要改」变「不用改」，按钮消失，顶上多一条撤回。</p>
+  <div class="grid2">
+    <div class="cell">
+      <div class="mock"><div class="mock-body"><div class="pl">
+        <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="join"></div>
+        <div class="undo"><b>刚刚按推荐配置了 2 张</b><span class="hint">卡 A 0 → −10 · 卡 B −10 → 0</span><span class="mb sm out" style="margin-left:auto">撤回</span></div>
+        <p class="say">现在的设置已经合适，不用改</p>
+        <div class="pr-s" data-name="卡 B" data-pct="100" data-t="12/02 11:26 回满（推算）" data-now="0" data-sug="0" data-act="keep"></div>
+        <div class="pr-s" data-name="卡 A" data-pct="62" data-t="11/27 16:24 回满（2天4小时后）" data-now="−10" data-sug="−10" data-act="keep"></div>
+      </div></div></div>
+      <div class="cap"><b>写完以后</b>数字是读回来的，不是「应该写成」的（回满后的读数是推演，示意）</div>
+    </div>
+    <div class="cell">
+      <div class="dim"><div class="sheet">
+        <div class="sheet-h">撤回这次配置？</div>
+        <div class="sheet-b">
+          <div class="wr"><b>卡 A</b><span class="mv">现在 <b>−10</b> → 恢复 <b>0</b></span></div>
+          <div class="wr fail"><b>卡 B</b><span class="mv">写入时 <b>0</b> · 现在 <b>7</b></span><span class="why">这张写入之后被改成了 7，不动它。</span></div>
+          <p class="hint">撤回只恢复这次写过、而且之后没被改过的卡。保留 7 天（示意）。</p>
+        </div>
+        <div class="sheet-f"><span class="mb">取消</span><span class="mb pri">撤回</span></div>
+      </div></div>
+      <div class="cap"><b>撤回</b>写之前存的原值，一点恢复；之后被别人改过的卡不覆盖，单独说明（示意）</div>
+    </div>
+  </div>
+  <div class="eg"><b class="k">两点</b>① 撤回本身也留记录，撤回后可以再点「按推荐配置」。② 7 天只是示意，过了期限记录还在，只是不能一键撤回。</div>
 </section>
 <!--@@BODY-NEXT@@-->
   </main>
