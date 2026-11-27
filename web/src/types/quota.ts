@@ -282,6 +282,13 @@ export interface CredentialQuotaDetailResponse {
 /** `advised` carries a ranking; `no_advice` is a pool where no credential could be ranked. */
 export type LendingPoolState = 'advised' | 'no_advice';
 
+/**
+ * Whether the pool's provider is under OMC management, and in which of the four states section 6.4
+ * of the managed-lending PRD names. `not_managed` is spelled out by the backend, but an older
+ * gateway that predates the field sends nothing, so readers must treat absence as `not_managed`.
+ */
+export type LendingManagedState = 'not_managed' | 'running' | 'idle' | 'paused' | 'failed';
+
 /** `suggested` carries a priority; `hold` keeps whatever is configured now. */
 export type LendingCardRole = 'suggested' | 'hold';
 
@@ -350,6 +357,10 @@ export interface LendingPool {
   plan_label?: string;
   window_kind?: string;
   state: LendingPoolState;
+  /** The provider's managed state; absent on a gateway that predates the field. */
+  managed_state?: LendingManagedState;
+  /** Stable pause / idle / failure reason code, see the managed contract section 5.2. */
+  managed_reason_code?: string;
   valid_until_ms?: number;
   observed_at_ms?: number;
   fresh_until_ms?: number;
@@ -375,6 +386,10 @@ export interface LendingOverview {
   pools: LendingPool[];
   unpooled_count: number;
   unpooled: LendingUnpooled[];
+  /** Whether the two write buttons may appear: the web master switch is on and deployment did not force it off. */
+  write_enabled?: boolean;
+  /** Whether the deployment allows management at all, separately from the web master switch. */
+  managed_enabled?: boolean;
 }
 
 export interface LendingDetail {
