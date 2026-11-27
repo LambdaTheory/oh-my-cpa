@@ -90,6 +90,19 @@ func (f *fakeStore) SaveManagedPool(_ context.Context, state PoolState) error {
 	return nil
 }
 
+// LastLendingAdjustmentAt mirrors the repository's shared write history: the
+// pool's most recent successful adjustment, whichever side made it.
+func (f *fakeStore) LastLendingAdjustmentAt(_ context.Context, poolID string) (*int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	state, ok := f.pools[poolID]
+	if !ok || state.LastAdjustmentAtMS == nil {
+		return nil, nil
+	}
+	value := *state.LastAdjustmentAtMS
+	return &value, nil
+}
+
 func (f *fakeStore) GetManagedProposal(_ context.Context, poolID string) (Proposal, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

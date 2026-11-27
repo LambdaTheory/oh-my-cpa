@@ -255,7 +255,7 @@ never overwritten.
 | --- | --- | --- | --- |
 | `OMCPA_LENDING_ENABLED` | unset | `true` / `false` / unset | Deployment-side master switch. Unset follows the web switch; `false` forces it off and makes the web switch read-only (`409 lending_env_forced`); `true` forces it on |
 | `OMCPA_LENDING_POOL_INTERVAL` | `1h` | 1m-24h | Minimum time between two automatic adjustments of one pool |
-| `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | 0-100 (0 = no cap) | Most automatic adjustments of one card per calendar day; reaching it pauses the provider |
+| `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | 0-100 (0 = no cap) | Most automatic adjustments of one card per calendar day; the attempt at one more pauses the provider |
 | `OMCPA_LENDING_WRITE_RETRY` | `1` | 0-5 | Extra attempts after a failed write before the provider enters `failed` |
 | `OMCPA_LENDING_LOOP_INTERVAL` | `30s` | 5s-10m | Background pass cadence |
 | `OMCPA_LENDING_REVERT_RETENTION` | `168h` | 1h-720h | How long a batch stays revertible |
@@ -292,7 +292,11 @@ allowed.
 
 A join first writes the cards that need a change through the engine and starts the loop
 only when every one came back applied; a partial result leaves the written cards in
-place and revertible, and does not start hosting. A provider can be hosted only when the
+place and revertible, and does not start hosting. A provider with usable advice starts
+hosting in `running` with reason `joined` even when no card needs a change; `idle` means
+the projection has no usable advice, not that the order is already right. Pause all moves
+only `running` and `idle` providers: a paused or failed provider keeps its state and
+reason, because the error state's retry and revert pointers are what the operator needs. A provider can be hosted only when the
 projection can produce advice for it (currently codex, claude and commandcode with a
 known plan); opencode-compatible entries and Ollama plugin credentials cannot, and a
 provider whose cards all hold only for lack of a long-window reading is shown with that

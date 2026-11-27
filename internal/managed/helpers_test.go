@@ -140,6 +140,13 @@ func (n *fakeNotifier) snapshot() []lending.NotifyEvent {
 	return append([]lending.NotifyEvent{}, n.events...)
 }
 
+type auditEvent struct {
+	action   string
+	result   string
+	targetID string
+	details  map[string]any
+}
+
 type testEnv struct {
 	service   *Service
 	store     *fakeStore
@@ -150,6 +157,8 @@ type testEnv struct {
 	adviceErr error
 	enabled   func(bool) bool
 	source    func(bool) string
+	auditMu   sync.Mutex
+	audits    []auditEvent
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -168,11 +177,31 @@ func newTestEnv(t *testing.T) *testEnv {
 	return env
 }
 
+// recordAudit keeps the operator audit trail the control actions write.
+func (e *testEnv) recordAudit(_ context.Context, action, result, targetID string, details map[string]any) {
+	e.auditMu.Lock()
+	defer e.auditMu.Unlock()
+	e.audits = append(e.audits, auditEvent{action: action, result: result, targetID: targetID, details: details})
+}
+
+func (e *testEnv) auditEvents(action string) []auditEvent {
+	e.auditMu.Lock()
+	defer e.auditMu.Unlock()
+	out := make([]auditEvent, 0, len(e.audits))
+	for _, event := range e.audits {
+		if event.action == action {
+			out = append(out, event)
+		}
+	}
+	return out
+}
+
 func (e *testEnv) build() *Service {
 	return New(Deps{
 		Store:         e.store,
 		Writer:        e.writer,
 		Notifier:      e.notifier,
+		Audit:         e.recordAudit,
 		Advice:        func(context.Context) (quota.LendingResult, error) { return e.advice, e.adviceErr },
 		Now:           e.clock.Now,
 		Location:      func() *time.Location { return time.UTC },

@@ -438,7 +438,6 @@ func (h *Handler) applyManagedOverview(ctx context.Context, dto *lendingOverview
 	if h.managed != nil {
 		if view, err := h.managed.Settings(ctx); err == nil {
 			dto.WriteEnabled = view.Enabled
-			dto.ManagedEnabled = view.EnabledSource != "env_force_off"
 		}
 		if states, err := h.managed.StatusByProvider(ctx); err == nil {
 			statuses = states
@@ -463,7 +462,6 @@ func (h *Handler) applyManagedDetail(ctx context.Context, dto *lendingDetailDTO,
 	if h.managed != nil {
 		if view, err := h.managed.Settings(ctx); err == nil {
 			dto.WriteEnabled = view.Enabled
-			dto.ManagedEnabled = view.EnabledSource != "env_force_off"
 		}
 		if states, err := h.managed.StatusByProvider(ctx); err == nil {
 			statuses = states
@@ -481,12 +479,19 @@ func (h *Handler) applyManagedDetail(ctx context.Context, dto *lendingDetailDTO,
 	h.applyPoolRevert(ctx, dto.Pool, nowMS)
 }
 
-// applyPoolRevert fills the one-click revert bar's pointers. The bar only appears
-// while the latest manual write batch is inside its window and at least one card
-// it wrote still holds the value OMC set; a card an operator has edited since then
-// is not restorable and must not make the bar promise a revert it would skip.
+// applyPoolRevert fills the one-click revert bar's pointers. The bar is offered
+// only when hosting is not active: a running or idle provider refuses a revert
+// with lending_managed_active, so the bar must not promise an action that would
+// be rejected (Q-11). Manual and automatic batches both count, and revert_source
+// tells the bar which label to use. The latest batch also needs at least one card
+// that still holds the value OMC set - a card an operator has edited since then is
+// not restorable and must not make the bar promise a revert it would skip.
 func (h *Handler) applyPoolRevert(ctx context.Context, pool *lendingPoolDTO, nowMS int64) {
 	if h.repo == nil {
+		return
+	}
+	switch pool.ManagedState {
+	case managed.StateRunning, managed.StateIdle:
 		return
 	}
 	batch, err := h.repo.LatestRevertableLendingBatch(ctx, pool.ID, nowMS)
@@ -523,5 +528,6 @@ func (h *Handler) applyPoolRevert(ctx context.Context, pool *lendingPoolDTO, now
 	pool.RevertExpiresAtMS = &expiresAtMS
 	cardCount := batch.AppliedCount
 	pool.RevertCardCount = &cardCount
+	pool.RevertSource = batch.Source
 	pool.RevertAvailable = true
 }

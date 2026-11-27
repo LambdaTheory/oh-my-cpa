@@ -144,17 +144,18 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 		return err
 	} else if reached {
 		values := ReasonValues{CardName: displayWorkCardName(card), AuthIndex: card.authIndex, DailyCount: count}
+		state.DailyLimitReached = true
 		return s.pauseLocked(ctx, state, ReasonDailyLimit, reasonText(ReasonDailyLimit), values, lending.SourceAuto, poolLabels(pools), nowMS)
 	}
 
 	blocked := ReasonNone
 	wrote := false
 	for _, work := range works {
-		poolState, err := s.poolState(ctx, work.pool.ID, state.Provider)
+		lastAdjustmentMS, err := s.store.LastLendingAdjustmentAt(ctx, work.pool.ID)
 		if err != nil {
 			return err
 		}
-		if poolState.LastAdjustmentAtMS != nil && nowMS-*poolState.LastAdjustmentAtMS < s.options.PoolInterval.Milliseconds() {
+		if lastAdjustmentMS != nil && nowMS-*lastAdjustmentMS < s.options.PoolInterval.Milliseconds() {
 			if blocked == ReasonNone {
 				blocked = ReasonPoolInterval
 			}
@@ -323,8 +324,7 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 	skippedAdvice := cardsByStatus(final, work.cards, CardSkippedAdvice, CardSkippedNotEligible)
 
 	if len(applied) > 0 {
-		limitCard, limitCount, err := s.recordApplied(ctx, state, work, applied, appliedBatchID, nowMS)
-		if err != nil {
+		if err := s.recordApplied(ctx, state, work, applied, appliedBatchID, nowMS); err != nil {
 			return writeOutcome{}, err
 		}
 		s.notify(ctx, lending.NotifyEvent{
@@ -339,13 +339,6 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 			NextEarliestMS: state.NextEarliestMS,
 			BatchID:        appliedBatchID,
 		})
-		if limitCard != nil {
-			values := ReasonValues{CardName: limitCard.Name, AuthIndex: limitCard.AuthIndex, DailyCount: limitCount}
-			if err := s.pauseLocked(ctx, state, ReasonDailyLimit, reasonText(ReasonDailyLimit), values, lending.SourceAuto, []string{poolLabel(work.pool)}, nowMS); err != nil {
-				return writeOutcome{}, err
-			}
-			return writeOutcome{wrote: true, paused: true}, nil
-		}
 		if len(skippedChanged) > 0 {
 			card := skippedChanged[0]
 			lastSet, err := s.lastSetFor(ctx, card.AuthIndex)
@@ -557,31 +550,27 @@ func poolLabels(pools []quota.LendingPool) []string {
 	return out
 }
 
-func (s *Service) recordApplied(ctx context.Context, state *ProviderState, work poolWork, applied []WriteCardResult, batchID string, nowMS int64) (*WriteCardResult, int, error) {
-	limitIndex := -1
-	limitCount := 0
+// recordApplied counts the cards this automatic batch wrote. The cap itself is
+// enforced before a write, in processProvider: the last allowed adjustment must
+// complete, and only the next attempt pauses the provider (Q-8).
+func (s *Service) recordApplied(ctx context.Context, state *ProviderState, work poolWork, applied []WriteCardResult, batchID string, nowMS int64) error {
 	day := s.dayKey(s.nowTime())
 	for index := range applied {
 		card := &applied[index]
-		count, err := s.store.IncrementCardDailyCount(ctx, card.AuthIndex, day, nowMS)
-		if err != nil {
-			return nil, 0, err
-		}
-		if s.options.CardDailyLimit > 0 && count >= s.options.CardDailyLimit && limitIndex < 0 {
-			limitIndex = index
-			limitCount = count
+		if _, err := s.store.IncrementCardDailyCount(ctx, card.AuthIndex, day, nowMS); err != nil {
+			return err
 		}
 	}
 	poolState, err := s.poolState(ctx, work.pool.ID, state.Provider)
 	if err != nil {
-		return nil, 0, err
+		return err
 	}
 	poolState.LastAdjustmentAtMS = int64Ptr(nowMS)
 	poolState.LastBatchID = batchID
 	poolState.Provider = state.Provider
 	poolState.UpdatedAtMS = nowMS
 	if err := s.store.SaveManagedPool(ctx, poolState); err != nil {
-		return nil, 0, err
+		return err
 	}
 	next := nowMS + s.options.PoolInterval.Milliseconds()
 	state.LastAdjustment = &Adjustment{
@@ -592,12 +581,9 @@ func (s *Service) recordApplied(ctx context.Context, state *ProviderState, work 
 		Cards:        adjustmentCards(applied),
 	}
 	state.NextEarliestMS = &next
-	state.DailyLimitReached = limitIndex >= 0
-	if limitIndex >= 0 {
-		card := applied[limitIndex]
-		return &card, limitCount, nil
-	}
-	return nil, 0, nil
+	// A completed write proves today's cap was not reached; keep the status honest.
+	state.DailyLimitReached = false
+	return nil
 }
 
 func (s *Service) rebaseline(ctx context.Context, provider string, pools []quota.LendingPool, nowMS int64) error {

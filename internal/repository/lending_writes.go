@@ -436,7 +436,7 @@ func (r *Repository) LatestRevertableLendingBatch(ctx context.Context, poolID st
 	}
 	batch, err := scanLendingBatch(r.SQL().QueryRowContext(ctx, `SELECT `+lendingBatchColumns+`
 		FROM quota_lending_write_batches
-		WHERE pool_id = ? AND action = 'write' AND source = 'manual'
+		WHERE pool_id = ? AND action = 'write'
 			AND applied_count > 0 AND revert_expires_at_ms > ?
 		ORDER BY created_at_ms DESC, id DESC LIMIT 1`, poolID, nowMS))
 	if errors.Is(err, ErrNotFound) {

@@ -186,6 +186,47 @@ func TestLendingAdjustmentsBaselineAndRevertableLookup(t *testing.T) {
 	}
 }
 
+// Q-11: the revert bar points at the latest batch whichever side wrote it. The
+// lookup must not filter automatic batches out; the source travels with the row so
+// the bar can label it.
+func TestLatestRevertableBatchCountsEverySource(t *testing.T) {
+	repo := openLendingRepository(t)
+	ctx := context.Background()
+	for _, batch := range []LendingBatchRecord{
+		{ID: "batch-manual", PoolID: "codex:pro", Provider: "codex", PlanType: "pro", Source: "manual",
+			Action: "write", Reason: "x", Result: "success", RequestedCount: 1, AppliedCount: 1,
+			CreatedAtMS: 1_000, RevertExpiresAtMS: 10_000},
+		{ID: "batch-auto", PoolID: "codex:pro", Provider: "codex", PlanType: "pro", Source: "auto",
+			Action: "write", Reason: "x", Result: "success", RequestedCount: 1, AppliedCount: 1,
+			CreatedAtMS: 2_000, RevertExpiresAtMS: 10_000},
+	} {
+		if err := repo.CreateLendingBatch(ctx, batch, []LendingSnapshotRecord{{
+			BatchID: batch.ID, AuthIndex: "codex-a", Name: "codex-a.json", NewPriority: 10, Written: true,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	latest, err := repo.LatestRevertableLendingBatch(ctx, "codex:pro", 3_000)
+	if err != nil || latest == nil || latest.ID != "batch-auto" || latest.Source != "auto" {
+		t.Fatalf("latest = %+v err = %v, want the automatic batch", latest, err)
+	}
+
+	if err := repo.CreateLendingBatch(ctx, LendingBatchRecord{
+		ID: "batch-manual-2", PoolID: "codex:pro", Provider: "codex", PlanType: "pro", Source: "manual",
+		Action: "write", Reason: "x", Result: "success", RequestedCount: 1, AppliedCount: 1,
+		CreatedAtMS: 2_500, RevertExpiresAtMS: 10_000,
+	}, []LendingSnapshotRecord{{
+		BatchID: "batch-manual-2", AuthIndex: "codex-a", Name: "codex-a.json", NewPriority: 20, Written: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	latest, err = repo.LatestRevertableLendingBatch(ctx, "codex:pro", 3_000)
+	if err != nil || latest == nil || latest.ID != "batch-manual-2" || latest.Source != "manual" {
+		t.Fatalf("latest = %+v err = %v, want the newer manual batch", latest, err)
+	}
+}
+
 func TestLendingPruneKeepsAdjustments(t *testing.T) {
 	repo := openLendingRepository(t)
 	ctx := context.Background()

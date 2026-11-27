@@ -137,26 +137,69 @@ func TestDailyLimitPausesBeforeWriting(t *testing.T) {
 	}
 }
 
-func TestDailyLimitPausesAfterTheLimitReachingWrite(t *testing.T) {
+// Q-8: the cap counts completed adjustments, so the third one of the day still
+// runs; only the attempt at a fourth pauses the provider.
+func TestDailyLimitLetsTheThirdAdjustmentFinish(t *testing.T) {
 	env := newTestEnv(t)
 	env.seedProvider(StateRunning)
 	env.store.counts["a|2026-11-27"] = 2
 	confirmedProposal(env, "a", 0, 10, 1000)
 	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
 
-	env.service.RunOnce(context.Background())
+	ctx := context.Background()
+	env.service.RunOnce(ctx)
 	if env.writer.callCount() != 1 {
 		t.Fatalf("the third adjustment of the day must be written, wrote %d", env.writer.callCount())
 	}
+	if state := providerState(t, env); state.State != StateRunning || state.DailyLimitReached {
+		t.Fatalf("finishing the third adjustment must keep hosting: %+v", state)
+	}
+	if env.store.counts["a|2026-11-27"] != 3 {
+		t.Fatalf("the write must be counted: %+v", env.store.counts)
+	}
+
+	// A newer reading recommends another value; that would be a fourth adjustment
+	// today, so the provider pauses before the write instead of writing it.
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 10, 20, 3000)))
+	env.service.RunOnce(ctx)
+	if env.writer.callCount() != 1 {
+		t.Fatalf("a fourth adjustment must not be written, wrote %d", env.writer.callCount())
+	}
 	state := providerState(t, env)
-	if state.State != StatePaused || state.ReasonCode != ReasonDailyLimit {
-		t.Fatalf("reaching the limit must pause the provider: %+v", state)
+	if state.State != StatePaused || state.ReasonCode != ReasonDailyLimit || state.ReasonValues.DailyCount != 3 {
+		t.Fatalf("the attempt at a fourth adjustment must pause: %+v", state)
 	}
 	if state.LastAdjustment == nil {
-		t.Fatal("a pause after a write must keep the last adjustment")
+		t.Fatal("the pause must keep the last adjustment")
 	}
-	if len(env.notifier.snapshot()) < 2 {
-		t.Fatalf("expected an adjustment and a pause event: %+v", env.notifier.snapshot())
+}
+
+// Q-8: resuming does not clear today's count, so the same cap pauses again - but
+// the operator already saw that message today, and it must not be sent twice.
+func TestDailyLimitNoticeIsNotRepeatedAfterResume(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.store.counts["a|2026-11-27"] = 3
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+
+	ctx := context.Background()
+	env.service.RunOnce(ctx)
+	if state := providerState(t, env); state.State != StatePaused || state.ReasonCode != ReasonDailyLimit {
+		t.Fatalf("expected paused at the cap: %+v", state)
+	}
+	if events := env.notifier.snapshot(); len(events) != 1 || events[0].ReasonCode != ReasonDailyLimit {
+		t.Fatalf("the cap must be announced once: %+v", events)
+	}
+
+	if _, err := env.service.Resume(ctx, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	env.service.RunOnce(ctx)
+	if state := providerState(t, env); state.State != StatePaused || state.ReasonCode != ReasonDailyLimit {
+		t.Fatalf("the cap still applies after a resume: %+v", state)
+	}
+	if events := env.notifier.snapshot(); len(events) != 1 {
+		t.Fatalf("the same cap must not be announced twice in one day: %+v", events)
 	}
 }
 

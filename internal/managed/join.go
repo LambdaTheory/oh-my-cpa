@@ -181,17 +181,20 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 		}
 	}
 
+	// Q-7: hosting starts when the projection has usable advice, even when no card
+	// needs a change; idle is reserved for a provider whose advice is unusable.
+	// Join only accepts eligible providers, so a successful join is running.
+	next := nowMS + s.options.PoolInterval.Milliseconds()
 	state := ProviderState{
-		Provider:    normalized,
-		State:       StateIdle,
-		ReasonCode:  ReasonJoined,
-		Reason:      reasonText(ReasonJoined),
-		SinceMS:     nowMS,
-		UpdatedAtMS: nowMS,
+		Provider:       normalized,
+		State:          StateRunning,
+		ReasonCode:     ReasonJoined,
+		Reason:         reasonText(ReasonJoined),
+		SinceMS:        nowMS,
+		NextEarliestMS: &next,
+		UpdatedAtMS:    nowMS,
 	}
 	if len(adjustment) > 0 {
-		next := nowMS + s.options.PoolInterval.Milliseconds()
-		state.State = StateRunning
 		state.LastAdjustment = &Adjustment{
 			OccurredAtMS: nowMS,
 			BatchID:      lastBatchID,
@@ -199,7 +202,6 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 			Reason:       "Joining managed hosting",
 			Cards:        adjustment,
 		}
-		state.NextEarliestMS = &next
 	}
 	if err := s.store.SaveManagedProvider(ctx, state); err != nil {
 		return JoinResult{}, err

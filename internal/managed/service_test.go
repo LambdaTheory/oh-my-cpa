@@ -50,7 +50,9 @@ func TestJoinWritesThenStartsManagement(t *testing.T) {
 	}
 }
 
-func TestJoinWithoutChangesStartsIdle(t *testing.T) {
+// Q-7: usable advice is hosting even when every card already sits at its target.
+// Idle means "no usable advice", not "nothing to change right now".
+func TestJoinWithoutChangesStillStartsRunning(t *testing.T) {
 	env := newTestEnv(t)
 	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 10)))
 
@@ -58,8 +60,14 @@ func TestJoinWithoutChangesStartsIdle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Managed.State != StateIdle || env.writer.callCount() != 0 || len(result.Applies) != 0 {
-		t.Fatalf("nothing to configure means idle and no write: %+v calls=%d", result.Managed, env.writer.callCount())
+	if result.Managed.State != StateRunning || result.Managed.ReasonCode != ReasonJoined {
+		t.Fatalf("a join with usable advice must be running/joined: %+v", result.Managed)
+	}
+	if result.Managed.NextEarliestMS == nil {
+		t.Fatalf("a running join must publish the next earliest write: %+v", result.Managed)
+	}
+	if env.writer.callCount() != 0 || len(result.Applies) != 0 {
+		t.Fatalf("nothing to configure means no write: calls=%d applies=%d", env.writer.callCount(), len(result.Applies))
 	}
 	if baseline := env.store.baselines["a"]; baseline.Priority != 10 {
 		t.Fatalf("joining must baseline every card: %+v", baseline)
@@ -175,6 +183,42 @@ func TestPauseResumeAndExit(t *testing.T) {
 	}
 }
 
+// Q-19: pausing, resuming, exiting and the emergency stop each leave one
+// operator audit event naming the source, the reason and the provider. The status
+// bar's own list stays a list of writes, not of control actions.
+func TestControlActionsWriteAnAuditEvent(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	ctx := context.Background()
+
+	if _, err := env.service.Pause(ctx, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.service.Resume(ctx, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.service.PauseAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.service.Exit(ctx, "codex"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, action := range []string{"lending.managed.pause", "lending.managed.resume", "lending.managed.pause_all", "lending.managed.exit"} {
+		events := env.auditEvents(action)
+		if len(events) != 1 {
+			t.Fatalf("%s audit = %+v, want exactly one event", action, events)
+		}
+		event := events[0]
+		if event.result != "success" || event.targetID != "codex" {
+			t.Fatalf("%s audit = %+v", action, event)
+		}
+		if event.details["source"] != string(lending.SourceManual) || event.details["reason_code"] == "" {
+			t.Fatalf("%s audit must carry its source and reason: %+v", action, event.details)
+		}
+	}
+}
+
 func TestResumeIsRefusedWhileTheSwitchIsOff(t *testing.T) {
 	env := newTestEnv(t)
 	env.seedProvider(StatePaused)
@@ -185,18 +229,42 @@ func TestResumeIsRefusedWhileTheSwitchIsOff(t *testing.T) {
 	}
 }
 
-func TestPauseAllPausesEveryProvider(t *testing.T) {
+// Q-5: the emergency stop moves hosting and waiting only. A paused or failed
+// provider keeps its state and reason; the error's retry and revert pointers are
+// what the operator needs, and "paused all" would overwrite them.
+func TestPauseAllOnlyPausesRunningAndIdleProviders(t *testing.T) {
 	env := newTestEnv(t)
 	env.store.providers["codex"] = ProviderState{Provider: "codex", State: StateRunning}
 	env.store.providers["claude"] = ProviderState{Provider: "claude", State: StateIdle}
+	env.store.providers["paused"] = ProviderState{Provider: "paused", State: StatePaused, ReasonCode: ReasonOperatorPaused}
+	env.store.providers["failed"] = ProviderState{Provider: "failed", State: StateFailed, ReasonCode: ReasonWriteFailed}
 
 	states, err := env.service.PauseAll(context.Background())
-	if err != nil || len(states) != 2 {
+	if err != nil || len(states) != 4 {
 		t.Fatalf("pause all: %d %v", len(states), err)
 	}
+	byProvider := map[string]ProviderStatus{}
 	for _, state := range states {
-		if state.State != StatePaused || state.ReasonCode != ReasonOperatorPauseAll {
-			t.Fatalf("every provider must pause: %+v", state)
+		byProvider[state.Provider] = state
+	}
+	for _, provider := range []string{"codex", "claude"} {
+		if state := byProvider[provider]; state.State != StatePaused || state.ReasonCode != ReasonOperatorPauseAll {
+			t.Fatalf("%s must pause: %+v", provider, state)
+		}
+	}
+	if state := byProvider["paused"]; state.State != StatePaused || state.ReasonCode != ReasonOperatorPaused {
+		t.Fatalf("an already paused provider must keep its reason: %+v", state)
+	}
+	if state := byProvider["failed"]; state.State != StateFailed || state.ReasonCode != ReasonWriteFailed {
+		t.Fatalf("a failed provider must keep its error: %+v", state)
+	}
+	events := env.auditEvents("lending.managed.pause_all")
+	if len(events) != 2 {
+		t.Fatalf("pause all must audit only the two providers it moved: %+v", events)
+	}
+	for _, event := range events {
+		if event.details["source"] != string(lending.SourceManual) || event.details["reason_code"] != ReasonOperatorPauseAll {
+			t.Fatalf("the audit must carry its source and reason: %+v", event)
 		}
 	}
 }

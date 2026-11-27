@@ -392,6 +392,11 @@ type Store interface {
 
 	CardDailyCounts(ctx context.Context, authIndexes []string, day string) (map[string]int, error)
 	IncrementCardDailyCount(ctx context.Context, authIndex, day string, nowMS int64) (int, error)
+
+	// LastLendingAdjustmentAt is the pool's most recent successful write, from
+	// any source. The pool interval reads it so a manual adjustment or a revert
+	// also spaces out the loop's next write.
+	LastLendingAdjustmentAt(ctx context.Context, poolID string) (*int64, error)
 }
 
 // Deps builds a Service. Clock, location and writer are all injectable.

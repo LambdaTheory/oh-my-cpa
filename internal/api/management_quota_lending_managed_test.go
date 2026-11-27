@@ -99,8 +99,8 @@ func TestManagedLendingRoutes(t *testing.T) {
 		Lending lendingOverviewDTO `json:"lending"`
 	}
 	getLendingContractJSON(t, contract.client, contract.baseURL+"/omc/api/v1/management/quota", &overview)
-	if !overview.Lending.WriteEnabled || !overview.Lending.ManagedEnabled {
-		t.Fatalf("write_enabled/managed_enabled = %v/%v", overview.Lending.WriteEnabled, overview.Lending.ManagedEnabled)
+	if !overview.Lending.WriteEnabled {
+		t.Fatalf("write_enabled = %v, want true", overview.Lending.WriteEnabled)
 	}
 	if len(overview.Lending.Pools) != 1 {
 		t.Fatalf("pools = %+v", overview.Lending.Pools)

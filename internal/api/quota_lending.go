@@ -14,12 +14,11 @@ import (
 // being added to a struct.
 
 type lendingOverviewDTO struct {
-	GeneratedAtMS  int64                `json:"generated_at_ms"`
-	Pools          []lendingPoolDTO     `json:"pools"`
-	UnpooledCount  int                  `json:"unpooled_count"`
-	Unpooled       []lendingUnpooledDTO `json:"unpooled"`
-	WriteEnabled   bool                 `json:"write_enabled"`
-	ManagedEnabled bool                 `json:"managed_enabled"`
+	GeneratedAtMS int64                `json:"generated_at_ms"`
+	Pools         []lendingPoolDTO     `json:"pools"`
+	UnpooledCount int                  `json:"unpooled_count"`
+	Unpooled      []lendingUnpooledDTO `json:"unpooled"`
+	WriteEnabled  bool                 `json:"write_enabled"`
 }
 
 type lendingDetailDTO struct {
@@ -27,7 +26,6 @@ type lendingDetailDTO struct {
 	Pool                *lendingPoolDTO `json:"pool"`
 	UnpooledReasonCodes []string        `json:"unpooled_reason_codes"`
 	WriteEnabled        bool            `json:"write_enabled"`
-	ManagedEnabled      bool            `json:"managed_enabled"`
 }
 
 type lendingPoolDTO struct {
@@ -54,6 +52,7 @@ type lendingPoolDTO struct {
 	RevertBatchID            string                  `json:"revert_batch_id,omitempty"`
 	RevertExpiresAtMS        *int64                  `json:"revert_expires_at_ms,omitempty"`
 	RevertCardCount          *int                    `json:"revert_card_count,omitempty"`
+	RevertSource             string                  `json:"revert_source,omitempty"`
 	RevertAvailable          bool                    `json:"revert_available"`
 }
 

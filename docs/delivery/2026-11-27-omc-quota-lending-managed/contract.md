@@ -348,7 +348,7 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 暂停 / 出错的 `reason_code` 必须是稳定枚举；状态条把 `reason_code` 翻成文案，`reason` 只作补充。
 
 - `restart_unverified`：启动时发现上次进程停在一个写到一半的批次上；先暂停，等人核对，不接着写。
-- `joined`：刚加入托管时的原因；先配好写了卡时状态是 `running`，没有要写的卡时是 `idle`。
+- `joined`：刚加入托管时的原因。只要这个供应商有可用建议就是 `running`，即使没有要改的卡；没有可用建议才落 `idle`。
 - `adjusted`：循环自己写完一批之后的运行中原因。
 
 ### 5.3 接口
@@ -374,7 +374,7 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 
 `POST /.../providers/{provider}/pause`、`/resume` → `{"managed": <状态对象>}`；对 `not_managed` 的供应商回答 409 `lending_not_managed`。
 
-`POST /management/quota/lending/managed/pause-all` → `{"providers": [<状态对象>]}`，全部进入 `paused`，原因 `operator_pause_all`。
+`POST /management/quota/lending/managed/pause-all` → `{"providers": [<状态对象>]}`。只把 `running` 与 `idle` 改成 `paused`，原因 `operator_pause_all`；已经 `paused` 或 `failed` 的保持原状态与原因，不重复写暂停记录。
 
 ### 5.4 设置
 
@@ -487,7 +487,6 @@ PM 在派发里补的规则，S8 按此实现：
 | 字段 | 类型 | 必有 | 说明 |
 |---|---|---|---|
 | `write_enabled` | bool | 是（有 `lending` 时） | 两个写入按钮是否可以出现：网页总开关开着，且部署侧没有强关 |
-| `managed_enabled` | bool | 是 | 部署侧是否允许托管；与 `write_enabled` 分开，便于页面区分「总开关关」与「部署禁用」 |
 
 ### 7.2 `lending.pools[]` 增量
 
@@ -497,12 +496,13 @@ PM 在派发里补的规则，S8 按此实现：
 | `managed_reason_code` | string | 否 | 暂停 / 出错 / 待命的原因码，见 5.2 |
 | `managed_eligible` | bool | 是 | AC-39：该池所在供应商能否加入托管（能否出建议） |
 | `managed_eligibility_reason` | string | 否 | 不能托管时的稳定原因：`no_pool`、`no_long_window` |
-| `revert_batch_id` | string | 否 | 可以一键撤回的最近一个手动批次；没有则省略 |
+| `revert_batch_id` | string | 否 | 可以一键撤回的最近一个批次（手动或自动）；没有、或供应商是 `running` / `idle` 时省略 |
 | `revert_expires_at_ms` | int64 | 否 | 该批次的撤回到期时刻；`revert_batch_id` 有值时才有 |
 | `revert_card_count` | int | 否 | 该批次实际写成的张数（批次的 `applied_count`）；`revert_batch_id` 有值时才有 |
-| `revert_available` | bool | 是 | 现在是否可以显示撤回条（有效期内且至少一张可恢复） |
+| `revert_source` | string | 否 | 该批次的来源 `manual` / `auto`；`revert_batch_id` 有值时才有，撤回条据此选标签 |
+| `revert_available` | bool | 是 | 现在是否可以显示撤回条（供应商不是 `running` / `idle`，批次有效期内且至少一张还能恢复） |
 
-`lending.detail` 里的 `pool` 用同一组字段；没有池时 `pool` 仍为 `null`，不因新字段改变。
+`lending.detail` 里的 `pool` 用同一组字段；没有池时 `pool` 仍为 `null`，不因新字段改变。`running` / `idle` 时托管循环可能正在写，撤回会被 409 `lending_managed_active` 拒绝，所以撤回条不出现；`paused`、`failed`、`not_managed` 才出现。
 
 ### 7.3 兼容
 
@@ -609,7 +609,7 @@ PM 在派发里补的规则，S8 按此实现：
 | 表 | 内容 |
 |---|---|
 | `quota_lending_managed_providers` | 每个托管供应商一行：`provider` PK、`state`、`reason_code`、`reason`、`reason_values_json`、`since_ms`、`last_adjustment_json`、`next_earliest_ms`、`daily_limit_reached`、`rebaseline`、`updated_at_ms` |
-| `quota_lending_managed_pools` | 每个池一行：`pool_id` PK、`provider`、`last_adjustment_at_ms`、`last_batch_id`、`updated_at_ms`；同池间隔取这里的时刻 |
+| `quota_lending_managed_pools` | 每个池一行：`pool_id` PK、`provider`、`last_adjustment_at_ms`、`last_batch_id`、`updated_at_ms`；同池间隔取调节记录里最近一次成功写入（手动、自动、撤回都算） |
 | `quota_lending_managed_proposals` | 待确认的提议：`pool_id` PK、`provider`、`cards_json`、`confirmed`、`created_at_ms`、`updated_at_ms` |
 | `quota_lending_daily_counts` | 每张卡每天被调次数：`(auth_index, day)` PK、`count`、`updated_at_ms` |
 | `quota_lending_settings` | 单行 `id = 1`：`web_enabled`（默认 0）、`notification_level`（默认 `all`）、`updated_at_ms` |
@@ -624,6 +624,7 @@ PM 在派发里补的规则，S8 按此实现：
 | `lending.priority_write` | `auth_file` / CPA 文件名 | `attempt` / `success` / `failure` |
 | `lending.priority_revert` | `auth_file` / CPA 文件名 | `attempt` / `success` / `failure` |
 | `lending.batch` | `lending_batch` / 批次 id | 批次结果 |
+| `lending.managed.join` / `pause` / `resume` / `exit` / `pause_all` | `provider` / 供应商 | `success` |
 
 `details` 固定字段：
 
@@ -644,6 +645,7 @@ PM 在派发里补的规则，S8 按此实现：
 ```
 
 - 卡的主名称用 `display_name`；`target_id` 用 CPA 文件名，与现有 `auth_file.fields_update` 一致。
+- `lending.managed.*` 是暂停、继续、退出、全部暂停各写一条的操作审计，`details` 带 `source`（`manual` / `auto`）、`reason_code` 与供应商；它们不进状态条「记录」里的调节记录列表。
 - 不放凭证密钥、令牌、认证文件内容、请求头或 CPA 响应体；details 走 `security.RedactJSON`，文本走 `security.RedactText`。
 - 「记录写不进就不写」对所有实际写入生效：调节记录与审计 attempt 同一事务；失败时这张卡不写。
 - HTTP 触发时带 `request_id` / `source_summary`（IP 掩码与精简 UA）；后台循环没有 HTTP 请求时这两项为空。

@@ -31,6 +31,12 @@ type Service struct {
 	logger        *slog.Logger
 
 	mu sync.Mutex
+	// dailyLimitNoticeDay remembers the last calendar day a provider's daily cap
+	// was announced. A resume clears the pause, not the day: the same provider
+	// hitting the cap again today must not send a second notification. The map is
+	// process-local; after a restart the paused row still suppresses repeats until
+	// the next resume, which is the only window this guard covers.
+	dailyLimitNoticeDay map[string]string
 }
 
 // New builds the service from its dependencies. The application wires the write
@@ -349,7 +355,10 @@ func (s *Service) Pause(ctx context.Context, provider string) (ProviderStatus, e
 	if err := s.pauseLocked(ctx, &state, ReasonOperatorPaused, "Paused by the operator", ReasonValues{}, lending.SourceManual, nil, nowMS); err != nil {
 		return ProviderStatus{}, err
 	}
-	s.recordAudit(ctx, "lending.managed.pause", "success", state.Provider, map[string]any{"reason_code": ReasonOperatorPaused})
+	s.recordAudit(ctx, "lending.managed.pause", "success", state.Provider, map[string]any{
+		"source":      string(lending.SourceManual),
+		"reason_code": ReasonOperatorPaused,
+	})
 	return projectStatus(state), nil
 }
 
@@ -392,7 +401,11 @@ func (s *Service) Resume(ctx context.Context, provider string) (ProviderStatus, 
 	if err := s.store.DeleteManagedProposals(ctx, normalized); err != nil {
 		return ProviderStatus{}, err
 	}
-	s.recordAudit(ctx, "lending.managed.resume", "success", normalized, map[string]any{"rebaseline": true})
+	s.recordAudit(ctx, "lending.managed.resume", "success", normalized, map[string]any{
+		"source":      string(lending.SourceManual),
+		"reason_code": ReasonAwaitingNextReading,
+		"rebaseline":  true,
+	})
 	return projectStatus(state), nil
 }
 
@@ -415,7 +428,11 @@ func (s *Service) Exit(ctx context.Context, provider string) (ProviderStatus, er
 	if err := s.store.RemoveManagedProvider(ctx, normalized); err != nil {
 		return ProviderStatus{}, err
 	}
-	s.recordAudit(ctx, "lending.managed.exit", "success", normalized, map[string]any{"last_state": state.State, "reason_code": state.ReasonCode})
+	s.recordAudit(ctx, "lending.managed.exit", "success", normalized, map[string]any{
+		"source":      string(lending.SourceManual),
+		"last_state":  state.State,
+		"reason_code": state.ReasonCode,
+	})
 	return ProviderStatus{Provider: normalized, State: StateNotManaged}, nil
 }
 
@@ -434,12 +451,30 @@ func (s *Service) PauseAll(ctx context.Context) ([]ProviderStatus, error) {
 	}
 	out := make([]ProviderStatus, 0, len(states))
 	for i := range states {
-		if err := s.pauseLocked(ctx, &states[i], ReasonOperatorPauseAll, "All managed providers were paused", ReasonValues{}, lending.SourceManual, nil, nowMS); err != nil {
+		state := &states[i]
+		// Q-5: the emergency stop only stops hosting and waiting. A paused or
+		// failed provider keeps its own reason - the error state's retry and
+		// revert pointers are more useful to the operator than "paused all".
+		if !isManagedActive(state.State) {
+			out = append(out, projectStatus(*state))
+			continue
+		}
+		if err := s.pauseLocked(ctx, state, ReasonOperatorPauseAll, "All managed providers were paused", ReasonValues{}, lending.SourceManual, nil, nowMS); err != nil {
 			return nil, err
 		}
-		out = append(out, projectStatus(states[i]))
+		s.recordAudit(ctx, "lending.managed.pause_all", "success", state.Provider, map[string]any{
+			"source":      string(lending.SourceManual),
+			"reason_code": ReasonOperatorPauseAll,
+		})
+		out = append(out, projectStatus(*state))
 	}
 	return out, nil
+}
+
+// isManagedActive reports the states a control action may still move: hosting
+// (running, or its in-flight form) and waiting with usable advice (idle).
+func isManagedActive(state string) bool {
+	return state == StateRunning || state == StateIdle || state == stateExecuting
 }
 
 func (s *Service) pauseAllLocked(ctx context.Context, code, reason string, values ReasonValues, source lending.Source, poolLabels []string, nowMS int64) error {
@@ -476,7 +511,13 @@ func (s *Service) pauseLocked(ctx context.Context, state *ProviderState, code, r
 	if err := s.store.DeleteManagedProposals(ctx, state.Provider); err != nil {
 		return err
 	}
-	if isNewTransition {
+	notify := isNewTransition
+	if notify && code == ReasonDailyLimit {
+		// Q-8: resuming clears the pause but not today's count, so the same cap
+		// must not be announced twice in one calendar day.
+		notify = s.claimDailyLimitNotice(state.Provider, s.dayKey(time.UnixMilli(nowMS)))
+	}
+	if notify {
 		s.notify(ctx, lending.NotifyEvent{
 			ID:           notificationID(lending.NotifyPaused, state.Provider, nowMS),
 			Kind:         lending.NotifyPaused,
@@ -489,6 +530,19 @@ func (s *Service) pauseLocked(ctx context.Context, state *ProviderState, code, r
 		})
 	}
 	return nil
+}
+
+// claimDailyLimitNotice returns true the first time a provider is announced for
+// the cap on that day. The caller holds s.mu.
+func (s *Service) claimDailyLimitNotice(provider, day string) bool {
+	if s.dailyLimitNoticeDay == nil {
+		s.dailyLimitNoticeDay = make(map[string]string)
+	}
+	if s.dailyLimitNoticeDay[provider] == day {
+		return false
+	}
+	s.dailyLimitNoticeDay[provider] = day
+	return true
 }
 
 func (s *Service) failLocked(ctx context.Context, state *ProviderState, reason string, values ReasonValues, poolLabels []string, batchID string, retried int, nowMS int64) error {
