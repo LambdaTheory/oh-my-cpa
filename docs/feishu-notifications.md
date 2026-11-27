@@ -268,11 +268,13 @@ not evaluate the quota report and does not change any existing alert, digest,
 ordering or merge rule. It feeds the same outbox, sender and retry path with a
 stored event record.
 
-`(*feishu.Service).Notify` implements `lending.Notifier`. It only enqueues: a
-missing configuration or a rejected send is logged and left in the outbox for the
-ordinary next-evaluation retry, never returned to the lending loop that has
-already written CPA. The emitter sends only for managed providers, so an
-unmanaged provider never reaches storage.
+`(*feishu.Service).Notify` implements `lending.Notifier`. It only enqueues. A
+rejected send is logged and left in the outbox for the ordinary next-evaluation
+retry. An event produced while Feishu is not configured or not ready is logged and
+dropped: it is not queued, and it is not replayed once the bot becomes ready, so a
+late configuration never delivers a stale batch. Neither case is returned to the
+lending loop that has already written CPA. The emitter sends only for managed
+providers, so an unmanaged provider never reaches storage.
 
 One `adjusted` event is one card listing every changed credential (`name old → new`),
 the pool labels, the reason and the next earliest instant. A `paused` event turns
