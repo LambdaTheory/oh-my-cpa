@@ -58,7 +58,12 @@
   overflow-wrap: anywhere;
 }
 
-.pool-verdict {
+/* The title row's right edge: this page's own controls, then whatever a route contributes. */
+.pool-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin-inline-start: auto;
 }
 

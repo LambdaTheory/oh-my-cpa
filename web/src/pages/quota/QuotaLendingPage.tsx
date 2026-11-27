@@ -24,7 +24,12 @@ import styles from './QuotaLendingPage.module.css';
  * The address and the menu label come from `quotaLendingMount.ts`, so a navigation redesign
  * groups the page without touching this file.
  */
-export const QuotaLendingPage: React.FC = () => {
+/**
+ * `headerExtra` is the route's slot for a page-level control the page does not own;
+ * managed hosting puts "pause all" there. It renders after the back control, at the
+ * page's primary edge.
+ */
+export const QuotaLendingPage: React.FC<{ headerExtra?: React.ReactNode }> = ({ headerExtra }) => {
   const t = useT();
   const navigate = useNavigate();
   const { key } = useLocation();
@@ -51,10 +56,15 @@ export const QuotaLendingPage: React.FC = () => {
         className={styles.header}
         title={t('quota.lending.title')}
         subtitle={subtitle ? <span className={styles['header-subtitle']}>{subtitle}</span> : undefined}
-        actions={canGoBack ? (
-          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(-1)}>
-            {t(QUOTA_LENDING_BACK_LABEL_KEY)}
-          </Button>
+        actions={(canGoBack || headerExtra) ? (
+          <>
+            {canGoBack && (
+              <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(-1)}>
+                {t(QUOTA_LENDING_BACK_LABEL_KEY)}
+              </Button>
+            )}
+            {headerExtra}
+          </>
         ) : undefined}
       >
         <Tag className={styles['header-tag']} data-lending-read-only="true">{t('quota.lending.read_only')}</Tag>

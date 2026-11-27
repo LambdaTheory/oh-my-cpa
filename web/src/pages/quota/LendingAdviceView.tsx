@@ -21,7 +21,6 @@ import {
   lendingHoldLabel,
   lendingHoldRowNote,
   lendingOutsidePoolLabel,
-  lendingPoolHeadline,
   lendingPoolSentence,
   lendingPriorityText,
   lendingRankLabel,
@@ -43,6 +42,18 @@ interface LendingAdviceViewProps {
   className?: string;
   /** Drawer only: move to the existing priority field. The page links there instead. */
   onEditPriority?: () => void;
+  /**
+   * Page only: right-hand side of a pool's title row, after this page's own controls.
+   * Managed hosting draws its "join" control or its holding mark here.
+   */
+  poolHeaderActions?: (pool: LendingPool) => React.ReactNode;
+  /**
+   * Page only: the line under a pool's title row, above the revert bar. Managed hosting
+   * draws its status bar here.
+   */
+  poolStatusBar?: (pool: LendingPool) => React.ReactNode;
+  /** Drawer only: beside the lending block's title. Managed hosting draws its mark here. */
+  detailTitleExtra?: (pool: LendingPool) => React.ReactNode;
 }
 
 function isDetailLending(lending: LendingOverview | LendingDetail): lending is LendingDetail {
@@ -399,6 +410,8 @@ interface PoolBlockProps {
   now: number;
   generatedAtMS: number;
   onEditPriority?: () => void;
+  poolHeaderActions?: (pool: LendingPool) => React.ReactNode;
+  poolStatusBar?: (pool: LendingPool) => React.ReactNode;
 }
 
 function poolLabel(pool: LendingPool, t: TFunc): string {
@@ -409,7 +422,9 @@ function poolLabel(pool: LendingPool, t: TFunc): string {
 }
 
 /** One pool: header verdict, one sentence, one row per ranked credential, then the folded detail. */
-function PoolBlock({ pool, now, generatedAtMS, onEditPriority }: PoolBlockProps) {
+function PoolBlock({
+  pool, now, generatedAtMS, onEditPriority, poolHeaderActions, poolStatusBar,
+}: PoolBlockProps) {
   const t = useT();
   const sentence = lendingPoolSentence(pool, t);
   const ranked = pool.cards.filter((card) => card.role === 'suggested');
@@ -419,14 +434,11 @@ function PoolBlock({ pool, now, generatedAtMS, onEditPriority }: PoolBlockProps)
         <span className={styles['pool-title']}>{poolLabel(pool, t)}</span>
         {pool.window_kind && <Tag>{quotaWindowLabel(pool.window_kind, pool.window_kind, t)}</Tag>}
         {pool.is_reference && <Tag data-lending-reference="true">{t('quota.lending.reference')}</Tag>}
-        <Tag
-          tone={pool.needs_change_count > 0 ? 'warn' : 'neutral'}
-          className={styles['pool-verdict']}
-          data-lending-pool-verdict={pool.needs_change_count > 0 ? 'change' : 'keep'}
-        >
-          {lendingPoolHeadline(pool, t)}
-        </Tag>
+        <span className={styles['pool-actions']} data-lending-pool-actions="true">
+          {poolHeaderActions?.(pool)}
+        </span>
       </div>
+      {poolStatusBar?.(pool)}
       <p className={styles.say} data-lending-sentence="true">
         {sentence.text}
         {sentence.note && <small className={styles['say-note']}>{sentence.note}</small>}
@@ -555,6 +567,7 @@ interface DetailBlockProps {
   authIndex: string;
   now: number;
   onEditPriority?: () => void;
+  detailTitleExtra?: (pool: LendingPool) => React.ReactNode;
 }
 
 /**
@@ -563,7 +576,7 @@ interface DetailBlockProps {
  * It answers "what is it now, what should it be", or why it is not ranked; the pool itself, its
  * table and the request path stay on the lending page.
  */
-function DetailBlock({ detail, authIndex, now, onEditPriority }: DetailBlockProps) {
+function DetailBlock({ detail, authIndex, now, onEditPriority, detailTitleExtra }: DetailBlockProps) {
   const t = useT();
   const pool = detail.pool;
   const card = pool?.cards.find((entry) => entry.auth_index === authIndex);
@@ -597,7 +610,12 @@ function DetailBlock({ detail, authIndex, now, onEditPriority }: DetailBlockProp
   return (
     <Panel
       title={t('quota.lending.title')}
-      extra={readOnly}
+      extra={(
+        <>
+          {readOnly}
+          {detailTitleExtra?.(pool)}
+        </>
+      )}
       className={styles.panel}
       data-lending-view="detail"
       data-lending-detail-state={onHold ? 'hold' : action}
@@ -667,6 +685,9 @@ export function LendingAdviceView({
   nowMS,
   className,
   onEditPriority,
+  poolHeaderActions,
+  poolStatusBar,
+  detailTitleExtra,
 }: LendingAdviceViewProps) {
   const t = useT();
   const detail = mode === 'detail';
@@ -683,6 +704,7 @@ export function LendingAdviceView({
         authIndex={authIndex}
         now={now}
         onEditPriority={onEditPriority}
+        detailTitleExtra={detailTitleExtra}
       />
     );
   }
@@ -716,7 +738,17 @@ export function LendingAdviceView({
         {pools.map((pool) => (
           pool.state === 'no_advice'
             ? <NoAdvicePool key={pool.id} pool={pool} now={now} generatedAtMS={lending.generated_at_ms} />
-            : <PoolBlock key={pool.id} pool={pool} now={now} generatedAtMS={lending.generated_at_ms} onEditPriority={onEditPriority} />
+            : (
+              <PoolBlock
+                key={pool.id}
+                pool={pool}
+                now={now}
+                generatedAtMS={lending.generated_at_ms}
+                onEditPriority={onEditPriority}
+                poolHeaderActions={poolHeaderActions}
+                poolStatusBar={poolStatusBar}
+              />
+            )
         ))}
       </div>
       {overview && <UnpooledSection lending={overview} />}
