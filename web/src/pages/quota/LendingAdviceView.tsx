@@ -1,11 +1,12 @@
 import React from 'react';
 import clsx from 'clsx';
 import { Link } from 'react-router-dom';
+import { Button } from 'antd';
 import type { TFunc } from '../../i18n';
 import { useT } from '../../i18n';
 import { EmptyState } from '../../components/common/EmptyState';
 import { Panel } from '../../components/common/Panel';
-import { Tag, type TagTone } from '../../components/common/Tag';
+import { Tag } from '../../components/common/Tag';
 import { DownOutlined, RightOutlined } from '../../components/icons';
 import type {
   LendingCard,
@@ -30,6 +31,10 @@ import {
 } from './lendingAdvice';
 import { formatCountdown, formatShortDateTime, quotaWindowLabel } from './quotaFormat';
 import { QUOTA_LENDING_PATH, oauthPrioritySettingsPath } from '../../types/quotaLendingMount';
+import { LendingRevertBar, LendingRevertDialog } from './apply/LendingRevertDialog';
+import { LendingApplyDialog } from './apply/LendingApplyDialog';
+import { canApplyPool } from './apply/lendingWriteModel';
+import type { LendingWriteResponse } from '../../api/lendingWrite';
 import styles from './LendingAdviceView.module.css';
 
 export type LendingAdviceMode = 'page' | 'detail';
@@ -54,6 +59,10 @@ interface LendingAdviceViewProps {
   poolStatusBar?: (pool: LendingPool) => React.ReactNode;
   /** Drawer only: beside the lending block's title. Managed hosting draws its mark here. */
   detailTitleExtra?: (pool: LendingPool) => React.ReactNode;
+  /** Page only: a batch's read-back numbers, for the page to fold into its held payload. */
+  onApplied?: (response: LendingWriteResponse) => void;
+  /** Page only: a revert's read-back numbers, for the same fold. */
+  onReverted?: (response: LendingWriteResponse) => void;
 }
 
 function isDetailLending(lending: LendingOverview | LendingDetail): lending is LendingDetail {
@@ -100,12 +109,6 @@ function cardAction(card: LendingCard): CardAction {
   return 'unknown';
 }
 
-function actionTag(action: CardAction, t: TFunc): { text: string; tone: TagTone } | null {
-  if (action === 'change') return { text: t('quota.lending.card.change'), tone: 'warn' };
-  if (action === 'keep') return { text: t('quota.lending.card.keep'), tone: 'neutral' };
-  return null;
-}
-
 interface GoToSettingsProps {
   card: LendingCard;
   onEditPriority?: () => void;
@@ -147,10 +150,13 @@ interface CardRowProps {
   onEditPriority?: () => void;
 }
 
-/** One ranked credential: name and reading, the number now, the number to set, and the verdict. */
+/**
+ * One ranked credential: name and reading, the number now, the number to set, and - for a card
+ * that needs a change - the way to the field. The button is the only "needs changing" mark;
+ * the row states no verdict of its own (AC-21).
+ */
 function CardRow({ card, action, now, onEditPriority }: CardRowProps) {
   const t = useT();
-  const tag = actionTag(action, t);
   return (
     <div
       className={clsx(styles.card, styles[action])}
@@ -178,9 +184,6 @@ function CardRow({ card, action, now, onEditPriority }: CardRowProps) {
         <span className={styles['card-now']} data-lending-now={card.priority_known ? card.priority : undefined}>
           <span className={styles['card-caption']}>{t('quota.lending.card.now')}</span>
           <b className={styles['card-value']}>{priorityValue(card, t)}</b>
-          {card.priority_known && card.priority_is_default && (
-            <span className={styles['card-default']}>{t('quota.lending.card.default')}</span>
-          )}
         </span>
         <span className={styles['card-arrow']} aria-hidden="true">→</span>
         <span className={styles['card-suggest']} data-lending-suggested={card.suggested_priority}>
@@ -188,7 +191,6 @@ function CardRow({ card, action, now, onEditPriority }: CardRowProps) {
           <b className={styles['card-value-big']}>{lendingPriorityText(card.suggested_priority)}</b>
         </span>
         <span className={styles['card-action']}>
-          {tag && <Tag tone={tag.tone} data-lending-action-tag={action}>{tag.text}</Tag>}
           {action === 'change' && (
             <GoToSettings card={card} onEditPriority={onEditPriority} />
           )}
@@ -261,7 +263,6 @@ function HoldRows({ pool, now, generatedAtMS }: { pool: LendingPool; now: number
             {card.reason_codes.map((code) => (
               <Tag key={code} size="small">{lendingHoldLabel(code, t)}</Tag>
             ))}
-            <Tag size="small">{t('quota.lending.card.hold')}</Tag>
             {card.primary_reason && (
               <span className={styles['hold-note']}>
                 {lendingHoldRowNote(card, t, {
@@ -285,9 +286,7 @@ interface OutsideSectionProps {
 function OutsideRow({ card }: { card: LendingOutsideCard }) {
   const t = useT();
   const priority = card.priority_known
-    ? card.priority_is_default
-      ? t('quota.lending.outside_priority_default', { n: lendingPriorityText(card.priority) })
-      : lendingPriorityText(card.priority)
+    ? lendingPriorityText(card.priority)
     : t('quota.lending.outside_priority_unknown');
   return (
     <li className={styles['outside-row']} data-lending-outside-card={card.auth_index}>
@@ -400,7 +399,7 @@ function Evidence({ pool, now, detail }: EvidenceProps) {
           {t('quota.lending.evidence.names', { names: names.join(t('quota.lending.list_separator')) })}
         </p>
       )}
-      {!detail && <p className={styles.note}>{t('quota.lending.read_only_note')}</p>}
+      {!detail && <p className={styles.note}>{t('quota.lending.boundary_note')}</p>}
     </Disclosure>
   );
 }
@@ -412,6 +411,10 @@ interface PoolBlockProps {
   onEditPriority?: () => void;
   poolHeaderActions?: (pool: LendingPool) => React.ReactNode;
   poolStatusBar?: (pool: LendingPool) => React.ReactNode;
+  writeEnabled: boolean;
+  revertCounts?: Record<string, number>;
+  onApply: (poolId: string) => void;
+  onRevert: (batchId: string) => void;
 }
 
 function poolLabel(pool: LendingPool, t: TFunc): string {
@@ -424,6 +427,7 @@ function poolLabel(pool: LendingPool, t: TFunc): string {
 /** One pool: header verdict, one sentence, one row per ranked credential, then the folded detail. */
 function PoolBlock({
   pool, now, generatedAtMS, onEditPriority, poolHeaderActions, poolStatusBar,
+  writeEnabled, revertCounts, onApply, onRevert,
 }: PoolBlockProps) {
   const t = useT();
   const sentence = lendingPoolSentence(pool, t);
@@ -435,14 +439,30 @@ function PoolBlock({
         {pool.window_kind && <Tag>{quotaWindowLabel(pool.window_kind, pool.window_kind, t)}</Tag>}
         {pool.is_reference && <Tag data-lending-reference="true">{t('quota.lending.reference')}</Tag>}
         <span className={styles['pool-actions']} data-lending-pool-actions="true">
+          {canApplyPool(pool, writeEnabled) && (
+            <Button
+              className={styles['apply-button']}
+              data-lending-apply={pool.id}
+              onClick={() => onApply(pool.id)}
+            >
+              {t('quota.lending.apply.button')}
+            </Button>
+          )}
           {poolHeaderActions?.(pool)}
         </span>
       </div>
       {poolStatusBar?.(pool)}
-      <p className={styles.say} data-lending-sentence="true">
-        {sentence.text}
-        {sentence.note && <small className={styles['say-note']}>{sentence.note}</small>}
-      </p>
+      {writeEnabled && onRevert && pool.revert_available && pool.revert_batch_id && (
+        <LendingRevertBar
+          poolId={pool.id}
+          batchId={pool.revert_batch_id}
+          count={revertCounts?.[pool.revert_batch_id]}
+          onRevert={onRevert}
+        />
+      )}
+      {sentence && (
+        <p className={styles.say} data-lending-sentence="true">{sentence}</p>
+      )}
       <div className={styles.cards}>
         {ranked.map((card) => (
           <CardRow
@@ -475,7 +495,16 @@ function PoolBlock({
 }
 
 /** A pool where no credential could be ranked: one line until the reasons are opened. */
-function NoAdvicePool({ pool, now, generatedAtMS }: { pool: LendingPool; now: number; generatedAtMS: number }) {
+function NoAdvicePool({
+  pool, now, generatedAtMS, writeEnabled, revertCounts, onRevert,
+}: {
+  pool: LendingPool;
+  now: number;
+  generatedAtMS: number;
+  writeEnabled: boolean;
+  revertCounts?: Record<string, number>;
+  onRevert: (batchId: string) => void;
+}) {
   const t = useT();
   return (
     <section className={styles['no-advice']} data-lending-pool={pool.id} data-lending-state="no_advice">
@@ -485,15 +514,20 @@ function NoAdvicePool({ pool, now, generatedAtMS }: { pool: LendingPool; now: nu
           <>
             <span className={styles['pool-title']}>{poolLabel(pool, t)}</span>
             <Tag data-lending-pool-verdict="none">{t('quota.lending.pool_no_advice')}</Tag>
-            <span className={styles['no-advice-count']}>
-              {t('quota.lending.pool_all_hold', { n: pool.cards.length })}
-            </span>
             <HoldCountTags pool={pool} />
           </>
         )}
       >
         <HoldRows pool={pool} now={now} generatedAtMS={generatedAtMS} />
       </Disclosure>
+      {writeEnabled && onRevert && pool.revert_available && pool.revert_batch_id && (
+        <LendingRevertBar
+          poolId={pool.id}
+          batchId={pool.revert_batch_id}
+          count={revertCounts?.[pool.revert_batch_id]}
+          onRevert={onRevert}
+        />
+      )}
     </section>
   );
 }
@@ -580,12 +614,10 @@ function DetailBlock({ detail, authIndex, now, onEditPriority, detailTitleExtra 
   const t = useT();
   const pool = detail.pool;
   const card = pool?.cards.find((entry) => entry.auth_index === authIndex);
-  const readOnly = <Tag data-lending-read-only="true">{t('quota.lending.read_only')}</Tag>;
   if (!pool || !card) {
     return (
       <Panel
         title={t('quota.lending.title')}
-        extra={readOnly}
         className={styles.panel}
         data-lending-view="detail"
         data-lending-detail-state="outside"
@@ -611,10 +643,7 @@ function DetailBlock({ detail, authIndex, now, onEditPriority, detailTitleExtra 
     <Panel
       title={t('quota.lending.title')}
       extra={(
-        <>
-          {readOnly}
-          {detailTitleExtra?.(pool)}
-        </>
+        detailTitleExtra?.(pool)
       )}
       className={styles.panel}
       data-lending-view="detail"
@@ -639,29 +668,14 @@ function DetailBlock({ detail, authIndex, now, onEditPriority, detailTitleExtra 
               <span className={styles['card-now']}>
                 <span className={styles['card-caption']}>{t('quota.lending.card.now')}</span>
                 <b className={styles['card-value']}>{priorityValue(card, t)}</b>
-                {card.priority_known && card.priority_is_default && (
-                  <span className={styles['card-default']}>{t('quota.lending.card.default')}</span>
-                )}
               </span>
-              <Tag data-lending-action-tag="hold">{t('quota.lending.card.hold')}</Tag>
             </div>
           </div>
         </>
       ) : (
-        <>
-          <p className={styles.say} data-lending-detail-sentence="true">
-            {card.needs_change === false
-              ? t('quota.lending.detail_suggested_keep', {
-                name: lendingCardName(card), n: lendingPriorityText(card.suggested_priority),
-              })
-              : t('quota.lending.detail_suggested', {
-                name: lendingCardName(card), n: lendingPriorityText(card.suggested_priority),
-              })}
-          </p>
-          <div className={styles.cards}>
-            <CardRow card={card} action={action ?? 'unknown'} now={now} onEditPriority={onEditPriority} />
-          </div>
-        </>
+        <div className={styles.cards}>
+          <CardRow card={card} action={action ?? 'unknown'} now={now} onEditPriority={onEditPriority} />
+        </div>
       )}
       <Evidence pool={pool} now={now} detail />
       <p className={styles['detail-link']}>
@@ -675,8 +689,9 @@ function DetailBlock({ detail, authIndex, now, onEditPriority, detailTitleExtra 
  * The read-only cross-credential advice.
  *
  * `page` draws the secondary page's body: one column of pools and the unpooled section.
- * `detail` draws only the credential's own line and evidence inside its
- * drawer. Neither mode offers an apply, write, route-switch or entitlement-spending control.
+ * `detail` draws only the credential's own line and evidence inside its drawer. The page's
+ * write path is the two pool controls, not this view: it still offers no route switch or
+ * entitlement spending.
  */
 export function LendingAdviceView({
   lending,
@@ -688,8 +703,15 @@ export function LendingAdviceView({
   poolHeaderActions,
   poolStatusBar,
   detailTitleExtra,
+  onApplied,
+  onReverted,
 }: LendingAdviceViewProps) {
   const t = useT();
+  const [applyPoolId, setApplyPoolId] = React.useState<string | null>(null);
+  const [revertBatchId, setRevertBatchId] = React.useState<string | null>(null);
+  // The bar's "N" is known only for a batch this tab just ran; after a reload the batch id is
+  // still there and the count is not, so the bar falls back to its number-free sentence.
+  const [revertCounts, setRevertCounts] = React.useState<Record<string, number>>({});
   const detail = mode === 'detail';
   const now = nowMS > 0 ? nowMS : lending?.generated_at_ms ?? 0;
 
@@ -715,19 +737,35 @@ export function LendingAdviceView({
     return (
       <div className={clsx(styles.page, className)} data-lending-view="page" data-lending-empty="true" data-lending-absent="true">
         <EmptyState title={t('quota.lending.read_failed_title')} description={t('quota.lending.read_failed_desc')} />
-        <p className={styles.note}>{t('quota.lending.read_only_note')}</p>
       </div>
     );
   }
 
   const overview = isDetailLending(lending) ? undefined : lending;
+  const writeEnabled = overview?.write_enabled === true;
   const pools = overview?.pools ?? (isDetailLending(lending) && lending.pool ? [lending.pool] : []);
+  const applyPool = applyPoolId ? pools.find((pool) => pool.id === applyPoolId) ?? null : null;
+  const handleApplied = (response: LendingWriteResponse) => {
+    if (response.revert?.available) {
+      setRevertCounts((current) => ({ ...current, [response.batch_id]: response.counts.applied }));
+    }
+    onApplied?.(response);
+  };
+  const handleReverted = (response: LendingWriteResponse) => {
+    setRevertCounts((current) => {
+      if (!response.revert_of_batch_id) return current;
+      const next = { ...current };
+      delete next[response.revert_of_batch_id];
+      return next;
+    });
+    // Keep the dialog open so its per-card result is readable; the close button ends the flow.
+    onReverted?.(response);
+  };
   if (pools.length === 0) {
     return (
       <div className={clsx(styles.page, className)} data-lending-view="page" data-lending-empty="true">
         <EmptyState title={t('quota.lending.empty_title')} description={t('quota.lending.empty_desc')} />
         {overview && <UnpooledSection lending={overview} />}
-        <p className={styles.note}>{t('quota.lending.read_only_note')}</p>
       </div>
     );
   }
@@ -737,7 +775,17 @@ export function LendingAdviceView({
       <div className={styles.pools}>
         {pools.map((pool) => (
           pool.state === 'no_advice'
-            ? <NoAdvicePool key={pool.id} pool={pool} now={now} generatedAtMS={lending.generated_at_ms} />
+            ? (
+              <NoAdvicePool
+                key={pool.id}
+                pool={pool}
+                now={now}
+                generatedAtMS={lending.generated_at_ms}
+                writeEnabled={writeEnabled}
+                revertCounts={revertCounts}
+                onRevert={setRevertBatchId}
+              />
+            )
             : (
               <PoolBlock
                 key={pool.id}
@@ -747,11 +795,35 @@ export function LendingAdviceView({
                 onEditPriority={onEditPriority}
                 poolHeaderActions={poolHeaderActions}
                 poolStatusBar={poolStatusBar}
+                writeEnabled={writeEnabled}
+                revertCounts={revertCounts}
+                onApply={setApplyPoolId}
+                onRevert={setRevertBatchId}
               />
             )
         ))}
       </div>
       {overview && <UnpooledSection lending={overview} />}
+      {applyPool && (
+        <LendingApplyDialog
+          pool={applyPool}
+          open
+          onClose={() => setApplyPoolId(null)}
+          onApplied={handleApplied}
+          onRevert={(batchId) => {
+            setApplyPoolId(null);
+            setRevertBatchId(batchId);
+          }}
+        />
+      )}
+      {revertBatchId && (
+        <LendingRevertDialog
+          batchId={revertBatchId}
+          open
+          onClose={() => setRevertBatchId(null)}
+          onReverted={handleReverted}
+        />
+      )}
     </div>
   );
 }

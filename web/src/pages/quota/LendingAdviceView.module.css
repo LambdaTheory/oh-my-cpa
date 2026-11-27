@@ -67,6 +67,12 @@
   margin-inline-start: auto;
 }
 
+/* The controls sit in the title row with the tags, so they read at the body size rather than the
+   compact antd default. */
+.apply-button {
+  font-size: var(--text-base);
+}
+
 /* The one sentence is the page's main reading, so it never goes below body size. */
 .say {
   margin: 10px 0 0;
@@ -74,14 +80,6 @@
   font-size: var(--text-base);
   line-height: 1.5;
   overflow-wrap: anywhere;
-}
-
-.say-note {
-  display: block;
-  margin-top: 2px;
-  color: var(--fg-2);
-  font-size: var(--text-md);
-  font-weight: 400;
 }
 
 .cards {
@@ -219,11 +217,6 @@
   color: var(--meta);
   text-align: center;
   font-size: var(--text-base);
-}
-
-.card-default {
-  color: var(--fg-2);
-  font-size: var(--text-md);
 }
 
 .card-action {
@@ -396,11 +389,6 @@
 .no-advice:first-child {
   border-top: 0;
   padding-top: 0;
-}
-
-.no-advice-count {
-  color: var(--fg-2);
-  font-size: var(--text-md);
 }
 
 .outside {

@@ -1,0 +1,141 @@
+/* The apply and revert sheets: a list of numbers, then the buttons that act on them. */
+
+.lead {
+  margin: 0 0 12px;
+  color: var(--fg);
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+
+.note {
+  margin: 12px 0 0;
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  line-height: 1.6;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1.4fr);
+  gap: 4px 12px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-soft);
+  min-width: 0;
+}
+
+.row:first-child {
+  border-top: 0;
+}
+
+.row-name {
+  overflow: hidden;
+  color: var(--fg);
+  font-size: var(--text-base);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.move {
+  color: var(--fg);
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.status {
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+
+.fold {
+  margin-top: 8px;
+}
+
+.fold-toggle {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.fold-toggle:focus-visible,
+.revert-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.fold-body {
+  padding-inline-start: 12px;
+}
+
+.writing {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 0;
+  color: var(--fg);
+  font-size: var(--text-base);
+}
+
+/* A finished batch is one line above the pool's cards: the way back, with what it will undo. */
+.revert-bar {
+  margin-top: 8px;
+}
+
+.revert-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: var(--text-md);
+  text-align: start;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@media (max-width: 760px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  /* The sheet takes the screen and puts its buttons at the bottom, within thumb reach. */
+  .dialog {
+    top: 0;
+    max-width: 100vw;
+    margin: 0;
+    padding-bottom: 0;
+  }
+
+  .dialog :global(.ant-modal-content) {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+    border-radius: 0;
+  }
+
+  .dialog :global(.ant-modal-footer) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: auto;
+  }
+
+  .dialog :global(.ant-modal-footer .ant-btn) {
+    flex: 1 1 100%;
+    height: 40px;
+    margin-inline-start: 0;
+  }
+}
