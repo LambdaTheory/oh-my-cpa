@@ -398,7 +398,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     <div class="fl-s on"><b>3 OMC 自己调</b>建议变了才动，留记录</div><span class="fl-a" aria-hidden="true">→</span>
     <div class="fl-s ok"><b>4 随时退出</b>已设的数字保持不变</div>
   </div>
-  <p class="hint" style="margin-top:12px">例子里的数字：卡 A、卡 B 取老板 11/23 09:00 的读数（卡 B 在 11/25 11:26 已回满，今天线上的数字不同）；「现在」的优先级是假设，都按 0。其余数字标「示意」。图中的界面是线框，最终样子以开发时为准。</p>
+  <p class="hint" style="margin-top:12px">例子里的数字：卡 A、卡 B 取老板 11/23 09:00 的读数（卡 B 在 11/25 11:26 已回满，今天线上的数字不同）；「现在」的优先级是假设，都按 0。其余数字标「示意」。图中的界面是线框，最终样子以开发时为准。带「新做」的保护，现在系统里还没有，第 12 屏有清单。</p>
   <div class="dsum" id="decsum"></div>
   <div class="howto"><b>怎么看这一页</b>　往下每屏一图一例，文字只做图注。看完点标题旁的「没问题 / 有疑问 / 要改」；六件事（D1～D6）每件都画了选项，直接点选，页首随时汇总；没点选的按推荐定稿。点右上角「导出评审」把意见和选择一起导出。</div>
 </section>
@@ -459,12 +459,25 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     <div class="cell">
       <div class="mock"><div class="mock-body"><div class="pl">
         <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="on"></div>
-        <div class="mg ok"><span class="st">托管中</span><span class="meta">最近一次 11/25 11:40 · 下次最早 11/27 16:24 之后</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
+        <div class="mg ok"><span class="st">托管中</span><span class="meta">最近一次 11/25 11:40 · 下次最早 11/27 16:24 回满后，再等读数</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
       </div></div></div>
       <div class="cap"><b>已托管</b>按钮换成一条状态条（第 7 屏）</div>
     </div>
+    <div class="cell">
+      <div class="mock"><div class="mock-body"><div class="pl">
+        <div class="pl-h"><span class="pl-name">antigravity · Pro</span><span class="todo">示意</span><span class="pill ghost">暂无建议</span><span class="pill ghost">缺长额度窗口 3</span><span class="pl-act"><span class="mb dis">加入托管</span></span></div>
+        <p class="hint" style="margin:8px 0 0">这家的卡都没有日、周、月额度的读数，托管没有事可做。</p>
+      </div></div></div>
+      <div class="cap"><b>有池，但没法托管</b>按钮置灰，写明原因</div>
+    </div>
+    <div class="cell">
+      <div class="mock"><div class="mock-body">
+        <div class="unp">› <b>未进池 3 张</b>　<span class="pill ghost">套餐未知，不进任何池 3</span></div>
+      </div></div>
+      <div class="cap"><b>没有池的供应商</b>（如 opencode、ollama）：没有这两个按钮，它们的卡在「未进池」里</div>
+    </div>
   </div>
-  <div class="eg"><b class="k">规则</b>「按推荐配置」只在这个池有「要改」且这张卡「能在这里改」时出现；已托管的池不出现。「加入托管」每个池都有。每张卡旁的「去设置」照旧保留，用来只改一张。</div>
+  <div class="eg"><b class="k">规则</b>「按推荐配置」只在这个池有「要改」且这张卡「能在这里改」时出现；已托管的池不出现。「加入托管」只给能出建议的供应商：现在是 codex、claude，和读得到套餐编号的 commandcode；别的供应商没有这两个按钮。每张卡旁的「去设置」照旧保留，用来只改一张。</div>
 </section>
 <section class="scr" id="s3" data-k="s3" data-title="3 · 点「按推荐配置」：先弹确认单">
   <div class="scr-h"><span class="no">3</span><h2>点「按推荐配置」：先看清单，点了确认才写</h2></div>
@@ -498,8 +511,8 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
   </div>
 </section>
 <section class="scr" id="s4" data-k="s4" data-title="4 · 写的过程与三种结果">
-  <div class="scr-h"><span class="no">4</span><h2>写的过程，和三种结果：全成功、写了一半、一张没成</h2></div>
-  <p class="lead">例：11/25 卡 B 回满之后，先后翻过来，两张卡都要改：卡 A 0 → −10，卡 B −10 → 0（按 11/23 读数推演，示意）。</p>
+  <div class="scr-h"><span class="no">4</span><h2>写是一张一张来的：全成功、写了一半、一张没成</h2></div>
+  <p class="lead">CPA 一次只能改一张卡，没有「一起改、要么全成要么全不成」，所以写了一半是常有的事：页面逐张写，逐张告诉老板成没成。<br>例：11/25 卡 B 回满之后，先后翻过来，两张卡都要改：卡 A 0 → −10，卡 B −10 → 0（按 11/23 读数推演，示意）。</p>
   <div class="grid2">
     <div class="cell"><div class="dim"><div class="sheet">
       <div class="sheet-h">正在写入 · codex · Pro 200</div>
@@ -512,18 +525,18 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
       <div class="sheet-f"><span class="mb dis">写完前不能关</span></div>
     </div></div><div class="cap"><b>写入中</b>不用盯着；卡多时一张张写，要等一会儿</div></div>
     <div class="cell"><div class="dim"><div class="sheet">
-      <div class="sheet-h">写好了 <span class="pill brand">2 张都已核对</span></div>
+      <div class="sheet-h">写好了 <span class="pill brand">2 张都已生效</span></div>
       <div class="sheet-b">
-        <div class="wr"><b>卡 A</b><span class="mv">0 → <b>−10</b></span><span class="pill brand">已核对</span></div>
-        <div class="wr"><b>卡 B</b><span class="mv">−10 → <b>0</b></span><span class="pill brand">已核对</span></div>
+        <div class="wr"><b>卡 A</b><span class="mv">0 → <b>−10</b></span><span class="pill brand">已生效</span></div>
+        <div class="wr"><b>卡 B</b><span class="mv">−10 → <b>0</b></span><span class="pill brand">已生效</span></div>
         <p class="hint">现在卡 B 先接请求，卡 A 的额度回满前被省着。</p>
       </div>
       <div class="sheet-f"><span class="mb">撤回这次</span><span class="mb pri">完成</span></div>
-    </div></div><div class="cap"><b>全部成功</b>「已核对」是写完又读回来，确实是新数字</div></div>
+    </div></div><div class="cap"><b>全部成功</b>「已生效」是写完又读回来，CPA 里已经是新数字；重启后留不留得住，现在查不出来（第 12 屏）</div></div>
     <div class="cell"><div class="dim"><div class="sheet">
       <div class="sheet-h">写了 1 张，1 张没写进去</div>
       <div class="sheet-b">
-        <div class="wr"><b>卡 A</b><span class="mv">0 → <b>−10</b></span><span class="pill brand">已核对</span></div>
+        <div class="wr"><b>卡 A</b><span class="mv">0 → <b>−10</b></span><span class="pill brand">已生效</span></div>
         <div class="wr fail"><b>卡 B</b><span class="mv">−10 → <b>0</b></span><span class="pill bad">没写进去</span><span class="why">CPA 没有接受这次修改，读回来还是 −10。</span></div>
         <p class="hint">现在两张一样大（都是 −10），轮流接请求；卡 B 写成功后才排到前面。</p>
       </div>
@@ -532,13 +545,14 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     <div class="cell"><div class="dim"><div class="sheet">
       <div class="sheet-h">没写成功，没有改动任何卡</div>
       <div class="sheet-b">
-        <div class="wr fail"><b>卡 A</b><span class="mv">0 → <b>−10</b></span><span class="pill bad">没写进去</span><span class="why">连不上 CPA。</span></div>
+        <div class="wr fail"><b>卡 A</b><span class="mv">0 → <b>−10</b></span><span class="pill bad">没写进去</span><span class="why">OMC 正忙（别的设置正在保存），请稍后再试。</span></div>
         <div class="wr"><b>卡 B</b><span class="mv">−10 → <b>0</b></span><span class="pill ghost">没试</span><span class="why">前面一张失败，后面的不写。</span></div>
       </div>
       <div class="sheet-f"><span class="mb">关闭</span><span class="mb pri">重试</span></div>
-    </div></div><div class="cap"><b>一张都没成</b>原样没动，没有东西要撤回</div></div>
+    </div></div><div class="cap"><b>一张都没成</b>写入繁忙、连不上 CPA 都是这样：原样没动，没有东西要撤回</div></div>
   </div>
   <div class="eg"><b class="k">顺序</b>按「最该省着用的卡先写」的顺序写。所以不管在哪一步停下，都不会出现「该省的卡反而排在前面」，最差是两张暂时一样大。</div>
+  <div class="eg" style="border-color:var(--orange);background:var(--orange-soft)"><b class="k" style="color:var(--orange)">写的时候</b>控制台里别的设置保存会排队几秒，或提示「写入繁忙」，稍后再点就行；提示「写入繁忙」时，什么都没写。</div>
 </section>
 <section class="scr" id="s5" data-k="s5" data-title="5 · 写完页面怎么变，怎么撤回">
   <div class="scr-h"><span class="no">5</span><h2>写完：页面马上更新；不满意，一点撤回</h2></div>
@@ -567,7 +581,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
       <div class="cap"><b>撤回</b>写之前存的原值，一点恢复；之后被别人改过的卡不覆盖，单独说明（示意）</div>
     </div>
   </div>
-  <div class="eg"><b class="k">两点</b>① 撤回本身也留记录，撤回后可以再点「按推荐配置」。② 7 天只是示意，过了期限记录还在，只是不能一键撤回。</div>
+  <div class="eg"><b class="k">三点</b>① 撤回也是一张一张写，也可能写了一半。② 撤回本身也留记录，撤回后可以再点「按推荐配置」。③ 「写之前存原值」和「撤回」是新做的：现在系统改优先级不存原值，也没有撤回；7 天是示意。</div>
 </section>
 <section class="scr" id="s6" data-k="s6" data-title="6 · 点「加入托管」：先讲清 OMC 会做什么">
   <div class="scr-h"><span class="no">6</span><h2>点「加入托管」：先用大白话讲清，再确认</h2></div>
@@ -593,11 +607,11 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
   <div class="grid2">
     <div class="cell"><div class="mock"><div class="mock-body"><div class="pl">
       <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="on"></div>
-      <div class="mg ok"><span class="st">托管中</span><span class="meta"><b>最近一次</b> 11/25 11:40　卡 A 0 → −10，卡 B −10 → 0<br><b>下次最早</b> 11/27 16:24 之后（卡 A 回满）</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
+      <div class="mg ok"><span class="st">托管中</span><span class="meta"><b>最近一次</b> 11/25 11:40　卡 A 0 → −10，卡 B −10 → 0<br><b>下次最早</b> 11/27 16:24 卡 A 回满之后，再等一两次读数</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
     </div></div></div><div class="cap"><b>正常</b>时间是按 11/23 读数推演的示意</div></div>
     <div class="cell"><div class="mock"><div class="mock-body"><div class="pl">
       <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="none" data-b2="on"></div>
-      <div class="mg idle"><span class="st">托管中 · 待命</span><span class="meta">现在没有可用的建议（卡 B 的读数过期了），OMC 什么都不动；读数补上后再看。</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
+      <div class="mg idle"><span class="st">托管中 · 待命</span><span class="meta">现在没有可用的建议（例如卡刚回满、新读数还没到），OMC 什么都不动；读数补上后再看。</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
     </div></div></div><div class="cap"><b>待命</b>拿不准就不动，不会因为读不到数据乱改</div></div>
     <div class="cell"><div class="mock"><div class="mock-body"><div class="pl">
       <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="pause"></div>
@@ -608,7 +622,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
       <div class="mg err"><span class="st">已暂停 · 出错</span><span class="meta"><b>原因</b> 写入失败：卡 B 没写进去，读回来还是 −10；已自动再试 1 次。</span><span class="acts"><span class="mb sm out">重试</span><span class="mb sm">撤回上次调节</span><span class="mb sm">退出托管</span></span></div>
     </div></div></div><div class="cap"><b>出错</b>停在出错的那一步，原因写在条里（D5 推荐）</div></div>
   </div>
-  <div class="eg"><b class="k">注意</b>「下次最早」是最早的可能时间：要等有卡回满、读数更新、再确认一次，才会真的调。退出托管以后，已经设好的数字保持不变，不会被改回去。</div>
+  <div class="eg"><b class="k">注意</b>「下次最早」是最早的可能时间：要等有卡回满、读数更新（默认约半小时一更）、再确认一次，才会真的调。退出托管以后，已经设好的数字保持不变，不会被改回去。</div>
 </section>
 <section class="scr" id="s8" data-k="s8" data-title="8 · 「OMC 刚调了什么」在哪看">
   <div class="scr-h"><span class="no">8</span><h2>OMC 刚调了什么：状态条下能看，飞书也会告诉老板</h2></div>
@@ -620,12 +634,12 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
       <details class="fold" open><summary>调节记录</summary><div class="wb"><div class="lg">
         <div><span class="t">11/25 11:40</span><span class="w">自动</span><span class="wh">卡 A 0 → −10；卡 B −10 → 0</span><span class="why">卡 B 回满，先后翻了</span></div>
         <div><span class="t">11/23 09:05</span><span class="w">手动</span><span class="wh">卡 B 0 → −10</span><span class="why">加入托管，先按推荐配好</span></div>
-      </div><p class="hint" style="margin:8px 0 0">全部记录在「操作审计」里能查，含新旧值。</p></div></details>
-    </div></div></div><div class="cap"><b>页面上</b>状态条里点「记录」展开，最近的在上面（示意）</div></div>
+      </div><p class="hint" style="margin:8px 0 0">这些记录也会进「操作审计」，含新旧值。这是要新做的：现在的审计只记改了哪个字段，不记从几改到几，也没有操作人。</p></div></details>
+    </div></div></div><div class="cap"><b>页面上</b>状态条里点「记录」展开，最近的在上面；「谁」只分自动 / 手动（示意）</div></div>
     <div class="cell stack">
       <div class="fs"><div class="fs-h">OMC 托管 · codex 已调整</div><div class="fs-b"><span>卡 A　0 → −10</span><span>卡 B　−10 → 0</span><span class="k">原因：卡 B 回满，先后翻了　下次最早 11/27 16:24 之后</span></div><div class="fs-f"><span class="mb sm out">在 OMC 里查看</span></div></div>
       <div class="fs warn"><div class="fs-h">OMC 托管 · codex 已暂停</div><div class="fs-b"><span>卡 B 现在是 5，不是 OMC 上次设的 0</span><span class="k">OMC 没有再动任何卡，等确认后继续</span></div><div class="fs-f"><span class="mb sm out">去处理</span></div></div>
-      <div class="cap"><b>飞书</b>示意：每次调了发一条，暂停和出错一定发（D6 推荐）</div>
+      <div class="cap"><b>飞书</b>示意：每次调了发一条，暂停和出错也发；免打扰时段（23:00～08:00）里的先攒着，早上再发（D6 推荐）。账号自动管理现在也没接飞书，这块要新做</div>
     </div>
   </div>
 </section>
@@ -640,17 +654,18 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
       <li>读不到、读数过期、数据不全时，不动</li>
       <li>有人手动改过的卡，不抢</li></ul></div>
     <div class="do"><h4>一定会做</h4><ul>
-      <li>写之前存原值，一点撤回</li>
-      <li>写完读回来核对；没写进去就报，不当成功</li>
-      <li>每次调节留记录：时间、谁、哪张卡、旧 → 新、为什么；记录写不进去就不写</li>
-      <li>出错就停：一张失败，后面的不写；托管出错就暂停并通知</li>
-      <li>两次调节之间隔一阵，每张卡每天有上限（D5）</li></ul></div>
+      <li>写之前存原值，一点撤回 <span class="pill info">新做</span></li>
+      <li>写完读回来核对；读回来不对就报，不当成功 <span class="pill ghost">已有</span></li>
+      <li>每次调节留记录：时间、自动或手动、哪张卡、旧 → 新、为什么 <span class="pill info">新做</span>；记录写不进去就不写 <span class="pill ghost">已有</span></li>
+      <li>出错就停：一张失败，后面的不写；托管出错就暂停并通知 <span class="pill info">新做</span></li>
+      <li>两次调节之间隔一阵，每张卡每天有上限（D5） <span class="pill info">新做</span></li></ul></div>
     <div class="can"><h4>紧急停止，两道闸</h4>
       <div class="mock" style="margin:0 0 8px"><div class="mock-body" style="padding:8px 12px"><div class="pg-h" style="margin:0"><span class="pg-t" style="font-size:var(--fs-16)">额度拆借建议</span><span class="pl-act"><span class="mb warn sm">全部暂停</span></span></div></div></div>
-      <ul><li><b>页头「全部暂停」</b>：有托管时才出现；一点，所有托管立刻暂停，已设的数字不动</li>
-      <li><b>部署设置里的总开关</b>：关掉以后，两个按钮和托管全部停用，页面上打不开（账号自动管理已经是这样做的）</li></ul></div>
+      <ul><li><b>页头「全部暂停」</b>：有托管时才出现；一点，所有托管立刻暂停，已设的数字不动 <span class="pill info">新做</span></li>
+      <li><b>部署设置里的总开关</b>：关掉以后，两个按钮和托管全部停用，页面上打不开（账号自动管理已经是这样做的） <span class="pill ghost">已有先例</span></li></ul></div>
   </div></div>
-  <div class="eg"><b class="k">验证</b>先在假的网关上验证。上线时功能是关着的，老板本人在设置里打开后，才出现这两个按钮；线上第一次点、第一次加入托管，也只有老板本人。</div>
+  <p class="hint" style="margin:8px 0 0"><span class="pill info">新做</span> 现在系统里还没有，要新做　<span class="pill ghost">已有</span> 现在就是这样</p>
+  <div class="eg"><b class="k">验证</b>先在假的网关上验证（假网关现在只能验「写进去再读回来」，失败、延迟、定时循环要先补能力，见第 12 屏）。上线时功能是关着的，老板本人在设置里打开后，才出现这两个按钮；线上第一次点、第一次加入托管，也只有老板本人。</div>
 </section>
 <section class="scr" id="s10" data-k="s10" data-title="10 · 手机宽度（390）">
   <div class="scr-h"><span class="no">10</span><h2>手机宽度（390）：按钮折到第二行，不横向滚动</h2></div>
@@ -668,7 +683,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     <div class="phone"><div class="ph-bar"><span>改后 · 托管中</span><span>390 宽</span></div>
       <div class="mock-body">
         <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="on"></div>
-        <div class="mg ok" style="margin-top:8px"><span class="st">托管中</span><span class="meta"><b>最近一次</b> 11/25 11:40<br><b>下次最早</b> 11/27 16:24 之后</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
+        <div class="mg ok" style="margin-top:8px"><span class="st">托管中</span><span class="meta"><b>最近一次</b> 11/25 11:40<br><b>下次最早</b> 11/27 16:24 回满后，再等读数</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
         <div class="pr-s" data-name="卡 B" data-pct="100" data-t="12/02 11:26 回满（推算）" data-now="0" data-sug="0" data-act="keep"></div>
         <div class="pr-s" data-name="卡 A" data-pct="62" data-t="11/27 16:24 回满（2天4小时后）" data-now="−10" data-sug="−10" data-act="keep"></div>
       </div></div>
@@ -773,7 +788,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
         <div class="res-r"><span>管的范围</span><span class="res-c">它下面所有的池</span></div>
         <div class="res-r"><span>退出</span><span class="res-c">整个供应商一起</span></div>
       </div>
-      <p class="why"><b>推荐理由：</b>就是老板说的「该供应商的凭证」；同一个供应商的卡，在 CPA 里比的是同一个模型，一起托管，数字才不会打架；开关少。账号自动管理里已有「按供应商」的先例（预热）。</p>
+      <p class="why"><b>推荐理由：</b>就是老板说的「该供应商的凭证」；同一个供应商的卡，在 CPA 里比的是同一个模型，一起托管，数字才不会打架；开关少。「预热」功能里已经有按供应商给默认的设置，可以参照。</p>
       <p class="cost"><b>代价：</b>想只托管其中一个池，做不到；只能靠「有人手动改就暂停」兜底。</p>
     </div>
     <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
@@ -797,14 +812,14 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
 </section>
 <section class="scr q" id="q3" data-k="q3" data-d="D3" data-rec="B" data-nov="1" data-title="D3 · 什么时候自动调">
   <div class="scr-h"><span class="no q">D3</span><h3>请老板定：托管之后，OMC 什么时候动手？</h3></div>
-  <p>先后只在有卡回满时才翻（两张卡的例子，4 天内 2 次）。额度读数默认约半小时更新一次，所以下面都按「半小时」来画（示意）。</p>
+  <p>先后只在有卡回满时才翻（两张卡的例子，4 天内 2 次）。额度读数默认约半小时更新一次，卡回满时会在一两分钟后再读一次；下面按这个节奏画（示意）。</p>
   <div class="opts" role="radiogroup" aria-label="D3 什么时候自动调">
     <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
       <div class="opt-h"><span class="lt">A</span><b class="opt-t">读数一变就调</b></div>
       <p class="do">额度一刷新，建议和现在不同，立刻写。</p>
       <div class="mini"><svg class="tl" viewBox="0 0 270 84" role="img" aria-label="时间线：卡 B 回满后，新读数一到就调"><line class="ax" x1="8" y1="50" x2="262" y2="50"/><circle class="ev" cx="36" cy="50" r="6"/><text class="b" x="36" y="28" text-anchor="middle">卡 B 回满</text><rect class="wt" x="76" y="41" width="18" height="18" rx="3"/><text class="w" x="85" y="55" text-anchor="middle">调</text><text x="85" y="76" text-anchor="middle">新读数</text></svg></div>
       <div class="res">
-        <div class="res-r"><span>回满后</span><span class="res-c">新读数一到就调</span></div>
+        <div class="res-r"><span>回满后</span><span class="res-c">一两分钟后读到新数就调</span></div>
         <div class="res-r"><span>读数异常</span><span class="res-c">会跟着写</span></div>
         <div class="res-r"><span>次数</span><span class="res-c">最多</span></div>
       </div>
@@ -813,15 +828,15 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     </div>
     <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
       <div class="opt-h"><span class="lt">B</span><b class="opt-t">变了先确认一次，再调</b><span class="pill brand">推荐</span></div>
-      <p class="do">建议变了，等下一次读数仍是这个结果才写；同一个池两次调节至少隔 30 分钟（示意）。</p>
+      <p class="do">建议变了，等下一次读数仍是这个结果才写；同一个池两次调节至少隔 1 小时（示意）。</p>
       <div class="mini"><svg class="tl" viewBox="0 0 270 84" role="img" aria-label="时间线：卡 B 回满后，第二次读数仍是这个结果才调"><line class="ax" x1="8" y1="50" x2="262" y2="50"/><circle class="ev" cx="36" cy="50" r="6"/><text class="b" x="36" y="28" text-anchor="middle">卡 B 回满</text><circle class="rd" cx="85" cy="50" r="5"/><text x="85" y="76" text-anchor="middle">新读数</text><rect class="wt" x="141" y="41" width="18" height="18" rx="3"/><text class="w" x="150" y="55" text-anchor="middle">调</text><text x="170" y="76" text-anchor="middle">再读一次，没变才调</text></svg></div>
       <div class="res">
-        <div class="res-r"><span>回满后</span><span class="res-c">约一小时内调</span></div>
+        <div class="res-r"><span>回满后</span><span class="res-c">约半小时后调</span></div>
         <div class="res-r"><span>读数异常</span><span class="res-c">不会写</span></div>
         <div class="res-r"><span>次数</span><span class="res-c">少</span></div>
       </div>
       <p class="why"><b>推荐理由：</b>先后只在有卡回满时才会翻，晚半小时没有损失；单次读数异常不会被误写到真实网关。</p>
-      <p class="cost"><b>代价：</b>比 A 晚一个读数周期（约半小时）才生效。</p>
+      <p class="cost"><b>代价：</b>比 A 晚约半小时（多等一次读数）才生效。</p>
     </div>
     <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
       <div class="opt-h"><span class="lt">C</span><b class="opt-t">每天固定时间调一次</b></div>
@@ -844,7 +859,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
 </section>
 <section class="scr q" id="q4" data-k="q4" data-d="D4" data-rec="A" data-nov="1" data-title="D4 · 手动改了某张卡以后">
   <div class="scr-h"><span class="no q">D4</span><h3>请老板定：托管中，有人手动改了某张卡的数字，怎么办？</h3></div>
-  <p>OMC 记得自己上次把每张卡设成几；发现某张卡现在的数字不是那个，就知道有人动过它（也可能是 CPA 重启后回到了旧值）。</p>
+  <p>OMC 要记住自己上次把每张卡设成几（这个「记住」是新做的，现在系统里没有）；发现某张卡现在的数字不是那个，就知道它被动过（有人改的，也可能是 CPA 重启后回到了旧值）。</p>
   <div class="opts" role="radiogroup" aria-label="D4 手动改了之后">
     <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
       <div class="opt-h"><span class="lt">A</span><b class="opt-t">整个暂停，等点「继续」</b><span class="pill brand">推荐</span></div>
@@ -891,7 +906,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
 </section>
 <section class="scr q" id="q5" data-k="q5" data-d="D5" data-rec="A" data-nov="1" data-title="D5 · 保护线：调节的上限，和出错怎么停">
   <div class="scr-h"><span class="no q">D5</span><h3>请老板定：保护线放多严？（调节的上限，和出错怎么停）</h3></div>
-  <p>数字本来就只在推荐范围里动。这里再加两道线：一天最多调几次，和出了错怎么办。具体的数是示意，开发时按实测定。</p>
+  <p>数字本来就只在推荐范围里动。这里再加两道线：多久最多调几次，和出了错怎么办。账号自动管理现在出错只会退避重试、不会停下来，「停下来并通知」要新做。具体的数是示意，开发时按实测定。</p>
   <div class="opts" role="radiogroup" aria-label="D5 保护线">
     <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
       <div class="opt-h"><span class="lt">A</span><b class="opt-t">标准</b><span class="pill brand">推荐</span></div>
@@ -899,7 +914,7 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
       <div class="mini"><div class="nl"><span class="cc">−20</span><span class="cc">−10</span><span class="cc in">0</span><span>最高不超过这一组现在最大的数字</span></div></div>
       <div class="res">
         <div class="res-r"><span>数字</span><span class="res-c">只在推荐范围里，每档差 10</span></div>
-        <div class="res-r"><span>次数</span><span class="res-c">同一池两次至少隔 30 分钟；每张卡每天最多 4 次</span></div>
+        <div class="res-r"><span>次数</span><span class="res-c">同一池两次至少隔 1 小时；每张卡每天最多 3 次</span></div>
         <div class="res-r"><span>出错</span><span class="res-c">再试 1 次；不行就暂停并通知</span></div>
       </div>
       <p class="why"><b>推荐理由：</b>网络抖一下不会就停；真出了问题，会自己停住，不会一直往网关写。</p>
@@ -938,11 +953,11 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
 </section>
 <section class="scr q" id="q6" data-k="q6" data-d="D6" data-rec="A" data-nov="1" data-title="D6 · 留痕与通知">
   <div class="scr-h"><span class="no q">D6</span><h3>请老板定：OMC 调了东西，怎么让老板知道？</h3></div>
-  <p>每次调节页面上都有记录（第 8 屏）。要不要再推一条飞书？沿用飞书现有的免打扰时段，免打扰期间的先攒着，早上再发。</p>
+  <p>每次调节页面上都有记录（第 8 屏）。要不要再推一条飞书？沿用飞书现有的免打扰时段（23:00～08:00），免打扰期间的先攒着，早上再发。账号自动管理现在也没有接飞书，这块要新做。</p>
   <div class="opts" role="radiogroup" aria-label="D6 留痕与通知">
     <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
       <div class="opt-h"><span class="lt">A</span><b class="opt-t">每次调了发一条，暂停和出错也发</b><span class="pill brand">推荐</span></div>
-      <p class="do">页面留记录；飞书每次调节合成一条消息；暂停、出错一定发。</p>
+      <p class="do">页面留记录；飞书每次调节合成一条消息；暂停、出错也发。免打扰时段里的先攒着，早上再发。</p>
       <div class="mini"><div class="fs"><div class="fs-h">OMC 托管 · codex 已调整</div><div class="fs-b"><span>卡 A　0 → −10　卡 B　−10 → 0</span></div></div></div>
       <div class="res">
         <div class="res-r"><span>页面</span><span class="res-c">每次都有记录</span></div>
@@ -982,6 +997,28 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     </div>
   </div>
   <div class="dq-ctl"><button type="button" data-rec>按推荐（A）</button><button type="button" data-clear>清除选择</button><span class="state"></span></div>
+</section>
+<section class="scr" id="s12" data-k="s12" data-title="12 · 老板点头的是什么，这次不做什么">
+  <div class="scr-h"><span class="no">12</span><h2>老板点头的是什么，这次不做什么</h2></div>
+  <p class="lead">一行一件事：左边是现在线上，右边是改后（按推荐）。点头的就是右边这一列；右端写了是哪个决定带来的。</p>
+  <div class="dif" role="list">
+    <div class="dif-r" role="listitem"><div class="dif-b"><span class="pill ghost">只提示，不改路由</span><span class="pill ghost">默认</span><span>……八处小字</span></div><span class="dif-a" aria-hidden="true">→</span><div class="dif-n"><span>页头只剩标题，八处小字全删</span></div><span class="chip">已定</span></div>
+    <div class="dif-r" role="listitem"><div class="dif-b"><span>只能一张张「去设置」</span></div><span class="dif-a" aria-hidden="true">→</span><div class="dif-n"><span class="mb pri">按推荐配置</span><span>看清单、确认、逐张写、可撤回</span></div><span class="chip">D1</span></div>
+    <div class="dif-r" role="listitem"><div class="dif-b"><span>推荐变了，要自己再看、再改</span></div><span class="dif-a" aria-hidden="true">→</span><div class="dif-n"><span class="mb out">加入托管</span><span>OMC 按供应商自己调，随时退出</span></div><span class="chip">D2 D3</span></div>
+    <div class="dif-r" role="listitem"><div class="dif-b"><span>页面不写网关</span></div><span class="dif-a" aria-hidden="true">→</span><div class="dif-n"><span>页面能写<b>优先级这一个数</b>，只有点按钮或托管才写</span></div><span class="chip">全部</span></div>
+    <div class="dif-r" role="listitem"><div class="dif-b"><span>没有原值，没有撤回</span></div><span class="dif-a" aria-hidden="true">→</span><div class="dif-n"><span>写之前存原值，一点撤回；每次调节留记录</span><span class="pill info">新做</span></div><span class="chip">全部</span></div>
+    <div class="dif-r" role="listitem"><div class="dif-b"><span>有人手动改了，没人管</span></div><span class="dif-a" aria-hidden="true">→</span><div class="dif-n"><span>托管中被改了，就暂停，等点「继续」</span></div><span class="chip">D4</span></div>
+    <div class="dif-r" role="listitem"><div class="dif-b"><span>出了错，没人知道</span></div><span class="dif-a" aria-hidden="true">→</span><div class="dif-n"><span>出错就停，页面写原因，飞书通知</span><span class="pill info">新做</span></div><span class="chip">D5 D6</span></div>
+    <div class="dif-r" role="listitem"><div class="dif-b"><span class="entry plain">额度拆借 · 1 张要改</span></div><span class="dif-a" aria-hidden="true">→</span><div class="dif-n"><span class="entry">额度拆借 · 都不用改 · <b class="mk ok">托管中</b></span><span>OAuth 页只多三个字</span></div><span class="chip">全部</span></div>
+  </div>
+  <div class="eg" style="border-color:var(--blue);background:var(--blue-soft)"><b class="k" style="color:var(--blue)">现在系统里没有，要新做</b>
+    <ul><li>一次写多张卡：现在只能一张一张写，没有「要么全成要么全不成」</li><li>写之前存原值、一点撤回</li><li>记录从几改到几，以及自动 / 手动：现在的审计只记改了哪个字段</li><li>记住「上次把每张卡设成几」，托管的设置和状态</li><li>后台定时调节：现在没有任何后台在改优先级</li><li>出错就停、全部暂停、飞书通知：账号自动管理现在也没有</li><li>假网关的验证能力：写失败、延迟、可推进的时钟、改单张卡的数字；假网关现在只能验「写进去再读回来」</li></ul></div>
+  <div class="eg"><b class="k">已按推荐定（不占决定名额）</b>
+    <ul><li>只写「要改」且「能改」的卡，只改优先级这一个数</li><li>写入按「最该省着用的卡先写」；一张失败，后面的不写</li><li>确认的那一刻再核对一次现在的数字，不一样的卡这次跳过</li><li>写完读回来，页面「现在」马上更新，结果写「已生效」</li><li>撤回保留 7 天（示意）；之后被改过的卡不覆盖</li><li>加入托管时，现在要改的卡先配好</li><li>托管中不显示「按推荐配置」，暂停后恢复显示</li><li>暂无建议（读数不全、过期、只剩一张能比）时，托管什么都不动</li><li>「去设置」保留，用来只改一张</li><li>页头「全部暂停」；部署设置里的总开关；上线时功能默认关</li><li>「加入托管」只给能出建议的供应商：现在是 codex、claude、commandcode</li><li>飞书沿用现有的免打扰时段</li></ul></div>
+  <div class="eg" style="border-color:var(--orange);background:var(--orange-soft)"><b class="k" style="color:var(--orange)">没核实，和已知的局限</b>
+    <ul><li>「已生效」是写完又读回来，CPA 里是新数字。CPA 先放内存，存盘失败它也回成功，页面发现不了；配置文件来源的卡只改内存，重启后可能回到旧值</li><li>读和写之间，别处又改了这张卡，CPA 没有版本号，页面发现不了</li><li>写进去不等于一定按这个走：会话亲和开着、别的卡有更高的档、websocket 续接，都会让新数字暂时无效</li><li>线上 CPA 的版本、调度策略、会话亲和有没有开、有没有装调度类插件，都没核实；上线前由老板只读核对</li><li>读数多久一更，以线上设置为准（后端默认约半小时）</li><li>kimi、xai、devin、meta 能不能出建议，没核实</li></ul></div>
+  <div class="eg" style="border-color:var(--line);background:var(--panel-2)"><b class="k" style="color:var(--muted)">不变的 · 这次不做</b>建议怎么算（谁排前面、数字怎么定）不变；OAuth 页保持精简。不做自动路由、不进请求路径，不改权重、调度策略、启停和别的设置。真机演练、线上第一次点按钮、第一次加入托管，只有老板本人；这版设计不替他定。</div>
+  <div class="eg"><b class="k">下一步</b> 老板在这一页点选、导出；整理成开发用的方案文档定稿，再交开发。没点选的按推荐定稿。</div>
 </section>
 <!--@@BODY-NEXT@@-->
   </main>
