@@ -268,7 +268,7 @@ func pauseReason(event lending.NotifyEvent) string {
 // former would be wrong, and the operator would look for the wrong thing.
 func isUncertainFailure(code string) bool {
 	switch code {
-	case "unknown", "uncertain", "interrupted", "batch_timeout":
+	case "unknown":
 		return true
 	}
 	return false
@@ -279,7 +279,7 @@ func isUncertainFailure(code string) bool {
 // disagree until the operator checks.
 func isIncompleteRecordFailure(code string) bool {
 	switch code {
-	case "needs_review", "snapshot_not_recorded":
+	case "needs_review":
 		return true
 	}
 	return false
@@ -296,14 +296,10 @@ func definiteFailureReason(code string) string {
 		return "没写进去，CPA 没有接受"
 	case "readback_mismatch":
 		return "没写进去，读回来还是旧数字"
-	case "record_unavailable", "record_failed":
+	case "record_unavailable":
 		return "记录写不进，没有改动任何卡"
 	case "gateway_unavailable":
 		return "连不上 CPA，没有改动任何卡"
-	case "not_attempted":
-		return "没轮到就停了"
-	case "applied":
-		return "已生效"
 	default:
 		return "没成，请到卡详情核对"
 	}

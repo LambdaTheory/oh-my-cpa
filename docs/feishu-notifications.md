@@ -284,17 +284,17 @@ card was adjusted three times today, and when the cause is `manual_priority_chan
 and the event carries the card, the message names that credential and both the
 number OMC set and the number read back.
 
-A `failed` event splits by outcome. `unknown`, `uncertain`, `interrupted` and
-`batch_timeout` mean the current number could not be read; `needs_review` and
-`snapshot_not_recorded` mean at least one card was written but the batch record is
-incomplete. Both send the operator to check the current number and never claim
-the write failed. Only the contract's listed definite failures name what happened
-(`refused`, `readback_mismatch`, `record_failed`, `record_unavailable`,
-`gateway_unavailable`, `not_attempted`); the two "nothing was written" cases say so
-explicitly, and a code the receiver does not recognize stays neutral and asks the
-operator to check, so a new uncertain outcome cannot be reported as "not written".
-The automatic retry
-count and the console action are on the card either way. Titles are short
+A `failed` event carries the managed core's normalized, closed set of codes.
+`unknown` means the current number could not be read, so the card sends the
+operator to check the current number and never claims the write failed.
+`needs_review` means at least one card was written but the batch record is
+incomplete. `refused`, `readback_mismatch`, `record_unavailable` and
+`gateway_unavailable` are the definite outcomes, and the two "nothing was written"
+cases (`record_unavailable`, `gateway_unavailable`) say so explicitly.
+`internal_error` and any value outside the set stay neutral and ask the operator
+to check, so a new outcome cannot be reported as "not written". The automatic
+retry count appears only in the uncertain sentence; the console action is on every
+failure card. Titles are short
 (`托管 · 已调节`, `托管 · 已暂停`, `托管 · 出错`, `托管 · 夜间汇总`), and a
 credential is named by the event's `Name`, the console's primary name.
 
