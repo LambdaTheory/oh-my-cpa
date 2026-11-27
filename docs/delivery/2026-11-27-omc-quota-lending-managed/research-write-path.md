@@ -112,7 +112,61 @@ summary: "「一键按推荐写优先级」与「加入托管」要落在的现�
 
 ## 附录 F　Q6 假 CPA 与验证条件
 
-待查。
+**一句话结论**：假 CPA 已能接 `PATCH /credentials/fields` 并让读回一致，但没有失败注入、延迟、版本号、落盘失败、虚拟凭证 409，也不做调度；验批量写、快照与撤回、托管循环、失败停机、手动改后暂停，现成的只有「写进内存再读回」这一块。本机没有 `go`，要走 docker；二进制要设 `TZ`；体验环境默认端口当前已被占用。
+
+### F.1 假 CPA 现在支持的管理接口（看到的）
+
+出处都在 `scripts/fake-cpa.mjs`；场景数据在 `scripts/acceptance/lending-fixtures.mjs`；`scripts/acceptance/lending-experience-env.mjs` 只负责拉起假 CPA 与已构建的应用。
+
+| 接口 | 行为 | 与真实 CPA 的差别 |
+|---|---|---|
+| `GET /credentials` | 返回内存数组 `authFiles`，含 `priority`、`weight`、`runtime_only`；`?legacy_host=` 可切旧版形态 | 无 |
+| `GET /credentials/download` | 返回该卡字段（缺省 priority 0、weight 1），同一份内存 | 读的是内存，不是磁盘 |
+| `PATCH /credentials/fields` | 按名称把 priority、weight、note、prefix、proxy_url 等字段直接写进内存对象；找不到名称也回 200 `{status:'ok'}`；不校验类型与范围；`priority: null` 存成 null；`request_retry: null` 才删属性 | 不落盘；不拒绝 `runtime_only` 行；不模拟 409 |
+| `PATCH /credentials/status`、`POST /credentials/refresh`、`DELETE /credentials` | 内存里改状态、回假令牌、删行；删除时固定文件名 `fail-delete.json` 返回 207 部分失败 | 删除是唯一有失败注入的写 |
+| 配置、插件额度、冷却重置、API 调用代理 | `/config`、`/config.yaml`、`/plugins`、`POST /routing/cooldown/reset`、`POST /requests/api-call` 等都有应答 | 不做调度，只有 `/v1/models`，没有推理转发；priority 只是存下来的数字 |
+
+### F.2 故障、延迟、版本与时钟
+
+| 能力 | 现状 |
+|---|---|
+| 失败注入 | 额度读取：场景里按卡设 `readingFailure`（401 或 500，静态）；`fixture.setQuotaMode` 可把插件读数切成 `rate-limit`、`upstream-error`、`stale`。写凭证字段：没有 |
+| 延迟 | 没有，文件里没有定时或延迟代码 |
+| 版本号、乐观锁、落盘失败回成功 | 没有；写入不比较旧值，也没有落盘这一步，所以「写盘失败回 200」无法复现 |
+| 请求记录 | 返回值里的 `requests` 数组记录每次请求的方法、路径、查询串与请求体，测试可断言写了几次、写了什么 |
+| 进程内控制口 | `fixture` 的 `setLendingFixture`（换场景并把回满时刻锚到调用时刻）、`setQuotaMode`、`setLegacyHost`、`setCredentialDisabled`、`setPluginQuotaCredentials`、`setDecoyPlugin`；没有直接改某张卡 priority 的方法 |
+| 时钟 | 读数按场景种下的时刻随真实时间漂移，没有可推进的假时钟；体验环境控制口 `POST /reseed` 只能把场景重新锚到「现在」 |
+| 管理密钥 | 请求头必须是 `Bearer` 加管理密钥（常量 `FAKE_CPA_MANAGEMENT_KEY`），所以测试脚本能直接对假 CPA 发 HTTP |
+
+### F.3 现有对写通路的验证层次
+
+| 层 | 内容 | 出处 |
+|---|---|---|
+| Go 处理函数测试 | 用 `httptest` 桩 CPA，覆盖成功、读回、读回不一致 | `internal/api/management_auth_patch_test.go`、`internal/api/management_auth_files_test.go` 的 `TestManagementAuthFileFieldsPatchRequiresReadback` |
+| 开发服务器探针 | 对 `**/management/auth-files/fields` 打桩，验抽屉交互 | `scripts/acceptance/probes/oauthManagement.mjs` |
+| 构建产物验收 `pnpm verify:browser` | 对着假 CPA，经抽屉把一张卡 priority 改成 42，验读回与重开抽屉仍是 42（单张） | `scripts/acceptance/auth-files.mjs` |
+| 体验环境 | 只验拆借页显示：两张卡 priority 0、建议 0 与 -10；不写 | `scripts/acceptance/lending-experience-env.mjs` 的 `--check` |
+| 批量、失败停机、托管循环 | 没有任何场景 | 同上各文件检索无此类用例 |
+
+### F.4 要验这几件事，现成的和缺的
+
+| 要验的事 | 现成能支持 | 缺 |
+|---|---|---|
+| 批量写（逐张） | 假 CPA 能接任意多次 PATCH，`requests` 可数 | 第 k 张失败、延迟、写锁忙（503）、并发写的注入；没有批量入口可驱动 |
+| 改前快照与撤回 | 读回一致，可核对「恢复后等于旧值」 | OMC 侧没有快照存储可验；假 CPA 无「恢复期间别处又改了」的注入 |
+| 托管循环 | 场景可种多卡，读数随真实时间漂移，`/reseed` 重新锚定 | 没有可推进的时钟，循环间隔（分钟级）只能真等或加测试接缝；OMC 侧没有后台任务可驱动 |
+| 失败停机 | 读数失败可按卡静态设，`setQuotaMode` 可切插件失败 | PATCH 失败或超时不可注入，无法验「连续写失败后停」 |
+| 手动改后暂停 | 用管理密钥直接 PATCH 假 CPA 可模拟别处改值（推断：处理函数是同一个，未运行验证） | 没有「读到与上次写入不一致」的现成断言，OMC 侧也无此检测 |
+
+### F.5 本机 Windows 上能跑到哪一步
+
+- **Go**：Git Bash 里 `go` 找不到。Go 测试与交叉编译走 docker 的 `golang:1.27.1`（本机有该镜像，另有 `omc-go-mod`、`omc-gocache` 卷；仓库 `Dockerfile` 用 `golang:1.27.1-alpine`，`go.mod` 声明 `go 1.25.0`）。配方（四包测试用 `--network none`、`GOPROXY=off`，约 6 到 7 分钟，要放后台）出自本机记录，本次没有重跑。
+- **二进制**：体验环境要 `tmp/omc-lending.exe`，缺则退出码 2，提示「先 `pnpm build`，再用 docker `golang:1.27.1` 把 `cmd/oh-my-cpa` 交叉编到 `tmp/omc-lending.exe`」。`pnpm verify:browser` 要两个二进制：`OMCPA_BROWSER_BINARY` 与 `OMCPA_SEED_USAGE_BINARY`（`scripts/browser-acceptance.mjs`）。本工作区没有 `node_modules` 和 `tmp/`。
+- **时区**：应用读环境变量 `TZ`（`internal/timezone/timezone.go`），读不出就在启动时失败（`internal/app/app.go` 的 `load timezone`）；体验环境脚本固定设 `TZ: 'Asia/Shanghai'`。本机以往验收记录写「不设 TZ 起不来」，本次没有重跑。
+- **端口**：体验环境默认应用 18641、假 CPA 18642、控制口 18643，`--check` 用 18644 到 18646，可用 `OMC_LENDING_APP_PORT`、`OMC_LENDING_CPA_PORT`、`OMC_LENDING_CONTROL_PORT` 改。2026-11-27 15:5x 在本机查得 18641 到 18643、18651 到 18653、18488、5173 已有进程在监听（命令见附录 H），没有动它们。`pnpm check:ui` 固定占 5181 且是严格端口，`pnpm verify:probes` 默认 5180，可用 `--port` 改。
+- **体验环境的起法**：用已构建的二进制加进程内假 CPA，登录后用偏好 `omc_quota_auto_refresh` 把自动刷新关掉（`interval_minutes` 为 0、`refresh_on_reset` 为假），再 `POST /api/v1/management/quota/refresh` 种一次读数。
+
+**没核实（Q6）**：本次没有启动假 CPA 或体验环境，F.1、F.2 全部来自读脚本；「别处改值」的做法没有运行验证；`golang:1.27.1` 容器配方没有重跑；拆借场景夹具 `lending-fixtures.mjs` 只种 Codex 与 Command Code 的读数（检索不到 Ollama、OpenCode）；这三家插件额度的应答另在 `fake-cpa.mjs` 的 `ollama-quota` 插件部分，本次只确认存在，没有逐个读应答形状；其余场景名只确认存在，没有逐个读。
 
 ## 附录 G　Q7 二期旧设计的要点
 
