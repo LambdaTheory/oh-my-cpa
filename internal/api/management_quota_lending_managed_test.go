@@ -135,8 +135,9 @@ func TestManagedLendingRoutes(t *testing.T) {
 	if response.StatusCode != http.StatusOK || !strings.Contains(string(payload), `"operator_paused"`) {
 		t.Fatalf("pause = %d: %s", response.StatusCode, payload)
 	}
+	// Resuming re-enters hosting; the loop only writes after a fresh reading confirms the change.
 	response, payload = doJSON(t, contract.client, http.MethodPost, base+"/managed/providers/codex/resume", "")
-	if response.StatusCode != http.StatusOK || !strings.Contains(string(payload), `"state":"idle"`) {
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(payload), `"state":"running"`) || !strings.Contains(string(payload), "awaiting_next_reading") {
 		t.Fatalf("resume = %d: %s", response.StatusCode, payload)
 	}
 	response, payload = doJSON(t, contract.client, http.MethodPost, base+"/managed/pause-all", "")

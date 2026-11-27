@@ -37,6 +37,9 @@ type fakeWriter struct {
 	store   *fakeStore
 	calls   []WriteRequest
 	respond func(WriteRequest, int) (WriteResult, error)
+	// display names the card the way the real engine does, which reads the name from
+	// its own projection rather than from the request.
+	display func(string) string
 }
 
 func (w *fakeWriter) ApplyPool(ctx context.Context, request WriteRequest) (WriteResult, error) {
@@ -45,6 +48,7 @@ func (w *fakeWriter) ApplyPool(ctx context.Context, request WriteRequest) (Write
 	index := len(w.calls)
 	respond := w.respond
 	store := w.store
+	display := w.display
 	w.mu.Unlock()
 	var result WriteResult
 	var err error
@@ -52,6 +56,11 @@ func (w *fakeWriter) ApplyPool(ctx context.Context, request WriteRequest) (Write
 		result, err = respond(request, index)
 	} else {
 		result = successfulWrite(request, index)
+	}
+	if display != nil {
+		for i := range result.Cards {
+			result.Cards[i].DisplayName = display(result.Cards[i].AuthIndex)
+		}
 	}
 	// The real engine records the baseline of every card it wrote; the fake does
 	// the same so the loop reads it back through LastSet, not from its own write.
@@ -157,6 +166,7 @@ type testEnv struct {
 	adviceErr error
 	enabled   func(bool) bool
 	source    func(bool) string
+	options   *Options
 	auditMu   sync.Mutex
 	audits    []auditEvent
 }
@@ -197,6 +207,15 @@ func (e *testEnv) auditEvents(action string) []auditEvent {
 }
 
 func (e *testEnv) build() *Service {
+	options := Options{
+		PoolInterval:   time.Hour,
+		CardDailyLimit: 3,
+		WriteRetry:     1,
+		LoopInterval:   10 * time.Millisecond,
+	}
+	if e.options != nil {
+		options = *e.options
+	}
 	return New(Deps{
 		Store:         e.store,
 		Writer:        e.writer,
@@ -208,13 +227,8 @@ func (e *testEnv) build() *Service {
 		Enabled:       func(webEnabled bool) bool { return e.enabled(webEnabled) },
 		EnabledSource: func(webEnabled bool) string { return e.source(webEnabled) },
 		LoopAllowed:   true,
-		Options: Options{
-			PoolInterval:   time.Hour,
-			CardDailyLimit: 3,
-			WriteRetry:     1,
-			LoopInterval:   10 * time.Millisecond,
-		},
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Options:       options,
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 }
 
@@ -278,6 +292,20 @@ func holdCard(authIndex, name string, reasons ...string) quota.LendingCard {
 
 func adviceWith(pools ...quota.LendingPool) quota.LendingResult {
 	return quota.LendingResult{GeneratedAtMS: 1, Pools: pools}
+}
+
+// codexPlusPool is the provider's second plan, for the rules that are per pool
+// inside one provider.
+func codexPlusPool(cards ...quota.LendingCard) quota.LendingPool {
+	cards = append(cards, balancedCard("__plus_anchor__", "__plus_anchor__.json", 100))
+	return quota.LendingPool{ID: "codex:plus", Provider: "codex", PlanType: "plus", State: quota.LendingStateAdvised, Cards: cards}
+}
+
+// displayedCard is needsChangeCard with a page name that differs from the file name.
+func displayedCard(authIndex, name, displayName string, current, target int, observedAtMS int64) quota.LendingCard {
+	card := needsChangeCard(authIndex, name, current, target, observedAtMS)
+	card.DisplayName = displayName
+	return card
 }
 
 // codexPool always carries an anchor card at the highest current priority. A real

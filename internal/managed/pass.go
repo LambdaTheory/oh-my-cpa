@@ -13,7 +13,7 @@ import (
 // RunOnce is one pass of the managed loop. It takes the same mutex as every
 // console action, so a join, pause or exit cannot interleave with a write.
 func (s *Service) RunOnce(ctx context.Context) {
-	if !s.Configured() || s.writer == nil || s.advice == nil {
+	if !s.Configured() || !s.Writable() {
 		return
 	}
 	s.mu.Lock()
@@ -121,14 +121,28 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 		forceSave = true
 	}
 	works, noAdviceReason := collectWork(pools)
+	// F7: a pool whose advice no longer asks for a change cannot keep an older
+	// confirmation. Keeping it would let the same numbers come back later and be
+	// written without the two readings the guard rails require.
+	if err := s.clearStaleProposals(ctx, state.Provider, pools, works); err != nil {
+		return err
+	}
 	if len(works) == 0 {
-		if err := s.clearProposals(ctx, state.Provider, pools); err != nil {
-			return err
-		}
-		if noAdviceReason != "" {
+		// S1/S2: idle means no pool has usable advice. Waiting for a second
+		// reading, the pool interval or a busy window is still hosting, and one
+		// usable pool is enough for the provider to stay hosted.
+		if !hasUsableAdvice(pools) {
+			if noAdviceReason == "" {
+				noAdviceReason = ReasonNoAdvice
+			}
 			return s.setState(ctx, state, StateIdle, noAdviceReason, forceSave, nowMS)
 		}
-		return s.setState(ctx, state, StateRunning, ReasonNone, forceSave, nowMS)
+		next, err := s.nextEarliestMS(ctx, pools, nowMS)
+		if err != nil {
+			return err
+		}
+		state.NextEarliestMS = next
+		return s.setState(ctx, state, StateRunning, ReasonNone, true, nowMS)
 	}
 
 	changed, values, err := s.detectManualChange(ctx, pools)
@@ -140,14 +154,6 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 	}
 
 	day := s.dayKey(s.nowTime())
-	if card, count, reached, err := s.dailyLimitReached(ctx, works, day); err != nil {
-		return err
-	} else if reached {
-		values := ReasonValues{CardName: displayWorkCardName(card), AuthIndex: card.authIndex, DailyCount: count}
-		state.DailyLimitReached = true
-		return s.pauseLocked(ctx, state, ReasonDailyLimit, reasonText(ReasonDailyLimit), values, lending.SourceAuto, poolLabels(pools), nowMS)
-	}
-
 	blocked := ReasonNone
 	wrote := false
 	for _, work := range works {
@@ -190,6 +196,16 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 				return err
 			}
 		}
+		// R1: the cap stops the provider only where a fourth adjustment would be
+		// written - after the confirming reading and the pool interval - so a
+		// change that never becomes a write does not pause hosting.
+		if card, count, reached, err := s.dailyLimitReached(ctx, []poolWork{work}, day); err != nil {
+			return err
+		} else if reached {
+			values := ReasonValues{CardName: displayWorkCardName(card), AuthIndex: card.authIndex, DailyCount: count}
+			state.DailyLimitReached = true
+			return s.pauseLocked(ctx, state, ReasonDailyLimit, reasonText(ReasonDailyLimit), values, lending.SourceAuto, poolLabels(pools), nowMS)
+		}
 		outcome, err := s.writePool(ctx, state, work, settings, nowMS)
 		if err != nil {
 			return err
@@ -213,7 +229,12 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 	if blocked == ReasonNone {
 		blocked = ReasonAwaitingNextReading
 	}
-	return s.setState(ctx, state, StateIdle, blocked, forceSave, nowMS)
+	next, err := s.nextEarliestMS(ctx, pools, nowMS)
+	if err != nil {
+		return err
+	}
+	state.NextEarliestMS = next
+	return s.setState(ctx, state, StateRunning, blocked, true, nowMS)
 }
 
 // setState only writes when something visible changed, so a steady pass does not
@@ -262,6 +283,7 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 		final[card.authIndex] = WriteCardResult{
 			AuthIndex:      card.authIndex,
 			Name:           card.name,
+			DisplayName:    card.displayName,
 			Status:         CardNotAttempted,
 			OldPriority:    card.current,
 			TargetPriority: card.target,
@@ -324,6 +346,7 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 	skippedAdvice := cardsByStatus(final, work.cards, CardSkippedAdvice, CardSkippedNotEligible)
 
 	if len(applied) > 0 {
+		s.clearWriteFailureRetry(state.Provider)
 		if err := s.recordApplied(ctx, state, work, applied, appliedBatchID, nowMS); err != nil {
 			return writeOutcome{}, err
 		}
@@ -345,7 +368,7 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 			if err != nil {
 				return writeOutcome{}, err
 			}
-			values := ReasonValues{CardName: card.Name, AuthIndex: card.AuthIndex, CurrentPriority: card.OldPriority, LastSetPriority: lastSet}
+			values := ReasonValues{CardName: displayResultName(card), AuthIndex: card.AuthIndex, CurrentPriority: card.OldPriority, LastSetPriority: lastSet}
 			if err := s.pauseLocked(ctx, state, ReasonManualChange, reasonText(ReasonManualChange), values, lending.SourceAuto, []string{poolLabel(work.pool)}, nowMS); err != nil {
 				return writeOutcome{}, err
 			}
@@ -354,7 +377,7 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 		if len(failed) > 0 {
 			card := failed[0]
 			target := card.TargetPriority
-			values := ReasonValues{CardName: card.Name, AuthIndex: card.AuthIndex, CurrentPriority: card.OldPriority, TargetPriority: &target, ErrorCode: card.ErrorCode}
+			values := ReasonValues{CardName: displayResultName(card), AuthIndex: card.AuthIndex, CurrentPriority: card.OldPriority, TargetPriority: &target, ErrorCode: card.ErrorCode}
 			if err := s.failLocked(ctx, state, reasonText(ReasonWriteFailed), values, []string{poolLabel(work.pool)}, appliedBatchID, attempt, nowMS); err != nil {
 				return writeOutcome{}, err
 			}
@@ -381,7 +404,7 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 				return writeOutcome{}, err
 			}
 			values = ReasonValues{
-				CardName:        card.Name,
+				CardName:        displayResultName(card),
 				AuthIndex:       card.AuthIndex,
 				CurrentPriority: card.OldPriority,
 				LastSetPriority: lastSet,
@@ -396,7 +419,7 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 	if len(failed) > 0 {
 		card := failed[0]
 		target := card.TargetPriority
-		values := ReasonValues{CardName: card.Name, AuthIndex: card.AuthIndex, CurrentPriority: card.OldPriority, TargetPriority: &target, ErrorCode: card.ErrorCode}
+		values := ReasonValues{CardName: displayResultName(card), AuthIndex: card.AuthIndex, CurrentPriority: card.OldPriority, TargetPriority: &target, ErrorCode: card.ErrorCode}
 		if err := s.failLocked(ctx, state, reasonText(ReasonWriteFailed), values, []string{poolLabel(work.pool)}, lastResult.BatchID, attempt, nowMS); err != nil {
 			return writeOutcome{}, err
 		}
@@ -406,27 +429,30 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 		return writeOutcome{paused: true}, nil
 	}
 
+	// S4: an attempt the loop could not deliver changed no card, which is a failed
+	// adjustment, not "wait for the next reading". The first one only records that
+	// this provider owes a retry; the next pass tries again, and a second failure
+	// pauses with the cause spelled out.
 	if lastErr != nil {
-		// A transport failure is not evidence that the cards changed; leave them for
-		// the next pass, and do not count it as a failed adjustment.
 		s.loggerOrDefault().Warn("managed lending write failed", "provider", state.Provider, "pool", work.pool.ID, "error", lastErr)
-		if err := s.setState(ctx, state, StateIdle, ReasonAwaitingNextReading, true, nowMS); err != nil {
-			return writeOutcome{}, err
-		}
-		return writeOutcome{reason: ReasonAwaitingNextReading}, nil
+		return s.writeFailure(ctx, state, ErrorCodeGatewayUnavailable, reasonText(ErrorCodeGatewayUnavailable), []string{poolLabel(work.pool)}, nowMS)
 	}
 
 	switch lastResult.ReasonCode {
-	case "gateway_unavailable", "advice_unavailable":
-		if err := s.setState(ctx, state, StateIdle, ReasonAwaitingNextReading, true, nowMS); err != nil {
-			return writeOutcome{}, err
-		}
-		return writeOutcome{reason: ReasonAwaitingNextReading}, nil
+	case ReasonGatewayUnavailable:
+		return s.writeFailure(ctx, state, ErrorCodeGatewayUnavailable, reasonText(ErrorCodeGatewayUnavailable), []string{poolLabel(work.pool)}, nowMS)
+	case ReasonRecordUnavailable:
+		return s.writeFailure(ctx, state, ErrorCodeRecordUnavailable, reasonText(ErrorCodeRecordUnavailable), []string{poolLabel(work.pool)}, nowMS)
+	case ReasonAdviceUnavailable:
+		// Reading the advice is not writing. A failed read means this pool has no
+		// usable advice right now; the pass ends on "no advice" without a failure,
+		// and the next projection decides whether the provider is standby.
+		return writeOutcome{reason: ReasonNoAdvice}, nil
 	case "none_eligible":
 		if err := s.store.DeleteManagedProposal(ctx, work.pool.ID); err != nil {
 			return writeOutcome{}, err
 		}
-		if err := s.setState(ctx, state, StateIdle, ReasonAwaitingNextReading, true, nowMS); err != nil {
+		if err := s.setState(ctx, state, StateRunning, ReasonAwaitingNextReading, true, nowMS); err != nil {
 			return writeOutcome{}, err
 		}
 		return writeOutcome{reason: ReasonAwaitingNextReading}, nil
@@ -435,19 +461,37 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 		if err := s.store.DeleteManagedProposal(ctx, work.pool.ID); err != nil {
 			return writeOutcome{}, err
 		}
-		if err := s.setState(ctx, state, StateIdle, ReasonAwaitingNextReading, true, nowMS); err != nil {
+		if err := s.setState(ctx, state, StateRunning, ReasonAwaitingNextReading, true, nowMS); err != nil {
 			return writeOutcome{}, err
 		}
 		return writeOutcome{reason: ReasonAwaitingNextReading}, nil
 	}
-	if err := s.setState(ctx, state, StateIdle, ReasonAwaitingNextReading, true, nowMS); err != nil {
+	if err := s.setState(ctx, state, StateRunning, ReasonAwaitingNextReading, true, nowMS); err != nil {
 		return writeOutcome{}, err
 	}
 	return writeOutcome{reason: ReasonAwaitingNextReading}, nil
 }
 
+// writeFailure handles a write the loop attempted but could not deliver: reaching
+// CPA failed, or the new values could not be recorded. Neither case changed a card.
+// The first one is retried on the next pass; the second consecutive one pauses the
+// provider and says nothing was changed.
+func (s *Service) writeFailure(ctx context.Context, state *ProviderState, errorCode, reason string, poolLabels []string, nowMS int64) (writeOutcome, error) {
+	if s.claimWriteFailureRetry(state.Provider) {
+		if err := s.setState(ctx, state, StateRunning, ReasonAwaitingNextReading, true, nowMS); err != nil {
+			return writeOutcome{}, err
+		}
+		return writeOutcome{reason: ReasonAwaitingNextReading}, nil
+	}
+	values := ReasonValues{ErrorCode: errorCode}
+	if err := s.failLocked(ctx, state, reason, values, poolLabels, "", 1, nowMS); err != nil {
+		return writeOutcome{}, err
+	}
+	return writeOutcome{paused: true}, nil
+}
+
 func (s *Service) markBusy(ctx context.Context, state *ProviderState, nowMS int64) (writeOutcome, error) {
-	if err := s.setState(ctx, state, StateIdle, ReasonWriteBusy, true, nowMS); err != nil {
+	if err := s.setState(ctx, state, StateRunning, ReasonWriteBusy, true, nowMS); err != nil {
 		return writeOutcome{}, err
 	}
 	return writeOutcome{busy: true, reason: ReasonWriteBusy}, nil
@@ -468,14 +512,17 @@ func retryableCards(cards []workCard, final map[string]WriteCardResult) []workCa
 
 func retryAllowed(result WriteResult, err error, final map[string]WriteCardResult) bool {
 	if err != nil {
-		return true
+		// The gateway could not be reached at all, so nothing was attempted. A
+		// second attempt in the same pass would only fail again; the next pass is
+		// the retry, and the provider pauses if that one fails too.
+		return false
 	}
 	switch result.Result {
 	case WritePartial:
 		return true
 	case WriteNothingWritten:
 		switch result.ReasonCode {
-		case "all_changed", "none_eligible", "advice_unavailable", "gateway_unavailable":
+		case "all_changed", "none_eligible", "advice_unavailable", "gateway_unavailable", "record_unavailable":
 			return false
 		default:
 			return true
@@ -507,9 +554,18 @@ func adjustmentCards(cards []WriteCardResult) []AdjustmentCard {
 		if card.NewPriority != nil {
 			value = *card.NewPriority
 		}
-		out = append(out, AdjustmentCard{AuthIndex: card.AuthIndex, Name: card.Name, OldPriority: card.OldPriority, NewPriority: value})
+		out = append(out, AdjustmentCard{AuthIndex: card.AuthIndex, Name: displayResultName(card), OldPriority: card.OldPriority, NewPriority: value})
 	}
 	return out
+}
+
+// displayResultName is the card's page name. The write result carries the file name
+// for the ledger and the display name for everything the operator reads.
+func displayResultName(card WriteCardResult) string {
+	if card.DisplayName != "" {
+		return card.DisplayName
+	}
+	return card.Name
 }
 
 // notifyCards is the notification contract's card shape. Its new value is what the
@@ -522,7 +578,7 @@ func notifyCards(cards []WriteCardResult) []lending.NotifyCard {
 			newPriority = *card.NewPriority
 		}
 		out = append(out, lending.NotifyCard{
-			Name:        card.Name,
+			Name:        displayResultName(card),
 			OldPriority: card.OldPriority,
 			NewPriority: &newPriority,
 		})
@@ -572,7 +628,12 @@ func (s *Service) recordApplied(ctx context.Context, state *ProviderState, work 
 	if err := s.store.SaveManagedPool(ctx, poolState); err != nil {
 		return err
 	}
-	next := nowMS + s.options.PoolInterval.Milliseconds()
+	// S6: the status bar only ever shows a lower bound, so the pool interval after
+	// this write competes with one reading interval from now.
+	next, err := s.nextEarliestMS(ctx, []quota.LendingPool{work.pool}, nowMS)
+	if err != nil {
+		return err
+	}
 	state.LastAdjustment = &Adjustment{
 		OccurredAtMS: nowMS,
 		BatchID:      batchID,
@@ -580,7 +641,7 @@ func (s *Service) recordApplied(ctx context.Context, state *ProviderState, work 
 		Reason:       "The recommended order changed",
 		Cards:        adjustmentCards(applied),
 	}
-	state.NextEarliestMS = &next
+	state.NextEarliestMS = next
 	// A completed write proves today's cap was not reached; keep the status honest.
 	state.DailyLimitReached = false
 	return nil
@@ -687,6 +748,43 @@ func (s *Service) dailyLimitReached(ctx context.Context, works []poolWork, day s
 		}
 	}
 	return workCard{}, 0, false, nil
+}
+
+// hasUsableAdvice reports whether any pool can produce advice right now. A
+// provider with one usable pool is hosted even when another pool is stale.
+func hasUsableAdvice(pools []quota.LendingPool) bool {
+	for _, pool := range pools {
+		if pool.State == quota.LendingStateAdvised {
+			return true
+		}
+	}
+	return false
+}
+
+// nextEarliestMS is the lower bound the status bar shows: the pool interval after
+// the latest successful write, or one reading interval from now, whichever is
+// later. It is a bound, never a promise. Across pools the soonest one wins.
+func (s *Service) nextEarliestMS(ctx context.Context, pools []quota.LendingPool, nowMS int64) (*int64, error) {
+	floor := nowMS + s.options.ReadingInterval.Milliseconds()
+	var earliest *int64
+	for _, pool := range pools {
+		last, err := s.store.LastLendingAdjustmentAt(ctx, pool.ID)
+		if err != nil {
+			return nil, err
+		}
+		if last == nil {
+			continue
+		}
+		candidate := *last + s.options.PoolInterval.Milliseconds()
+		if earliest == nil || candidate < *earliest {
+			value := candidate
+			earliest = &value
+		}
+	}
+	if earliest != nil && *earliest > floor {
+		floor = *earliest
+	}
+	return &floor, nil
 }
 
 func collectWork(pools []quota.LendingPool) ([]poolWork, string) {
@@ -861,6 +959,10 @@ func reasonText(code string) string {
 		return "The master switch is off"
 	case ReasonWriteFailed:
 		return "A write failed after the retry"
+	case ErrorCodeGatewayUnavailable:
+		return "Could not reach CPA; no card was changed"
+	case ErrorCodeRecordUnavailable:
+		return "The write record could not be saved; no card was changed"
 	case ReasonDailyLimit:
 		return "A card reached its daily adjustment limit"
 	case ReasonRestartUnverified:
@@ -888,6 +990,32 @@ func displayWorkCardName(card workCard) string {
 		return card.displayName
 	}
 	return card.name
+}
+
+// clearStaleProposals drops every proposal for a pool in this provider that the
+// current advice says has nothing to write. One pool staying busy must not keep
+// another pool's stale confirmation alive.
+func (s *Service) clearStaleProposals(ctx context.Context, provider string, pools []quota.LendingPool, works []poolWork) error {
+	if len(works) == 0 {
+		return s.clearProposals(ctx, provider, pools)
+	}
+	active := make(map[string]bool, len(works))
+	for _, work := range works {
+		active[work.pool.ID] = true
+	}
+	for _, pool := range pools {
+		if active[pool.ID] {
+			continue
+		}
+		if _, found, err := s.store.GetManagedProposal(ctx, pool.ID); err != nil {
+			return err
+		} else if found {
+			if err := s.store.DeleteManagedProposal(ctx, pool.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // clearProposals forgets a pending confirmation when the pool no longer has a

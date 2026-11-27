@@ -81,6 +81,13 @@ func (w managedLendingWriter) ApplyPool(ctx context.Context, request managed.Wri
 		Result:     result.Result,
 		ReasonCode: result.ReasonCode,
 	}
+	if result.Revert != nil {
+		out.Revert = &managed.RevertInfo{
+			Available:   result.Revert.Available,
+			BatchID:     result.Revert.BatchID,
+			ExpiresAtMS: result.Revert.ExpiresAtMS,
+		}
+	}
 	out.Cards = make([]managed.WriteCardResult, 0, len(result.Cards))
 	for _, card := range result.Cards {
 		// Card status names are shared vocabulary between the engine and the loop;
@@ -88,6 +95,7 @@ func (w managedLendingWriter) ApplyPool(ctx context.Context, request managed.Wri
 		out.Cards = append(out.Cards, managed.WriteCardResult{
 			AuthIndex:      card.AuthIndex,
 			Name:           card.Name,
+			DisplayName:    card.DisplayName,
 			Status:         card.Status,
 			OldPriority:    card.OldPriority,
 			TargetPriority: card.TargetPriority,

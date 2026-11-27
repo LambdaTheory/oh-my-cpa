@@ -281,30 +281,46 @@ The master switch is one-way. While it is off - the web switch off, or the deplo
 forcing it off - the server refuses every write this feature would make, including a
 revert, with HTTP 409 and `code: lending_disabled`. Only the actions that stop something
 remain available: pause one provider, pause all, exit managed hosting, and the reads. The
-background pass pauses every managed provider with reason `master_switch_off` and writes
-nothing. Turning the switch back on does not resume anything: every provider stays
-paused and has to be resumed one by one.
+background pass pauses the hosting and waiting providers with reason `master_switch_off`
+and writes nothing; a provider the operator paused, and one that had failed, keeps its
+own state and reason, because the error state's retry and revert pointers are what the
+operator needs. Turning the switch back on does not resume anything: each provider has to
+be resumed one by one.
+
+Hosting is the state for "usable advice exists". Waiting for the confirming reading, the
+pool interval or a busy write window is still `running`, with the reason code saying what
+it waits for; `idle` is reserved for a provider whose projection has no usable advice
+right now. With more than one pool, one usable pool is enough. The status bar's
+`next_earliest_ms` is a lower bound only: the later of "last adjustment plus the pool
+interval" and "now plus one reading interval".
 
 The calendar day for the per-card cap is the deployment's configured time zone. Both
 halves of the master switch are read through one function, so the console's
 `write_enabled`, the loop and the write engine cannot disagree about whether writing is
 allowed.
 
-A join first writes the cards that need a change through the engine and starts the loop
-only when every one came back applied; a partial result leaves the written cards in
-place and revertible, and does not start hosting. A provider with usable advice starts
+A join first writes the cards on the operator's confirmation sheet through the engine -
+with an empty sheet, every card the projection wants changed - and the engine re-checks
+each line against a fresh projection, skipping one that no longer agrees. Hosting starts
+only when every pool came back applied; a partial result leaves the written cards in
+place and revertible, and does not start hosting. There is no way to join without
+configuring first. A provider with usable advice starts
 hosting in `running` with reason `joined` even when no card needs a change; `idle` means
 the projection has no usable advice, not that the order is already right. Pause all moves
-only `running` and `idle` providers: a paused or failed provider keeps its state and
-reason, because the error state's retry and revert pointers are what the operator needs. A provider can be hosted only when the
+only `running` and `idle` providers, on the same rule as the master switch. A provider can be hosted only when the
 projection can produce advice for it (currently codex, claude and commandcode with a
 known plan); opencode-compatible entries and Ollama plugin credentials cannot, and a
 provider whose cards all hold only for lack of a long-window reading is shown with that
 reason. Once hosted, the loop writes a change only after a second, newer reading agrees
 with it. Before each write it compares every card with the value OMC last set and pauses
 the whole provider when one differs, because that can be an operator edit or a gateway
-restart that lost the write. A write-busy answer is a wait, not a failure. The loop never
-runs in demo mode.
+restart that lost the write. A write-busy answer is a wait, not a failure. A write the
+loop could not deliver at all - the gateway was unreachable, or the new values could not
+be recorded - changed no card: it is retried once on the next pass, then the provider is
+paused with `error_code` `gateway_unavailable` or `record_unavailable` and the operator is told
+nothing was changed. Automatic pauses (a manual edit, the daily cap, the switch, an
+unverified restart) leave their own operation-audit rows. The loop never runs in demo
+mode.
 
 The notification level (`all` or `pause_failure`) is an S11 setting read through
 `managed.Service.NotifyLevel`; it filters Feishu delivery only, never the console's

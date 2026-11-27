@@ -310,7 +310,7 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 ```json
 {
   "provider": "codex",
-  "state": "idle",
+  "state": "running",
   "reason_code": "awaiting_next_reading",
   "reason": "",
   "reason_values": {},
@@ -336,10 +336,12 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 | `reason_values` | object | 翻译原因需要的数字：`card_name`、`auth_index`、`current_priority`、`last_set_priority`、`target_priority`、`daily_count`、`error_code`；没有的字段省略 |
 | `since_ms` | int64 | 进入当前状态的时刻 |
 | `last_adjustment` | object \| null | 最近一次自动或手动调节；含 `batch_id`、`source`（`manual` / `auto`）、`reason` 与逐张 `cards`；没有为 `null` |
-| `next_earliest_ms` | int64 \| null | 下次最早可能调节的时刻；待命 / 暂停时为 `null` |
+| `next_earliest_ms` | int64 \| null | 下次最早可能调节的时刻，只是**下界**：取「上次调节时间 + 同池最小间隔」与「现在 + 一个读数间隔」中较晚的那个；没有上次调节时只取后者。待命 / 暂停 / 出错时为 `null` |
 | `daily_limit_reached` | bool | 是否已到每卡每日上限 |
 
 `state` 与 PRD 6.4 的四种状态一一对应：`running` 托管中、`idle` 托管中 · 待命、`paused` 已暂停、`failed` 已暂停 · 出错；`not_managed` 表示没加入。
+
+**待命只在「现在没有可用的建议」时用**（暂无建议、读数过期、刚回满读数还没更新、只剩一张能比），原因码 `no_advice` / `reading_stale` / `pool_too_small`。有可用建议、只是在等下一次读数确认（`awaiting_next_reading`）、同池间隔未到（`pool_interval`）、写入繁忙稍后再试（`write_busy`）时是 `running`，原因码照留，状态条的「下次最早」说明还要等多久。一个供应商有多个池时，**至少一个池有可用建议**就是 `running`，所有池都没有才是 `idle`。
 
 ### 5.2 原因码
 
@@ -348,6 +350,7 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 暂停 / 出错的 `reason_code` 必须是稳定枚举；状态条把 `reason_code` 翻成文案，`reason` 只作补充。
 
 - `restart_unverified`：启动时发现上次进程停在一个写到一半的批次上；先暂停，等人核对，不接着写。
+- `write_failed` 是唯一的出错原因码，两类确定失败由 `reason_values.error_code` 区分：`gateway_unavailable`（连不上 CPA、建客户端失败）文案「连不上 CPA，没有改动任何卡」，`record_unavailable`（新旧值记录写不进）文案「记录写不进，没有改动任何卡」。循环第一次遇到时保留 `running`（原因 `awaiting_next_reading`），下一拍再试一次；再失败才进 `failed` 并发通知。读建议失败（`advice_unavailable`）不算写失败，是「没有可用建议」。
 - `joined`：刚加入托管时的原因。只要这个供应商有可用建议就是 `running`，即使没有要改的卡；没有可用建议才落 `idle`。
 - `adjusted`：循环自己写完一批之后的运行中原因。
 
@@ -359,16 +362,15 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 
 ```json
 {
-  "configure_first": true,
   "cards": [
-    {"auth_index": "codex-a", "name": "codex-a.json", "current_priority": 0, "target_priority": 10}
+    {"pool_id": "codex:pro", "auth_index": "codex-a", "name": "codex-a.json", "current_priority": 0, "target_priority": 10}
   ]
 }
 ```
 
-- `configure_first` 默认 `true`：按 2.1 的形状先写这个供应商下所有池「要改」且「能改」的卡，全部成功才开启托管；没有全部成功时不开启，返回 `applies` 结果。
-- `cards` 与 `/apply` 同形，可以包含多个池的卡；每个池分别成批。
-- 响应：`{"managed": <状态对象>, "applies": [<批次响应>...]}`。一个供应商可能有多个池，所以这里是**列表**：每个实际尝试的池一条，形状与 2.2 的批次响应相同，另带 `pool_id`、`provider`、`source`；没有要配的卡时 `applies: []`。一个池失败就停止后面的池，`managed.state` 保持 `not_managed`，已写的卡保留可撤回。
+- 加入托管一定**先配好**，没有「不先配」的开关：`cards` 是确认单上的清单，先按 2.1 的形状写这个供应商下这些卡，全部成功才开启托管；没有全部成功时不开启，返回 `applies` 结果。清单交给引擎，引擎对着当场重算的建议逐张核对，对不上的卡按 2.3 跳过，不按清单以外自己重算。
+- `cards` 与 `/apply` 同形，可以包含多个池的卡；每个池分别成批。空清单表示按当场建议写入全部「要改」的卡。
+- 响应：`{"managed": <状态对象>, "applies": [<批次响应>...]}`。一个供应商可能有多个池，所以这里是**列表**：每个实际尝试的池一条，形状与 2.2 的批次响应相同（含 `revert` 与逐张 `display_name`），另带 `pool_id`、`provider`、`source`；没有要配的卡时 `applies: []`。一个池失败就停止后面的池，`managed.state` 保持 `not_managed`，已写的卡保留可撤回。
 
 `DELETE /management/quota/lending/managed/providers/{provider}` → `{"managed": <状态对象>}`；`state` 变 `not_managed`。退出不改已设的数字。
 
@@ -392,12 +394,12 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 
 | 字段 | 取值 | 说明 |
 |---|---|---|
-| `enabled` | bool | 网页总开关；上线默认 `false`。关着时服务端拒绝这个功能发起的一切写入，包括撤回（`/apply`、撤回、加入托管、继续托管、后台循环）：HTTP 409 `lending_disabled`；只允许暂停、全部暂停、退出托管、读状态与记录。已托管的供应商进入「已暂停」，原因 `master_switch_off`，循环不写。页面上「按推荐配置」「加入托管」不出现，撤回条也不显示。部署侧强关同理 |
+| `enabled` | bool | 网页总开关；上线默认 `false`。关着时服务端拒绝这个功能发起的一切写入，包括撤回（`/apply`、撤回、加入托管、继续托管、后台循环）：HTTP 409 `lending_disabled`；只允许暂停、全部暂停、退出托管、读状态与记录。托管中的供应商进入「已暂停」，原因 `master_switch_off`，循环不写；**已经暂停与出错的供应商保持原状态与原因**，不被盖上、不重复通知。页面上「按推荐配置」「加入托管」不出现，撤回条也不显示。部署侧强关同理 |
 | `enabled_source` | `web` / `env_force_on` / `env_force_off` | 部署侧环境值压过网页；强关时网页打不开、托管全部暂停 |
 | `web_enabled` | bool | 网页保存的原始值；部署侧强开时 `enabled` 为 true 而它仍是 false，设置页据此显示网页开关的真实状态 |
 | `notification_level` | `all` / `pause_failure` | 飞书通知级别；默认 `all` |
 
-总开关关过再打开，托管不自动恢复：每个供应商停在 `paused`，原因 `master_switch_off`，要逐个「继续托管」（PRD AC-45）。页面按当前 `enabled` 决定这条原因显示「总开关已关」还是「总开关关闭过」，不新增字段。
+总开关关过再打开，托管不自动恢复：被关停的供应商停在 `paused`，原因 `master_switch_off`；本来已暂停与出错的保持原状态与原因。要逐个「继续托管」（PRD AC-45）。页面按当前 `enabled` 决定这条原因显示「总开关已关」还是「总开关关闭过」，不新增字段。
 
 ### 5.5 托管通知事件（S10 发、S11 收）
 
@@ -645,7 +647,7 @@ PM 在派发里补的规则，S8 按此实现：
 ```
 
 - 卡的主名称用 `display_name`；`target_id` 用 CPA 文件名，与现有 `auth_file.fields_update` 一致。
-- `lending.managed.*` 是暂停、继续、退出、全部暂停各写一条的操作审计，`details` 带 `source`（`manual` / `auto`）、`reason_code` 与供应商；它们不进状态条「记录」里的调节记录列表。
+- `lending.managed.*` 是暂停、继续、退出、全部暂停各写一条的操作审计，`details` 带 `source`（`manual` / `auto`）、`reason_code` 与供应商；它们不进状态条「记录」里的调节记录列表。`lending.managed.pause` 同时记录**自动暂停**（被动过、每日上限、总开关关闭、重启未核实），此时 `source=auto`，有两类写失败时再带 `error_code`；`pause_all` 只为真正改了的供应商各记一条，已暂停与出错的不记。
 - 不放凭证密钥、令牌、认证文件内容、请求头或 CPA 响应体；details 走 `security.RedactJSON`，文本走 `security.RedactText`。
 - 「记录写不进就不写」对所有实际写入生效：调节记录与审计 attempt 同一事务；失败时这张卡不写。
 - HTTP 触发时带 `request_id` / `source_summary`（IP 掩码与精简 UA）；后台循环没有 HTTP 请求时这两项为空。

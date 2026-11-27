@@ -9,12 +9,13 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 )
 
-// Join hands one provider to the loop. When configure_first is set (the default),
-// the cards that need a change are written first through the same engine and in
-// the same order as the page's one-pool button, and management only starts when
-// every one of those writes came back applied. A partial configure leaves the
-// written values in place, does not start management, and returns the per-pool
-// results so the operator can retry, revert or leave them.
+// Join hands one provider to the loop. The confirmation sheet's cards are written
+// first through the same engine and in the same order as the page's one-pool
+// button, and management only starts when every batch came back applied. The
+// engine re-checks each line against a fresh projection, so a stale number is
+// skipped rather than replaced. A partial configure leaves the written values in
+// place, does not start management, and returns the per-pool results so the
+// operator can retry, revert or leave them.
 func (s *Service) Join(ctx context.Context, provider string, request JoinRequest) (JoinResult, error) {
 	if !s.Configured() {
 		return JoinResult{}, ErrEngineUnavailable
@@ -35,7 +36,7 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 	if !s.effective(settings.WebEnabled) {
 		return JoinResult{}, ErrDisabled
 	}
-	if s.writer == nil || s.advice == nil {
+	if !s.Writable() {
 		return JoinResult{}, ErrEngineUnavailable
 	}
 	if _, found, err := s.store.GetManagedProvider(ctx, normalized); err != nil {
@@ -56,62 +57,57 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 		return JoinResult{}, err
 	}
 
-	configureFirst := true
-	if request.ConfigureFirst != nil {
-		configureFirst = *request.ConfigureFirst
-	}
 	nowMS := s.nowTime().UnixMilli()
-	works, _ := collectWork(pools)
+	works := joinWorks(pools, request.Cards)
 	applies := make([]PoolApply, 0, len(works))
 	allSuccess := true
-	if configureFirst {
-		for _, work := range works {
-			cards := make([]WriteCard, 0, len(work.cards))
-			for _, card := range work.cards {
-				cards = append(cards, WriteCard{
-					AuthIndex:       card.authIndex,
-					Name:            card.name,
-					CurrentPriority: card.current,
-					TargetPriority:  card.target,
-				})
-			}
-			result, err := s.writer.ApplyPool(ctx, WriteRequest{
-				PoolID:   work.pool.ID,
-				Provider: normalized,
-				Source:   lending.SourceManual,
-				Reason:   "Joining managed hosting",
-				Cards:    cards,
+	for _, work := range works {
+		cards := make([]WriteCard, 0, len(work.cards))
+		for _, card := range work.cards {
+			cards = append(cards, WriteCard{
+				AuthIndex:       card.authIndex,
+				Name:            card.name,
+				CurrentPriority: card.current,
+				TargetPriority:  card.target,
 			})
-			apply := PoolApply{PoolID: work.pool.ID, Provider: normalized, Source: lending.SourceManual}
-			switch {
-			case err != nil && isBusy(err):
-				apply.Result = WriteNothingWritten
-				apply.ReasonCode = "write_busy"
-				apply.Cards = attemptedCards(cards, CardNotAttempted)
-				apply.Counts = WriteResult{Cards: apply.Cards}.Counts()
-				applies = append(applies, apply)
+		}
+		result, err := s.writer.ApplyPool(ctx, WriteRequest{
+			PoolID:   work.pool.ID,
+			Provider: normalized,
+			Source:   lending.SourceManual,
+			Reason:   "Joining managed hosting",
+			Cards:    cards,
+		})
+		apply := PoolApply{PoolID: work.pool.ID, Provider: normalized, Source: lending.SourceManual}
+		switch {
+		case err != nil && isBusy(err):
+			apply.Result = WriteNothingWritten
+			apply.ReasonCode = "write_busy"
+			apply.Cards = attemptedCards(cards, CardNotAttempted)
+			apply.Counts = WriteResult{Cards: apply.Cards}.Counts()
+			applies = append(applies, apply)
+			allSuccess = false
+		case err != nil:
+			apply.Result = WriteNothingWritten
+			apply.ReasonCode = "engine_error"
+			apply.Cards = attemptedCards(cards, CardNotAttempted)
+			apply.Counts = WriteResult{Cards: apply.Cards}.Counts()
+			applies = append(applies, apply)
+			allSuccess = false
+		default:
+			apply.BatchID = result.BatchID
+			apply.Result = result.Result
+			apply.ReasonCode = result.ReasonCode
+			apply.Cards = result.Cards
+			apply.Counts = result.Counts()
+			apply.Revert = result.Revert
+			applies = append(applies, apply)
+			if result.Busy || result.Result != WriteSuccess {
 				allSuccess = false
-			case err != nil:
-				apply.Result = WriteNothingWritten
-				apply.ReasonCode = "engine_error"
-				apply.Cards = attemptedCards(cards, CardNotAttempted)
-				apply.Counts = WriteResult{Cards: apply.Cards}.Counts()
-				applies = append(applies, apply)
-				allSuccess = false
-			default:
-				apply.BatchID = result.BatchID
-				apply.Result = result.Result
-				apply.ReasonCode = result.ReasonCode
-				apply.Cards = result.Cards
-				apply.Counts = result.Counts()
-				applies = append(applies, apply)
-				if result.Busy || result.Result != WriteSuccess {
-					allSuccess = false
-				}
 			}
-			if !allSuccess {
-				break
-			}
+		}
+		if !allSuccess {
+			break
 		}
 	}
 
@@ -143,7 +139,7 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 			written[card.AuthIndex] = struct{}{}
 			appliedPools[apply.PoolID] = apply.BatchID
 			lastBatchID = apply.BatchID
-			adjustment = append(adjustment, AdjustmentCard{AuthIndex: card.AuthIndex, Name: card.Name, OldPriority: card.OldPriority, NewPriority: value})
+			adjustment = append(adjustment, AdjustmentCard{AuthIndex: card.AuthIndex, Name: displayResultName(card), OldPriority: card.OldPriority, NewPriority: value})
 		}
 	}
 	for _, pool := range pools {
@@ -184,14 +180,17 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 	// Q-7: hosting starts when the projection has usable advice, even when no card
 	// needs a change; idle is reserved for a provider whose advice is unusable.
 	// Join only accepts eligible providers, so a successful join is running.
-	next := nowMS + s.options.PoolInterval.Milliseconds()
+	next, err := s.nextEarliestMS(ctx, pools, nowMS)
+	if err != nil {
+		return JoinResult{}, err
+	}
 	state := ProviderState{
 		Provider:       normalized,
 		State:          StateRunning,
 		ReasonCode:     ReasonJoined,
 		Reason:         reasonText(ReasonJoined),
 		SinceMS:        nowMS,
-		NextEarliestMS: &next,
+		NextEarliestMS: next,
 		UpdatedAtMS:    nowMS,
 	}
 	if len(adjustment) > 0 {
@@ -207,11 +206,54 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 		return JoinResult{}, err
 	}
 	s.recordAudit(ctx, "lending.managed.join", "success", normalized, map[string]any{
-		"pools":           len(applies),
-		"applied_cards":   len(adjustment),
-		"configure_first": configureFirst,
+		"pools":         len(applies),
+		"applied_cards": len(adjustment),
 	})
 	return JoinResult{Managed: projectStatus(state), Applies: applies}, nil
+}
+
+// joinWorks builds the configure-first batches. A confirmation sheet that names
+// cards is authoritative: each line's current and target value goes to the
+// engine, which skips a line that no longer agrees with a fresh projection. An
+// empty sheet falls back to every card the projection says needs a change.
+func joinWorks(pools []quota.LendingPool, sheet []JoinCard) []poolWork {
+	if len(sheet) == 0 {
+		works, _ := collectWork(pools)
+		return works
+	}
+	poolByID := make(map[string]quota.LendingPool, len(pools))
+	poolByAuth := make(map[string]string)
+	displayByAuth := make(map[string]string)
+	for _, pool := range pools {
+		poolByID[pool.ID] = pool
+		for _, card := range pool.Cards {
+			poolByAuth[card.AuthIndex] = pool.ID
+			displayByAuth[card.AuthIndex] = card.DisplayName
+		}
+	}
+	order := make([]string, 0, len(pools))
+	cardsByPool := make(map[string][]workCard, len(pools))
+	for _, card := range sheet {
+		poolID := card.PoolID
+		if poolID == "" {
+			poolID = poolByAuth[card.AuthIndex]
+		}
+		if _, ok := cardsByPool[poolID]; !ok {
+			order = append(order, poolID)
+		}
+		cardsByPool[poolID] = append(cardsByPool[poolID], workCard{
+			authIndex:   card.AuthIndex,
+			name:        card.Name,
+			displayName: displayByAuth[card.AuthIndex],
+			current:     card.CurrentPriority,
+			target:      card.TargetPriority,
+		})
+	}
+	works := make([]poolWork, 0, len(order))
+	for _, poolID := range order {
+		works = append(works, poolWork{pool: poolByID[poolID], cards: cardsByPool[poolID]})
+	}
+	return works
 }
 
 func isBusy(err error) bool {
@@ -253,18 +295,22 @@ func validateJoinCards(cards []JoinCard, pools []quota.LendingPool) error {
 		return nil
 	}
 	poolIDs := make(map[string]bool, len(pools))
-	indexes := make(map[string]bool)
+	poolByAuth := make(map[string]string)
 	for _, pool := range pools {
 		poolIDs[pool.ID] = true
 		for _, card := range pool.Cards {
-			indexes[card.AuthIndex] = true
+			poolByAuth[card.AuthIndex] = pool.ID
 		}
 	}
 	for _, card := range cards {
-		if card.PoolID != "" && !poolIDs[card.PoolID] {
+		poolID := card.PoolID
+		if poolID == "" {
+			poolID = poolByAuth[card.AuthIndex]
+		}
+		if poolID == "" || !poolIDs[poolID] {
 			return fmt.Errorf("%w: unknown pool", ErrInvalidSettings)
 		}
-		if card.AuthIndex != "" && !indexes[card.AuthIndex] {
+		if card.AuthIndex == "" || poolByAuth[card.AuthIndex] == "" {
 			return fmt.Errorf("%w: unknown card", ErrInvalidSettings)
 		}
 	}

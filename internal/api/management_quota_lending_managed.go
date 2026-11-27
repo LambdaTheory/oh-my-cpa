@@ -72,6 +72,7 @@ type managedWriteCountsDTO struct {
 type managedApplyCardDTO struct {
 	AuthIndex      string `json:"auth_index"`
 	Name           string `json:"name"`
+	DisplayName    string `json:"display_name,omitempty"`
 	Status         string `json:"status"`
 	OldPriority    *int   `json:"old_priority"`
 	TargetPriority int    `json:"target_priority"`
@@ -91,6 +92,7 @@ type managedApplyDTO struct {
 	ReasonCode string                `json:"reason_code,omitempty"`
 	Counts     managedWriteCountsDTO `json:"counts"`
 	Cards      []managedApplyCardDTO `json:"cards"`
+	Revert     *lendingRevertInfoDTO `json:"revert,omitempty"`
 }
 
 type managedJoinResponse struct {
@@ -106,8 +108,7 @@ type lendingSettingsDTO struct {
 }
 
 type managedJoinRequest struct {
-	ConfigureFirst *bool                `json:"configure_first"`
-	Cards          []managedJoinCardDTO `json:"cards"`
+	Cards []managedJoinCardDTO `json:"cards"`
 }
 
 type managedJoinCardDTO struct {
@@ -162,8 +163,7 @@ func (h *Handler) postManagedLendingJoin(writer http.ResponseWriter, request *ht
 		})
 	}
 	result, err := h.managed.Join(request.Context(), chi.URLParam(request, "provider"), managed.JoinRequest{
-		ConfigureFirst: payload.ConfigureFirst,
-		Cards:          cards,
+		Cards: cards,
 	})
 	if err != nil {
 		writeManagedLendingError(writer, err)
@@ -264,9 +264,15 @@ func (h *Handler) lendingAdvice(ctx context.Context) (quota.LendingResult, error
 		return quota.LendingResult{}, err
 	}
 	nowMS := h.now().UnixMilli()
-	states, _, err := h.quotaCardStates(ctx, files, nowMS)
+	states, complete, err := h.quotaCardStates(ctx, files, nowMS)
 	if err != nil {
 		return quota.LendingResult{}, err
+	}
+	// F1: an incomplete read hides the lending page's data, so the loop and the
+	// engine's re-check must not act on it either. A failed snapshot or cooldown
+	// read is "no usable advice", never a normal roster.
+	if !complete {
+		return quota.LendingResult{}, errLendingAdviceIncomplete
 	}
 	// Only the fields the projection reads are built: the advice uses the normalized
 	// card and its last refresh outcome, never the quota or model breakdowns.
@@ -348,6 +354,7 @@ func projectManagedApply(apply managed.PoolApply) managedApplyDTO {
 		cards = append(cards, managedApplyCardDTO{
 			AuthIndex:      card.AuthIndex,
 			Name:           card.Name,
+			DisplayName:    card.DisplayName,
 			Status:         card.Status,
 			OldPriority:    card.OldPriority,
 			TargetPriority: card.TargetPriority,
@@ -370,7 +377,19 @@ func projectManagedApply(apply managed.PoolApply) managedApplyDTO {
 			Skipped:      apply.Counts.Skipped,
 			NotAttempted: apply.Counts.NotAttempted,
 		},
-		Cards: cards,
+		Cards:  cards,
+		Revert: projectManagedRevert(apply.Revert),
+	}
+}
+
+func projectManagedRevert(revert *managed.RevertInfo) *lendingRevertInfoDTO {
+	if revert == nil {
+		return nil
+	}
+	return &lendingRevertInfoDTO{
+		Available:   revert.Available,
+		BatchID:     revert.BatchID,
+		ExpiresAtMS: revert.ExpiresAtMS,
 	}
 }
 

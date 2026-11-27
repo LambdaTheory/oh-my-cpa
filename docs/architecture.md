@@ -2528,9 +2528,15 @@ projection through the handler, decides when a pool may be written, and hands th
 to the engine, which re-derives every target inside the write window. The loop writes a
 change only after a newer reading still says it, keeps every provider's state, pending
 confirmation and last-set baseline in SQLite, pauses the whole provider when a card no
-longer holds the value OMC set, and stops on a repeated write failure. Both the web
-switch and `OMCPA_LENDING_ENABLED` are halves of one master switch; while it is off
-nothing is written, including a revert (ADR 0122).
+longer holds the value OMC set, and stops on a repeated write failure. `running` is the
+state for usable advice: waiting for the confirming reading, the pool interval or a busy
+window stays hosted, and `idle` means no pool has usable advice. A write the loop could
+not deliver - the gateway was unreachable, or the new values could not be recorded -
+changed nothing, so it is retried once on the next pass and only then stops hosting with
+`gateway_unavailable` or `record_unavailable`. The status bar's next instant is a lower
+bound, never a promise. Both the web switch and `OMCPA_LENDING_ENABLED` are halves of
+one master switch; while it is off nothing is written, including a revert (ADR 0122), and
+only hosting and waiting providers are paused.
 ### Quota-lending write path
 
 `internal/lending` owns the one path that stores a recommendation. The console routes
@@ -3012,7 +3018,7 @@ versions. Versions 010–014 were never part of this repository's migration hist
 | Pricing sync | `app.Run` → `pricing.Service` | Best effort; prices go stale, capture continues |
 | Quota refresh | `app.Run` → `api.Handler.RunQuotaAutoRefresh` or `quota.Scheduler` | Best effort; `OMCPA_QUOTA_SCHEDULER_MODE` selects exactly one interval or adaptive loop. Readings go stale if it stops, while capture and the HTTP server continue. Disabled in demo mode and by `OMCPA_QUOTA_SCHEDULER_ENABLED=false`; a 429 parks the credential and its provider (ADR 0094, ADR 0104) |
 | Account auto-management | `app.Run` → `automation.Manager` | Best effort; active plans stay in the database for the next pass, an overdue recovery remains retry work, and completed or abandoned timestamps are not projected or executed. It performs a CPA write, so it is disabled in demo mode; `OMCPA_ACCOUNT_AUTOMATION_ENABLED=false` forbids the loop and `OMCPA_ACCOUNT_AUTOMATION_ENABLED=true` forces it on regardless of the web switch (ADR 0105) |
-| Quota-lending managed hosting | `app.Run` → `managed.Manager` | Best effort; the stored provider state and pending proposal survive a restart, and a write the previous process left in flight becomes paused for verification rather than being retried blind. The pass is joined on shutdown before the database closes. It performs CPA writes, so it is never built in demo mode. The web switch and `OMCPA_LENDING_ENABLED` are two halves of one master switch; while it is off the pass writes nothing and pauses every managed provider (ADR 0122) |
+| Quota-lending managed hosting | `app.Run` → `managed.Manager` | Best effort; the stored provider state and pending proposal survive a restart, and a write the previous process left in flight becomes paused for verification rather than being retried blind. The pass is joined on shutdown before the database closes. It performs CPA writes, so it is never built in demo mode. The web switch and `OMCPA_LENDING_ENABLED` are two halves of one master switch; while it is off the pass writes nothing and pauses the hosting and waiting providers, leaving paused and failed ones as they are (ADR 0122) |
 | Ollama collection | `app.Run` → `ollama.Collector` | Best effort; a failed pass leaves the previous reading and a persisted backoff behind. The same instance also drains the create/update trigger queue and answers the console's manual refresh, so all three share one lock, one two-scrape concurrency cap and one persisted backoff. It prefers the balance API with a stored key and falls back to the settings page with the cookie, so it is disabled in demo mode and by `OMCPA_OLLAMA_COLLECTOR_ENABLED=false` |
 | Feishu notifications | `app.Run` → `feishu.Service` | Best effort; the long connection and the classification loop are started with the process and stopped before the database closes. A disabled, forced-off or degraded configuration is inert and never fails startup; it is never started in demo mode |
 | Feishu quota prediction | `app.Run` → `feishu.PredictionJob` | Best effort; the job remains loaded but inert while Feishu is disabled or degraded, becomes active after a ready settings reload, and falls back to the ordinary summary when prediction has no finding or cannot be read. It is never built in demo mode |

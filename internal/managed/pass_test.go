@@ -109,8 +109,10 @@ func TestPoolIntervalBlocksTheNextWrite(t *testing.T) {
 	if env.writer.callCount() != 0 {
 		t.Fatalf("the pool interval must block a write, wrote %d", env.writer.callCount())
 	}
-	if state := providerState(t, env); state.State != StateIdle || state.ReasonCode != ReasonPoolInterval {
-		t.Fatalf("expected idle for the pool interval: %+v", state)
+	// S1: waiting for the pool interval is hosting, not standby; the reason code
+	// says what it is waiting for.
+	if state := providerState(t, env); state.State != StateRunning || state.ReasonCode != ReasonPoolInterval {
+		t.Fatalf("expected running for the pool interval: %+v", state)
 	}
 
 	old := env.clock.Now().Add(-2 * time.Hour).UnixMilli()
@@ -121,15 +123,29 @@ func TestPoolIntervalBlocksTheNextWrite(t *testing.T) {
 	}
 }
 
-func TestDailyLimitPausesBeforeWriting(t *testing.T) {
+// Q-8/R1: the cap stops the provider where the fourth adjustment would be
+// written, not on the reading that first asks for it.
+func TestDailyLimitWaitsForTheConfirmationBeforePausing(t *testing.T) {
 	env := newTestEnv(t)
 	env.seedProvider(StateRunning)
 	env.store.counts["a|2026-11-27"] = 3
 	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
 
-	env.service.RunOnce(context.Background())
+	ctx := context.Background()
+	env.service.RunOnce(ctx)
 	if env.writer.callCount() != 0 {
 		t.Fatalf("a card at its daily limit must not be written, wrote %d", env.writer.callCount())
+	}
+	if state := providerState(t, env); state.State != StateRunning || state.ReasonCode != ReasonAwaitingNextReading {
+		t.Fatalf("the cap must wait for the confirming reading: %+v", state)
+	}
+
+	// A newer reading still asks for the change, so a fourth adjustment is due
+	// and the provider pauses instead of writing it.
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.service.RunOnce(ctx)
+	if env.writer.callCount() != 0 {
+		t.Fatalf("a fourth adjustment must not be written, wrote %d", env.writer.callCount())
 	}
 	state := providerState(t, env)
 	if state.State != StatePaused || state.ReasonCode != ReasonDailyLimit || state.ReasonValues.DailyCount != 3 {
@@ -159,8 +175,18 @@ func TestDailyLimitLetsTheThirdAdjustmentFinish(t *testing.T) {
 	}
 
 	// A newer reading recommends another value; that would be a fourth adjustment
-	// today, so the provider pauses before the write instead of writing it.
+	// today, so the provider pauses at the write instead of writing it - after the
+	// confirming reading, never on the first sight of the change.
+	env.clock.Advance(time.Hour + time.Minute)
 	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 10, 20, 3000)))
+	env.service.RunOnce(ctx)
+	if env.writer.callCount() != 1 {
+		t.Fatalf("a fourth adjustment must not be written, wrote %d", env.writer.callCount())
+	}
+	if state := providerState(t, env); state.State != StateRunning {
+		t.Fatalf("the fourth adjustment waits for its confirming reading: %+v", state)
+	}
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 10, 20, 4000)))
 	env.service.RunOnce(ctx)
 	if env.writer.callCount() != 1 {
 		t.Fatalf("a fourth adjustment must not be written, wrote %d", env.writer.callCount())
@@ -180,7 +206,8 @@ func TestDailyLimitNoticeIsNotRepeatedAfterResume(t *testing.T) {
 	env := newTestEnv(t)
 	env.seedProvider(StateRunning)
 	env.store.counts["a|2026-11-27"] = 3
-	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
 
 	ctx := context.Background()
 	env.service.RunOnce(ctx)
@@ -194,6 +221,10 @@ func TestDailyLimitNoticeIsNotRepeatedAfterResume(t *testing.T) {
 	if _, err := env.service.Resume(ctx, "codex"); err != nil {
 		t.Fatal(err)
 	}
+	// Resume recomputes from the current numbers, so the cap pauses again only
+	// once a newer reading has confirmed the change it would write.
+	env.service.RunOnce(ctx)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 3000)))
 	env.service.RunOnce(ctx)
 	if state := providerState(t, env); state.State != StatePaused || state.ReasonCode != ReasonDailyLimit {
 		t.Fatalf("the cap still applies after a resume: %+v", state)
@@ -246,7 +277,7 @@ func TestWriteBusyIsNotAFailure(t *testing.T) {
 
 	env.service.RunOnce(context.Background())
 	state := providerState(t, env)
-	if state.State != StateIdle || state.ReasonCode != ReasonWriteBusy {
+	if state.State != StateRunning || state.ReasonCode != ReasonWriteBusy {
 		t.Fatalf("a busy gateway is a wait, not a failure: %+v", state)
 	}
 	for _, event := range env.notifier.snapshot() {
@@ -364,8 +395,8 @@ func TestConfirmedProposalRetriesAfterBusy(t *testing.T) {
 	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
 	env.writer.respond = func(WriteRequest, int) (WriteResult, error) { return WriteResult{}, ErrWriteBusy }
 	env.service.RunOnce(context.Background())
-	if state := providerState(t, env); state.State != StateIdle || state.ReasonCode != ReasonWriteBusy {
-		t.Fatalf("the first confirmed attempt must park as write_busy: %+v", state)
+	if state := providerState(t, env); state.State != StateRunning || state.ReasonCode != ReasonWriteBusy {
+		t.Fatalf("the first confirmed attempt must park as write_busy while hosting: %+v", state)
 	}
 	if !env.store.proposals["codex:pro"].Confirmed {
 		t.Fatalf("the confirmed proposal must survive the busy answer")
@@ -390,8 +421,8 @@ func TestWriteBusyErrorIsAWait(t *testing.T) {
 
 	env.service.RunOnce(context.Background())
 	state := providerState(t, env)
-	if state.State != StateIdle || state.ReasonCode != ReasonWriteBusy {
-		t.Fatalf("a busy error must become a wait: %+v", state)
+	if state.State != StateRunning || state.ReasonCode != ReasonWriteBusy {
+		t.Fatalf("a busy error must become a wait while hosting: %+v", state)
 	}
 }
 

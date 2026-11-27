@@ -230,8 +230,8 @@ func TestManagedLoopAdjustsAndNotifies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.State != managed.StateIdle || status.ReasonCode != managed.ReasonAwaitingNextReading {
-		t.Fatalf("first pass = %+v, want idle/awaiting_next_reading", status)
+	if status.State != managed.StateRunning || status.ReasonCode != managed.ReasonAwaitingNextReading {
+		t.Fatalf("first pass = %+v, want running/awaiting_next_reading", status)
 	}
 	if len(f.patchBodies()) != patches {
 		t.Fatal("the first pass wrote on a single reading")
@@ -369,4 +369,170 @@ func TestRevertRefusedWhileManagedUntilPaused(t *testing.T) {
 
 func containsCode(payload []byte, code string) bool {
 	return strings.Contains(string(payload), `"code":"`+code+`"`)
+}
+
+// M13 and F8: the adapter writes the ledger as the loop's own (automatic) source,
+// and keeps the display name the page shows. Both were silently dropped before the
+// review: the ledger said "manual" and every name was the file name.
+func TestManagedWriterKeepsTheSourceAndTheDisplayName(t *testing.T) {
+	f := startManagedEngineFixture(t)
+	ctx := context.Background()
+	f.enable(t)
+
+	// Make the reading want the credential that has an email to move.
+	resetA := lendingContractNowMS + int64(2.2727*float64(lendingContractDayMS))
+	resetB := lendingContractNowMS + int64(3.9*float64(lendingContractDayMS))
+	seedSnapshotAt(t, f.repo, "codex-a", 40, resetA, lendingContractNowMS+60_000)
+	seedSnapshotAt(t, f.repo, "codex-b", 88, resetB, lendingContractNowMS+60_000)
+	f.clock.Advance(2 * time.Minute)
+
+	advice, err := f.handler.LendingAdvice(ctx)
+	if err != nil {
+		t.Fatalf("advice: %v", err)
+	}
+	var target *quota.LendingCard
+	var poolID string
+	for _, pool := range advice.Pools {
+		for index := range pool.Cards {
+			card := &pool.Cards[index]
+			if card.Role != quota.LendingRoleSuggested || card.NeedsChange == nil || !*card.NeedsChange || card.SuggestedPriority == nil {
+				continue
+			}
+			if card.AuthIndex != "codex-a" {
+				continue
+			}
+			target = card
+			poolID = pool.ID
+		}
+	}
+	if target == nil {
+		t.Fatal("the reading no longer asks codex-a to move; the fixture changed")
+	}
+
+	current := *target.Priority
+	writer := f.handler.BuildManagedWriter(f.handler.lending)
+	result, err := writer.ApplyPool(ctx, managed.WriteRequest{
+		PoolID:   poolID,
+		Provider: "codex",
+		Source:   lending.SourceAuto,
+		Reason:   "test",
+		Cards: []managed.WriteCard{{
+			AuthIndex:       "codex-a",
+			Name:            "codex-a.json",
+			CurrentPriority: &current,
+			TargetPriority:  *target.SuggestedPriority,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if len(result.Cards) != 1 || result.Cards[0].Status != managed.CardApplied {
+		t.Fatalf("cards = %+v, want one applied card", result.Cards)
+	}
+	if result.Cards[0].DisplayName != "ops@acme-labs.example" {
+		t.Fatalf("the adapter dropped the display name: %+v", result.Cards[0])
+	}
+	if result.Revert == nil || !result.Revert.Available {
+		t.Fatalf("the adapter dropped the revert pointer: %+v", result.Revert)
+	}
+
+	page, err := f.repo.LendingAdjustments(ctx, repository.LendingAdjustmentQuery{Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range page.Items {
+		if row.BatchID != result.BatchID || row.AuthIndex != "codex-a" {
+			continue
+		}
+		found = true
+		if row.Source != string(lending.SourceAuto) {
+			t.Fatalf("the loop's write was recorded as %q, want auto", row.Source)
+		}
+		if row.DisplayName != "ops@acme-labs.example" {
+			t.Fatalf("the ledger lost the display name: %+v", row)
+		}
+	}
+	if !found {
+		t.Fatalf("no adjustment row for batch %s", result.BatchID)
+	}
+}
+
+// M14: a write window another batch holds is a wait, not an error. The loop turns
+// this answer into write_busy; a plain error would pause the provider instead.
+func TestManagedWriterMapsABusyWindowToBusy(t *testing.T) {
+	f := startManagedEngineFixture(t)
+	ctx := context.Background()
+	f.enable(t)
+	if err := f.handler.providerWrites.acquire(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer f.handler.providerWrites.release()
+
+	current := 0
+	writer := f.handler.BuildManagedWriter(f.handler.lending)
+	result, err := writer.ApplyPool(ctx, managed.WriteRequest{
+		PoolID:   "codex:pro",
+		Provider: "codex",
+		Source:   lending.SourceAuto,
+		Cards: []managed.WriteCard{{
+			AuthIndex:       "codex-b",
+			Name:            "codex-b.json",
+			CurrentPriority: &current,
+			TargetPriority:  -10,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("a busy window must not be an error: %v", err)
+	}
+	if !result.Busy || result.ReasonCode != "write_busy" {
+		t.Fatalf("result = %+v, want busy/write_busy", result)
+	}
+	if patches := f.patchBodies(); len(patches) != 0 {
+		t.Fatalf("a busy window must not reach the gateway: %+v", patches)
+	}
+}
+
+// F1: when a snapshot or cooldown read fails the page hides the lending data, so
+// the loop must not act on that same incomplete read. Before the review the page
+// hid the pool while the loop still produced advice from it.
+func TestLoopStandstillWhenTheAdviceReadIsIncomplete(t *testing.T) {
+	f := startManagedEngineFixture(t)
+	ctx := context.Background()
+	f.enable(t)
+	if _, err := f.service.Join(ctx, "codex", managed.JoinRequest{}); err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	patches := len(f.patchBodies())
+	f.setPriority("codex-b.json", -90)
+
+	// The cooldown read is the one the inspection report broke: the page then
+	// carries no lending block at all.
+	if _, err := f.repo.SQL().ExecContext(ctx, "ALTER TABLE error_events RENAME TO error_events_hidden"); err != nil {
+		t.Fatal(err)
+	}
+	overview, err := f.handler.LendingAdvice(ctx)
+	if err == nil {
+		t.Fatalf("the loop's advice must refuse an incomplete read, got %+v", overview)
+	}
+
+	// Two passes: neither may write, and the state stays where the join left it.
+	before, err := f.service.Status(ctx, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(2 * time.Minute)
+	f.service.RunOnce(ctx)
+	f.clock.Advance(2 * time.Minute)
+	f.service.RunOnce(ctx)
+	if after := len(f.patchBodies()); after != patches {
+		t.Fatalf("the loop wrote %d cards from an incomplete read", after-patches)
+	}
+	status, err := f.service.Status(ctx, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != before.State || status.ReasonCode != before.ReasonCode {
+		t.Fatalf("an incomplete read must leave the state alone: %+v -> %+v", before, status)
+	}
 }

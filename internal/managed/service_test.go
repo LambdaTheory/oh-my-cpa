@@ -52,6 +52,30 @@ func TestJoinWritesThenStartsManagement(t *testing.T) {
 
 // Q-7: usable advice is hosting even when every card already sits at its target.
 // Idle means "no usable advice", not "nothing to change right now".
+// F9: the join response's applies[] carries the same revert pointer as a single
+// batch, so the page can offer "undo the batch just written" without guessing.
+func TestJoinReturnsTheRevertPointer(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		result := successfulWrite(request, 1)
+		result.Revert = &RevertInfo{Available: true, BatchID: result.BatchID, ExpiresAtMS: 1234}
+		return result, nil
+	}
+
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Applies) != 1 || result.Applies[0].Revert == nil {
+		t.Fatalf("the join response must carry the revert pointer: %+v", result.Applies)
+	}
+	revert := result.Applies[0].Revert
+	if !revert.Available || revert.BatchID != "batch-1" || revert.ExpiresAtMS != 1234 {
+		t.Fatalf("unexpected revert pointer: %+v", revert)
+	}
+}
+
 func TestJoinWithoutChangesStillStartsRunning(t *testing.T) {
 	env := newTestEnv(t)
 	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 10)))
@@ -163,7 +187,7 @@ func TestPauseResumeAndExit(t *testing.T) {
 	}
 
 	status, err = env.service.Resume(ctx, "codex")
-	if err != nil || status.State != StateIdle {
+	if err != nil || status.State != StateRunning || status.ReasonCode != ReasonAwaitingNextReading {
 		t.Fatalf("resume: %+v %v", status, err)
 	}
 	if state := providerState(t, env); !state.Rebaseline {
@@ -430,5 +454,26 @@ func TestProviderEligibility(t *testing.T) {
 	})
 	if eligible, _ := ProviderEligibility(transient, "claude"); !eligible {
 		t.Fatal("a stale reading is transient and the provider is still manageable")
+	}
+}
+
+// R10: a deployment that forces lending off also refuses the notification level;
+// forcing it on leaves the level editable.
+func TestForcedOffRefusesTheNotificationLevel(t *testing.T) {
+	env := newTestEnv(t)
+	env.enabled = func(bool) bool { return false }
+	env.source = func(bool) string { return "env_force_off" }
+	env.service = env.build()
+	level := "pause_failure"
+	if _, err := env.service.UpdateSettings(context.Background(), SettingsUpdate{NotificationLevel: &level}); !errors.Is(err, ErrEnvForced) {
+		t.Fatalf("a forced-off deployment must refuse console changes, got %v", err)
+	}
+
+	env.enabled = func(bool) bool { return true }
+	env.source = func(bool) string { return "env_force_on" }
+	env.service = env.build()
+	view, err := env.service.UpdateSettings(context.Background(), SettingsUpdate{NotificationLevel: &level})
+	if err != nil || view.NotificationLevel != level {
+		t.Fatalf("a forced-on deployment keeps the level editable: %+v %v", view, err)
 	}
 }

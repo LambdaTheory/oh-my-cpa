@@ -209,6 +209,10 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 			CardDailyLimit: cfg.Lending.CardDailyLimit,
 			WriteRetry:     cfg.Lending.WriteRetry,
 			LoopInterval:   cfg.Lending.LoopInterval,
+			// The status bar's "next earliest" is a reading away at the soonest:
+			// the quota scheduler's normal cadence is how often a fresh number can
+			// exist at all.
+			ReadingInterval: cfg.Quota.NormalInterval,
 		},
 		Logger: logger,
 	})

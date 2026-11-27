@@ -3,6 +3,7 @@ package managed
 import (
 	"context"
 	"log/slog"
+	"runtime/debug"
 	"time"
 )
 
@@ -46,7 +47,7 @@ func (m *Manager) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return
 		}
-		m.Service.RunOnce(ctx)
+		m.tick(ctx, logger)
 	}
 	run()
 	if !loopAllowed {
@@ -63,4 +64,21 @@ func (m *Manager) Run(ctx context.Context) error {
 			run()
 		}
 	}
+}
+
+// tick runs one pass behind a recover. A panic in the projection or a writer must
+// stop hosting, not the console: the process keeps serving, a provider whose
+// write was in flight is failed and announced, and the next tick still runs.
+func (m *Manager) tick(ctx context.Context, logger *slog.Logger) {
+	defer func() {
+		recovered := recover()
+		if recovered == nil {
+			return
+		}
+		logger.Error("managed lending pass panicked", "panic", recovered, "stack", string(debug.Stack()))
+		if err := m.Service.failInterruptedPass(ctx); err != nil {
+			logger.Error("managed lending could not fail the interrupted provider", "error", err)
+		}
+	}()
+	m.Service.RunOnce(ctx)
 }

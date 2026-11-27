@@ -52,6 +52,22 @@ const (
 	ReasonAdjusted            = "adjusted"
 )
 
+// Batch reasons the write engine reports that the loop must classify. They mirror
+// the engine's contract values; the adapter passes them through unchanged.
+const (
+	ReasonGatewayUnavailable = "gateway_unavailable"
+	ReasonRecordUnavailable  = "record_unavailable"
+	ReasonAdviceUnavailable  = "advice_unavailable"
+)
+
+// The two certain failures of an attempted write: nothing reached CPA, so no card
+// changed. They are error codes, not reason codes, and the console and Feishu word
+// them differently from an uncertain result.
+const (
+	ErrorCodeGatewayUnavailable = "gateway_unavailable"
+	ErrorCodeRecordUnavailable  = "record_unavailable"
+)
+
 // Errors the HTTP layer maps onto the contract's stable codes.
 var (
 	ErrDisabled              = errors.New("lending_disabled")
@@ -79,15 +95,19 @@ type Options struct {
 	WriteRetry int
 	// LoopInterval is the background pass cadence.
 	LoopInterval time.Duration
+	// ReadingInterval is how often a quota reading is expected to refresh. The
+	// status bar's "next earliest" is never sooner than one of these from now.
+	ReadingInterval time.Duration
 }
 
 // DefaultOptions returns the documented defaults.
 func DefaultOptions() Options {
 	return Options{
-		PoolInterval:   time.Hour,
-		CardDailyLimit: 3,
-		WriteRetry:     1,
-		LoopInterval:   30 * time.Second,
+		PoolInterval:    time.Hour,
+		CardDailyLimit:  3,
+		WriteRetry:      1,
+		LoopInterval:    30 * time.Second,
+		ReadingInterval: 30 * time.Minute,
 	}
 }
 
@@ -104,6 +124,9 @@ func (o Options) normalized() Options {
 	}
 	if o.LoopInterval <= 0 {
 		o.LoopInterval = defaults.LoopInterval
+	}
+	if o.ReadingInterval <= 0 {
+		o.ReadingInterval = defaults.ReadingInterval
 	}
 	return o
 }
@@ -271,8 +294,11 @@ const (
 
 // WriteCardResult is one card's outcome from the engine.
 type WriteCardResult struct {
-	AuthIndex      string `json:"auth_index"`
-	Name           string `json:"name"`
+	AuthIndex string `json:"auth_index"`
+	Name      string `json:"name"`
+	// DisplayName is the card's page name. Events and the status bar show it, so a
+	// notification and the console never name the same card differently.
+	DisplayName    string `json:"display_name,omitempty"`
 	Status         string `json:"status"`
 	OldPriority    *int   `json:"old_priority"`
 	TargetPriority int    `json:"target_priority"`
@@ -288,6 +314,8 @@ type WriteResult struct {
 	ReasonCode string            `json:"reason_code"`
 	Busy       bool              `json:"busy"`
 	Cards      []WriteCardResult `json:"cards"`
+	// Revert is where the batch can still be undone, when it can.
+	Revert *RevertInfo `json:"revert,omitempty"`
 }
 
 // WriteCounts is the batch's counts, derived from the cards so the two cannot drift.
@@ -327,6 +355,16 @@ type PoolApply struct {
 	ReasonCode string            `json:"reason_code,omitempty"`
 	Counts     WriteCounts       `json:"counts"`
 	Cards      []WriteCardResult `json:"cards"`
+	// Revert points at the batch just written, when it can still be undone. It is
+	// the same shape the single-pool batch response carries.
+	Revert *RevertInfo `json:"revert,omitempty"`
+}
+
+// RevertInfo is the batch a revert would restore.
+type RevertInfo struct {
+	Available   bool   `json:"available"`
+	BatchID     string `json:"batch_id"`
+	ExpiresAtMS int64  `json:"expires_at_ms"`
 }
 
 // JoinCard is the confirmation sheet's per-card line. The values are advisory: the
@@ -340,10 +378,9 @@ type JoinCard struct {
 	TargetPriority  int    `json:"target_priority"`
 }
 
-// JoinRequest is the join confirmation body.
+// JoinRequest is the join confirmation body: the cards the operator confirmed.
 type JoinRequest struct {
-	ConfigureFirst *bool      `json:"configure_first"`
-	Cards          []JoinCard `json:"cards"`
+	Cards []JoinCard `json:"cards"`
 }
 
 // JoinResult is the join response.

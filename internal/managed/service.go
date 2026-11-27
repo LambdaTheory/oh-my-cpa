@@ -37,6 +37,11 @@ type Service struct {
 	// process-local; after a restart the paused row still suppresses repeats until
 	// the next resume, which is the only window this guard covers.
 	dailyLimitNoticeDay map[string]string
+	// writeFailureRetry marks a provider that already lost one write since the last
+	// success. The second consecutive failure pauses it. The map is process-local:
+	// after a restart the provider simply gets one more attempt, which is the
+	// conservative side of "retry once, then stop".
+	writeFailureRetry map[string]bool
 }
 
 // New builds the service from its dependencies. The application wires the write
@@ -82,6 +87,13 @@ func New(deps Deps) *Service {
 // Configured reports whether the service has a store. A handler without one answers
 // an empty managed state rather than failing.
 func (s *Service) Configured() bool { return s != nil && s.store != nil }
+
+// Writable reports whether the loop can read advice and write through the engine.
+// A handler without a writer still serves reads and control actions and answers
+// "engine unavailable" to a join, which is the same test.
+func (s *Service) Writable() bool {
+	return s != nil && s.writer != nil && s.advice != nil
+}
 
 // Options returns the effective options, for the wiring and tests.
 func (s *Service) Options() Options { return s.options }
@@ -386,7 +398,9 @@ func (s *Service) Resume(ctx context.Context, provider string) (ProviderStatus, 
 		return ProviderStatus{}, ErrDisabled
 	}
 	nowMS := s.nowTime().UnixMilli()
-	state.State = StateIdle
+	// S1: waiting for a reading is hosting. Resume hands the provider back to the
+	// loop, which adopts the current numbers on its next pass.
+	state.State = StateRunning
 	state.ReasonCode = ReasonAwaitingNextReading
 	state.Reason = "Waiting for the next reading"
 	state.ReasonValues = ReasonValues{}
@@ -483,7 +497,11 @@ func (s *Service) pauseAllLocked(ctx context.Context, code, reason string, value
 		return err
 	}
 	for i := range states {
-		if states[i].State == StatePaused && states[i].ReasonCode == code {
+		// S3: turning the switch off stops hosting and waiting, exactly like the
+		// page's emergency stop. A paused or failed provider keeps its own state and
+		// reason: the error's retry and revert pointers are more useful than
+		// "the master switch is off".
+		if !isManagedActive(states[i].State) {
 			continue
 		}
 		if err := s.pauseLocked(ctx, &states[i], code, reason, values, source, poolLabels, nowMS); err != nil {
@@ -505,11 +523,21 @@ func (s *Service) pauseLocked(ctx context.Context, state *ProviderState, code, r
 	state.NextEarliestMS = nil
 	state.Rebaseline = false
 	state.UpdatedAtMS = nowMS
+	s.clearWriteFailureRetry(state.Provider)
 	if err := s.store.SaveManagedProvider(ctx, *state); err != nil {
 		return err
 	}
 	if err := s.store.DeleteManagedProposals(ctx, state.Provider); err != nil {
 		return err
+	}
+	// R4: an automatic pause is the only record that hosting stopped on its own.
+	// Manual actions write their own row under a distinct action name.
+	if isNewTransition && source == lending.SourceAuto {
+		details := map[string]any{"source": string(source), "reason_code": code}
+		if values.ErrorCode != "" {
+			details["error_code"] = values.ErrorCode
+		}
+		s.recordAudit(ctx, "lending.managed.pause", "success", state.Provider, details)
 	}
 	notify := isNewTransition
 	if notify && code == ReasonDailyLimit {
@@ -530,6 +558,49 @@ func (s *Service) pauseLocked(ctx context.Context, state *ProviderState, code, r
 		})
 	}
 	return nil
+}
+
+// failInterruptedPass fails a provider whose write was in flight when a pass
+// panicked. The batch outcome is unknown, so hosting stops and says so instead of
+// writing on top of an unreconciled batch. The panic's deferred unlock has already
+// released the service lock.
+func (s *Service) failInterruptedPass(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	states, err := s.store.ListManagedProviders(ctx)
+	if err != nil {
+		return err
+	}
+	nowMS := s.nowTime().UnixMilli()
+	for i := range states {
+		if states[i].State != stateExecuting {
+			continue
+		}
+		values := ReasonValues{ErrorCode: "internal_error"}
+		if err := s.failLocked(ctx, &states[i], "The managed pass stopped unexpectedly", values, nil, "", 0, nowMS); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// claimWriteFailureRetry returns true the first time a provider's write could not
+// be delivered. The caller holds s.mu.
+func (s *Service) claimWriteFailureRetry(provider string) bool {
+	if s.writeFailureRetry == nil {
+		s.writeFailureRetry = make(map[string]bool)
+	}
+	if s.writeFailureRetry[provider] {
+		return false
+	}
+	s.writeFailureRetry[provider] = true
+	return true
+}
+
+// clearWriteFailureRetry forgets the pending retry once a write succeeded or the
+// provider stopped hosting.
+func (s *Service) clearWriteFailureRetry(provider string) {
+	delete(s.writeFailureRetry, provider)
 }
 
 // claimDailyLimitNotice returns true the first time a provider is announced for
