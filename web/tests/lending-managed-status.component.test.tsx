@@ -210,6 +210,18 @@ describe('the managed status bar', () => {
     expect(container.textContent).not.toContain('没写进去');
   });
 
+  it('names a CPA refusal separately from a read-back mismatch', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'failed',
+      reason_code: 'write_failed',
+      reason_values: { card_name: 'codex-a.json', error_code: 'refused' },
+    })] });
+    const { container } = renderBar(pool({ managed_state: 'failed', managed_reason_code: 'write_failed' }));
+    expect(await screen.findByText('codex-a.json 没写进去，CPA 没有接受')).toBeTruthy();
+    expect(container.textContent).not.toContain('读回来还是旧数字');
+    expect(container.textContent).not.toContain('已自动再试');
+  });
+
   it('says a connector outage changed no card, and a record failure likewise', async () => {
     managedMock.mockResolvedValue({ providers: [status({
       state: 'failed',

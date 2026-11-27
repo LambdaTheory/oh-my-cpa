@@ -197,7 +197,8 @@ test('a reason code is named in words, with reason_values carrying the numbers',
   }
   assert.equal(
     managedReasonText('write_failed', '', { card_name: 'codex-a.json', error_code: 'refused' }, true, t),
-    'quota.lending.managed.reason.write_failed_card(name=codex-a.json)',
+    'quota.lending.managed.reason.write_failed_refused(name=codex-a.json)',
+    'a CPA refusal is not the same sentence as a read-back mismatch',
   );
   assert.equal(
     managedReasonText('write_failed', '', { error_code: 'gateway_unavailable' }, true, t),

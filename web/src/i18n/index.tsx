@@ -3596,6 +3596,7 @@ const DICT: Record<string, [string, string]> = {
   'quota.lending.managed.reason.master_switch_off': ['总开关已关', 'The master switch is off'],
   'quota.lending.managed.reason.write_failed': ['有卡没写进去，读回来还是旧数字', 'A card did not take the new number and still reads the old one'],
   'quota.lending.managed.reason.write_failed_card': ['{name} 没写进去，读回来还是旧数字', '{name} did not take the new number and still reads the old one'],
+  'quota.lending.managed.reason.write_failed_refused': ['{name} 没写进去，CPA 没有接受', '{name} did not take the new number; CPA did not accept it'],
   'quota.lending.managed.reason.write_failed_uncertain': ['{name} 没读到现在的数字，请到卡详情核对；已自动再试 1 次', 'Could not read the current number of {name}; check the credential detail. Retried once automatically'],
   'quota.lending.managed.reason.gateway_unavailable': ['连不上 CPA，没有改动任何卡', 'Could not reach CPA; no card was changed'],
   'quota.lending.managed.reason.record_unavailable': ['记录写不进，没有改动任何卡', 'The record could not be written; no card was changed'],

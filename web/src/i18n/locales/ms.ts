@@ -4360,6 +4360,7 @@ export const MS: Readonly<Record<string, string>> = {
   "quota.lending.managed.reason.write_failed": "Ada kad yang tidak menerima nombor baharu dan masih membaca nombor lama",
   "quota.lending.managed.reason.write_failed_card": "{name} tidak menerima nombor baharu dan masih membaca nombor lama",
   "quota.lending.managed.reason.write_failed_uncertain": "Nombor semasa {name} tidak dapat dibaca; semak butiran kelayakan. Dicuba semula sekali secara automatik",
+  "quota.lending.managed.reason.write_failed_refused": "{name} tidak menerima nombor baharu; CPA tidak menerimanya",
   "quota.lending.managed.reason.gateway_unavailable": "CPA tidak dapat dihubungi; tiada kad diubah",
   "quota.lending.managed.reason.record_unavailable": "Rekod tidak dapat ditulis; tiada kad diubah",
   "quota.lending.managed.reason.needs_review": "Rekod kelompok ini tidak lengkap; semak nombor semasa dalam butiran kelayakan",

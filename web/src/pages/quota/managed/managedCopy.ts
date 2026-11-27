@@ -88,6 +88,13 @@ const NO_WRITE_ERROR_COPY: Record<string, string> = {
   needs_review: 'quota.lending.managed.reason.needs_review',
 };
 
+/**
+ * CPA said no, so nothing was written by it. `readback_mismatch` is the other definite class: the
+ * PATCH was accepted but the number still reads old (Q-28). They must not share a sentence, and
+ * neither carries the automatic retry note that belongs only to an unreadable outcome.
+ */
+const REFUSED_WRITE_ERROR_CODES = new Set(['refused']);
+
 export function managedErrorText(code: string, t: TFunc): string | null {
   const key = MANAGED_ERROR_KEYS[code];
   return key ? t(key) : null;
@@ -152,8 +159,11 @@ export function managedReasonText(
     const noWrite = NO_WRITE_ERROR_COPY[values?.error_code ?? ''];
     if (noWrite) return t(noWrite);
     if (values?.card_name != null) {
-      return UNCERTAIN_WRITE_ERROR_CODES.has(values.error_code ?? '')
-        ? t('quota.lending.managed.reason.write_failed_uncertain', { name: values.card_name })
+      if (UNCERTAIN_WRITE_ERROR_CODES.has(values.error_code ?? '')) {
+        return t('quota.lending.managed.reason.write_failed_uncertain', { name: values.card_name });
+      }
+      return REFUSED_WRITE_ERROR_CODES.has(values.error_code ?? '')
+        ? t('quota.lending.managed.reason.write_failed_refused', { name: values.card_name })
         : t('quota.lending.managed.reason.write_failed_card', { name: values.card_name });
     }
   }
