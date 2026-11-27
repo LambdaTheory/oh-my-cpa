@@ -87,7 +87,7 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
       title={t('quota.lending.managed.join_title', { provider })}
       onCancel={close}
       closable={!isWriting}
-      maskClosable={false}
+      mask={{ closable: false }}
       keyboard={!isWriting}
       destroyOnHidden
       width={isNarrow ? '100%' : 680}

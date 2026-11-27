@@ -26,7 +26,7 @@ export function LendingManagedExitDialog({ open, provider, isExiting, onCancel, 
       title={t('quota.lending.managed.exit_title', { provider })}
       onCancel={onCancel}
       closable={!isExiting}
-      maskClosable={false}
+      mask={{ closable: false }}
       keyboard={!isExiting}
       width={isNarrow ? '100%' : 480}
       footer={(
