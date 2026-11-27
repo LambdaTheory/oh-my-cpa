@@ -297,6 +297,30 @@ details { margin-top: var(--sp-12); } summary { cursor: pointer; font-weight: 60
 .shot img, .img img { cursor: zoom-in; }
 dialog#lb { width: min(1400px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: var(--sp-8); overflow: auto; }
 dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; background: #ffffff; cursor: zoom-out; }
+/* ===== 托管：说明三栏、调节记录、飞书消息示意 ===== */
+.sheet.wide { max-width: 900px; }
+.tri { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-12); }
+.tri > div { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-8) var(--sp-12); background: var(--panel-2); min-width: 0; }
+.tri h4 { margin: 0 0 var(--sp-4); font-size: var(--fs-14); }
+.tri ul { margin: 0; padding-left: 18px; font-size: var(--fs-13); }
+.tri li { margin-bottom: var(--sp-4); }
+.tri .do { border-color: var(--brand); background: var(--brand-soft); } .tri .do h4 { color: var(--brand); }
+.tri .dont { border-color: var(--red); background: var(--red-soft); } .tri .dont h4 { color: var(--red); }
+.tri .can { border-color: var(--blue); background: var(--blue-soft); } .tri .can h4 { color: var(--blue); }
+@container (max-width: 700px) { .tri { grid-template-columns: minmax(0, 1fr); } }
+.lg { display: grid; font-size: var(--fs-13); }
+.lg > div { display: grid; grid-template-columns: 104px 72px minmax(0, 1fr); gap: var(--sp-4) var(--sp-8); padding: var(--sp-8) 0; border-top: 1px solid var(--panel-2); align-items: baseline; }
+.lg .t { color: var(--muted); } .lg .w { font-weight: 600; } .lg .why { grid-column: 3; color: var(--muted); }
+@container (max-width: 520px) { .lg > div { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-8); } .lg .wh, .lg .why { flex: 1 0 100%; } }
+.mk { font-weight: 600; } .mk.ok { color: var(--brand); } .mk.warn { color: var(--orange); }
+.fs { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); overflow: hidden; max-width: 440px; box-shadow: var(--shadow); }
+.fs-h { padding: var(--sp-8) var(--sp-12); background: var(--blue-soft); color: var(--blue); font-weight: 600; font-size: var(--fs-14); }
+.fs.warn .fs-h { background: var(--orange-soft); color: var(--orange); }
+.fs.bad .fs-h { background: var(--red-soft); color: var(--red); }
+.fs-b { padding: var(--sp-8) var(--sp-12); display: grid; gap: var(--sp-4); font-size: var(--fs-14); }
+.fs-b .k { color: var(--muted); font-size: var(--fs-13); }
+.fs-f { padding: var(--sp-8) var(--sp-12); border-top: 1px solid var(--line); display: flex; gap: var(--sp-8); }
+.stack { display: grid; gap: var(--sp-12); }
 /*@@CSS-NEXT@@*/
 @media (max-width: 860px) {
   header.top { position: static; }
@@ -531,6 +555,145 @@ dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; b
     </div>
   </div>
   <div class="eg"><b class="k">两点</b>① 撤回本身也留记录，撤回后可以再点「按推荐配置」。② 7 天只是示意，过了期限记录还在，只是不能一键撤回。</div>
+</section>
+<section class="scr" id="s6" data-k="s6" data-title="6 · 点「加入托管」：先讲清 OMC 会做什么">
+  <div class="scr-h"><span class="no">6</span><h2>点「加入托管」：先用大白话讲清，再确认</h2></div>
+  <p class="lead">加入之前，把「OMC 之后会自动做什么、不会做什么、老板随时能做什么」放在一屏里。</p>
+  <div class="dim"><div class="sheet wide">
+    <div class="sheet-h">把 codex 的凭证交给 OMC 托管？ <span class="pill ghost">包括 codex 下所有的池（现在 1 个：Pro 200）</span></div>
+    <div class="sheet-b">
+      <div class="tri">
+        <div class="do"><h4>OMC 会做</h4><ul><li>隔一阵看一次额度；先后变了，才把优先级调成页面上的推荐数字</li><li>只改优先级这一个数，每次都留记录</li></ul></div>
+        <div class="dont"><h4>OMC 不会做</h4><ul><li>不改权重、调度策略、启停和别的设置</li><li>有人手动改过某张卡，它就暂停，不抢</li><li>读数不全、过期、只剩一张能比时，什么都不动</li></ul></div>
+        <div class="can"><h4>随时能做</h4><ul><li>暂停，或退出托管</li><li>撤回最近一次调节</li><li>看它调过什么</li></ul></div>
+      </div>
+      <div class="wr" style="border-top:1px solid var(--line)"><b>加入时先配好现在要改的</b><span class="mv">卡 B <b>0</b> → <b>−10</b></span></div>
+      <p class="hint">没有要改的卡时，加入后只在先后变了才调。</p>
+    </div>
+    <div class="sheet-f"><span class="mb">取消</span><span class="mb pri">加入托管</span></div>
+  </div></div>
+  <p class="hint" style="margin-top:8px">这是确认单的样子（线框）；「包括 codex 下所有的池」随 D2 的选择变化。</p>
+</section>
+<section class="scr" id="s7" data-k="s7" data-title="7 · 加入后：状态条，一眼看清它在干什么">
+  <div class="scr-h"><span class="no">7</span><h2>加入后：池里多一条状态条，替代两个按钮</h2></div>
+  <p class="lead">一条条回答：它在托管吗？最近一次调了什么？下次最早什么时候？出了问题停在哪、为什么。</p>
+  <div class="grid2">
+    <div class="cell"><div class="mock"><div class="mock-body"><div class="pl">
+      <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="on"></div>
+      <div class="mg ok"><span class="st">托管中</span><span class="meta"><b>最近一次</b> 11/25 11:40　卡 A 0 → −10，卡 B −10 → 0<br><b>下次最早</b> 11/27 16:24 之后（卡 A 回满）</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
+    </div></div></div><div class="cap"><b>正常</b>时间是按 11/23 读数推演的示意</div></div>
+    <div class="cell"><div class="mock"><div class="mock-body"><div class="pl">
+      <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="none" data-b2="on"></div>
+      <div class="mg idle"><span class="st">托管中 · 待命</span><span class="meta">现在没有可用的建议（卡 B 的读数过期了），OMC 什么都不动；读数补上后再看。</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
+    </div></div></div><div class="cap"><b>待命</b>拿不准就不动，不会因为读不到数据乱改</div></div>
+    <div class="cell"><div class="mock"><div class="mock-body"><div class="pl">
+      <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="pause"></div>
+      <div class="mg pause"><span class="st">已暂停</span><span class="meta"><b>原因</b> 卡 B 被手动改成了 5（OMC 上次设的是 0）。OMC 不再动任何一张卡，等点「继续托管」。</span><span class="acts"><span class="mb sm out">继续托管</span><span class="mb sm">退出托管</span></span></div>
+    </div></div></div><div class="cap"><b>已暂停</b>有人手动改了卡（D4 推荐）</div></div>
+    <div class="cell"><div class="mock"><div class="mock-body"><div class="pl">
+      <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="err"></div>
+      <div class="mg err"><span class="st">已暂停 · 出错</span><span class="meta"><b>原因</b> 写入失败：卡 B 没写进去，读回来还是 −10；已自动再试 1 次。</span><span class="acts"><span class="mb sm out">重试</span><span class="mb sm">撤回上次调节</span><span class="mb sm">退出托管</span></span></div>
+    </div></div></div><div class="cap"><b>出错</b>停在出错的那一步，原因写在条里（D5 推荐）</div></div>
+  </div>
+  <div class="eg"><b class="k">注意</b>「下次最早」是最早的可能时间：要等有卡回满、读数更新、再确认一次，才会真的调。退出托管以后，已经设好的数字保持不变，不会被改回去。</div>
+</section>
+<section class="scr" id="s8" data-k="s8" data-title="8 · 「OMC 刚调了什么」在哪看">
+  <div class="scr-h"><span class="no">8</span><h2>OMC 刚调了什么：状态条下能看，飞书也会告诉老板</h2></div>
+  <p class="lead">每一次调节都留一条记录：什么时候、谁调的、哪张卡从几到几、为什么。</p>
+  <div class="grid2">
+    <div class="cell"><div class="mock"><div class="mock-body"><div class="pl">
+      <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="on"></div>
+      <div class="mg ok"><span class="st">托管中</span><span class="meta"><b>最近一次</b> 11/25 11:40</span><span class="acts"><span class="mb sm on" style="border-color:var(--blue);color:var(--blue)">记录</span><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
+      <details class="fold" open><summary>调节记录</summary><div class="wb"><div class="lg">
+        <div><span class="t">11/25 11:40</span><span class="w">自动</span><span class="wh">卡 A 0 → −10；卡 B −10 → 0</span><span class="why">卡 B 回满，先后翻了</span></div>
+        <div><span class="t">11/23 09:05</span><span class="w">手动</span><span class="wh">卡 B 0 → −10</span><span class="why">加入托管，先按推荐配好</span></div>
+      </div><p class="hint" style="margin:8px 0 0">全部记录在「操作审计」里能查，含新旧值。</p></div></details>
+    </div></div></div><div class="cap"><b>页面上</b>状态条里点「记录」展开，最近的在上面（示意）</div></div>
+    <div class="cell stack">
+      <div class="fs"><div class="fs-h">OMC 托管 · codex 已调整</div><div class="fs-b"><span>卡 A　0 → −10</span><span>卡 B　−10 → 0</span><span class="k">原因：卡 B 回满，先后翻了　下次最早 11/27 16:24 之后</span></div><div class="fs-f"><span class="mb sm out">在 OMC 里查看</span></div></div>
+      <div class="fs warn"><div class="fs-h">OMC 托管 · codex 已暂停</div><div class="fs-b"><span>卡 B 被手动改成了 5</span><span class="k">OMC 没有再动任何卡，等确认后继续</span></div><div class="fs-f"><span class="mb sm out">去处理</span></div></div>
+      <div class="cap"><b>飞书</b>示意：每次调了发一条，暂停和出错一定发（D6 推荐）</div>
+    </div>
+  </div>
+</section>
+<section class="scr" id="s9" data-k="s9" data-title="9 · 安全措施：它不会做什么">
+  <div class="scr-h"><span class="no">9</span><h2>它不会做什么：安全措施，一屏看完</h2></div>
+  <p class="lead">动到真实网关的是这个功能本身，所以先把边界和刹车画清楚。</p>
+  <div class="dim" style="background:transparent;border:0;padding:0"><div class="tri">
+    <div class="dont"><h4>不会做</h4><ul>
+      <li>只改<b>优先级这一个数</b>；权重、调度策略、启停和别的设置都不碰</li>
+      <li>不自动路由，不进请求路径：请求怎么走，仍是 CPA 自己决定</li>
+      <li>不超出页面推荐的范围：不比这一组现在最大的数字高，每档只差 10</li>
+      <li>读不到、读数过期、数据不全时，不动</li>
+      <li>有人手动改过的卡，不抢</li></ul></div>
+    <div class="do"><h4>一定会做</h4><ul>
+      <li>写之前存原值，一点撤回</li>
+      <li>写完读回来核对；没写进去就报，不当成功</li>
+      <li>每次调节留记录：时间、谁、哪张卡、旧 → 新、为什么；记录写不进去就不写</li>
+      <li>出错就停：一张失败，后面的不写；托管出错就暂停并通知</li>
+      <li>两次调节之间隔一阵，每张卡每天有上限（D5）</li></ul></div>
+    <div class="can"><h4>紧急停止，两道闸</h4>
+      <div class="mock" style="margin:0 0 8px"><div class="mock-body" style="padding:8px 12px"><div class="pg-h" style="margin:0"><span class="pg-t" style="font-size:var(--fs-16)">额度拆借建议</span><span class="pl-act"><span class="mb warn sm">全部暂停</span></span></div></div></div>
+      <ul><li><b>页头「全部暂停」</b>：有托管时才出现；一点，所有托管立刻暂停，已设的数字不动</li>
+      <li><b>部署设置里的总开关</b>：关掉以后，两个按钮和托管全部停用，页面上打不开</li></ul></div>
+  </div></div>
+  <div class="eg"><b class="k">验证</b>先在假的网关上验证。线上第一次点这两个按钮、第一次加入托管，只有老板本人。</div>
+</section>
+<section class="scr" id="s10" data-k="s10" data-title="10 · 手机宽度（390）">
+  <div class="scr-h"><span class="no">10</span><h2>手机宽度（390）：按钮折到第二行，不横向滚动</h2></div>
+  <div class="phones">
+    <div class="phone"><div class="ph-bar"><span>改前（现版）</span><span>390 宽</span></div>
+      <div class="img" style="border:0;border-radius:0"><img data-src="before/07-live-codex-390.png" width="780" height="812" alt="改前：手机宽度下，每张卡折成几行，「现在 0」下面有「默认」"></div></div>
+    <div class="phone"><div class="ph-bar"><span>改后 · 有要改</span><span>390 宽</span></div>
+      <div class="mock-body">
+        <div class="pg-h"><span class="pg-t">额度拆借建议</span></div>
+        <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="change" data-n="1" data-b1="1" data-b2="join"></div>
+        <p class="say" style="margin-top:8px">把卡 B 设成 −10；卡 A 不用动</p>
+        <div class="pr-s" data-name="卡 A" data-pct="88" data-t="11/27 16:24 回满（4天7小时后）" data-now="0" data-sug="0" data-act="keep"></div>
+        <div class="pr-s" data-name="卡 B" data-pct="40" data-t="11/25 11:26 回满（2天2小时后）" data-now="0" data-sug="−10" data-act="change" data-go="1"></div>
+      </div></div>
+    <div class="phone"><div class="ph-bar"><span>改后 · 托管中</span><span>390 宽</span></div>
+      <div class="mock-body">
+        <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="keep" data-b2="on"></div>
+        <div class="mg ok" style="margin-top:8px"><span class="st">托管中</span><span class="meta"><b>最近一次</b> 11/25 11:40<br><b>下次最早</b> 11/27 16:24 之后</span><span class="acts"><span class="mb sm">暂停</span><span class="mb sm">退出托管</span></span></div>
+        <div class="pr-s" data-name="卡 B" data-pct="100" data-t="12/02 11:26 回满（推算）" data-now="0" data-sug="0" data-act="keep"></div>
+        <div class="pr-s" data-name="卡 A" data-pct="62" data-t="11/27 16:24 回满（2天4小时后）" data-now="−10" data-sug="−10" data-act="keep"></div>
+      </div></div>
+    <div class="phone"><div class="ph-bar"><span>改后 · 确认单</span><span>390 宽</span></div>
+      <div class="dim" style="border:0;border-radius:0"><div class="sheet">
+        <div class="sheet-h">按推荐配置 · codex · Pro 200</div>
+        <div class="sheet-b"><p>写 1 张卡，只改优先级这一个数</p><div class="wr"><b>卡 B</b><span class="mv">现在 <b>0</b> → 设成 <b>−10</b></span></div><p class="hint">写之前自动存一份原值，写完可以一键撤回。</p></div>
+        <div class="sheet-f"><span class="mb">取消</span><span class="mb pri">确认写入</span></div>
+      </div></div></div>
+  </div>
+  <p class="hint" style="margin-top:12px">「改后」是线框示意；「现在 0」是假设。</p>
+</section>
+<section class="scr" id="s11" data-k="s11" data-title="11 · OAuth 页入口与凭证详情：怎么体现「已托管」">
+  <div class="scr-h"><span class="no">11</span><h2>OAuth 页和凭证详情：最多一个轻标记，不加块</h2></div>
+  <p class="lead">OAuth 页只在页头那个小入口后面多一个字；凭证详情里，把删掉的「只提示」标签的位置，换成托管状态。</p>
+  <div class="grid2">
+    <div class="cell">
+      <div class="img"><img data-src="before/08-live-oauth-head.png" width="880" height="74" alt="改前：OAuth 页头统计行末尾的「额度拆借 · 1 张要改」小入口"></div>
+      <div class="cap"><b>改前 = 没托管</b>页头统计行末尾的小入口，现在就是这样，不变</div>
+      <div class="oa"><div class="stat" style="margin:0"><b>共 12 个</b><span>·</span><span>正常 9</span><span>·</span><span>CPA 冷却中 2</span><span>·</span><span>未拉取 1</span><span>·</span><span class="entry">额度拆借 · 都不用改 · <b class="mk ok">托管中</b></span></div></div>
+      <div class="cap"><b>已托管，正常</b>只多「托管中」三个字</div>
+      <div class="oa"><div class="stat" style="margin:0"><b>共 12 个</b><span>·</span><span>正常 9</span><span>·</span><span>CPA 冷却中 2</span><span>·</span><span>未拉取 1</span><span>·</span><span class="entry">额度拆借 · 1 张要改 · <b class="mk warn">托管已暂停</b></span></div></div>
+      <div class="cap"><b>已托管，暂停或出错</b>字变橙色，点进去看原因</div>
+    </div>
+    <div class="cell">
+      <div class="dr"><div class="dr-h"><b>额度拆借建议</b><span class="pill brand push">托管中</span></div><div class="dr-b">
+        <p class="say" style="margin-bottom:8px">卡 A：建议设成 0，不用改</p>
+        <div class="pr-s" data-name="卡 A" data-pct="62" data-t="11/27 16:24 回满（2天4小时后）" data-now="−10" data-sug="−10" data-act="keep"></div>
+        <details class="fold"><summary>看依据</summary></details>
+        <p style="margin:8px 0 0"><span class="go">在额度拆借页查看整组</span></p>
+      </div></div>
+      <div class="cap"><b>凭证详情 · 已托管</b>标题旁是托管状态，不再是「只提示」</div>
+      <div class="dr"><div class="dr-h"><b>额度拆借建议</b><span class="pill warn push">托管已暂停</span></div><div class="dr-b">
+        <p class="say" style="margin:0">卡 B：建议设成 0，不用改</p>
+      </div></div>
+      <div class="cap"><b>凭证详情 · 暂停或出错</b>标签变橙色；没托管的供应商，标题旁什么也没有</div>
+    </div>
+  </div>
 </section>
 <!--@@BODY-NEXT@@-->
   </main>
