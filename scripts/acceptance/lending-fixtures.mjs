@@ -1256,6 +1256,30 @@ export function createCpaLendingFixture(name, { seedMS = Date.now() } = {}) {
     excluded_models: [],
   }));
   const byKey = new Map(fixture.cards.map((item) => [`${prefix}-${item.key}`, item]));
+
+  // Each long window keeps its own reset instant so the fixture can move it: a
+  // clock past that instant refills the window exactly once per period, and a
+  // control can force the refill without waiting for one. The state is per scene
+  // instance, so reseeding starts from the seeded figures again.
+  const windowStates = new Map();
+  const windowState = (key, resetSeconds) => {
+    let state = windowStates.get(key);
+    if (!state) {
+      state = { resetAtMS: resetSeconds == null ? null : seedMS + resetSeconds * 1000, rolled: false };
+      windowStates.set(key, state);
+    }
+    return state;
+  };
+  const rollWindow = (state, periodSeconds, nowMSValue) => {
+    if (state.resetAtMS == null || !(periodSeconds > 0)) return state.rolled;
+    const periodMS = periodSeconds * 1000;
+    while (state.resetAtMS <= nowMSValue) {
+      state.resetAtMS += periodMS;
+      state.rolled = true;
+    }
+    return state.rolled;
+  };
+
   return {
     authFiles,
     // Credentials with no quota route still belong on the roster (the outside-pool
@@ -1264,12 +1288,71 @@ export function createCpaLendingFixture(name, { seedMS = Date.now() } = {}) {
     seedIndexes: fixture.cards
       .filter((item) => item.noQuotaRead !== true)
       .map((item) => `${prefix}-${item.key}`),
-    usage(authIndex) {
+    usage(authIndex, nowMSValue = Date.now()) {
       const item = byKey.get(authIndex);
       if (!item) return undefined;
       if (item.readingFailure === 'reauth') return { failure_status: 401 };
       if (item.readingFailure === 'error') return { failure_status: 500 };
-      return usagePayload(item, seedMS);
+      // A derived window states only a distance, never an instant, so it cannot
+      // be rolled and must not be given one.
+      const state = windowState(`${authIndex}:secondary`, item.accuracy === 'derived' ? null : item.resetSeconds);
+      rollWindow(state, item.periodSeconds ?? WEEK_SECONDS, nowMSValue);
+      return usagePayload(item, state, nowMSValue);
+    },
+    // Claude's own read: two standard windows, the plan coming from the profile
+    // read beside it. Only the weekly window is ranked, so only it rolls.
+    claudeUsage(authIndex, nowMSValue = Date.now()) {
+      const item = byKey.get(authIndex);
+      if (!item || item.provider !== 'claude') return undefined;
+      const state = windowState(`${authIndex}:seven_day`, item.resetSeconds);
+      const rolled = rollWindow(state, WEEK_SECONDS, nowMSValue);
+      return {
+        five_hour: {
+          utilization: 100 - (item.shortRemaining ?? 90),
+          resets_at: new Date(nowMSValue + (item.shortResetSeconds ?? 7200) * 1000).toISOString(),
+        },
+        ...(item.longWindow === false ? {} : {
+          seven_day: {
+            utilization: rolled ? 0 : 100 - (item.remaining ?? 0),
+            ...(state.resetAtMS == null ? {} : { resets_at: new Date(state.resetAtMS).toISOString() }),
+          },
+        }),
+      };
+    },
+    claudeProfile(authIndex) {
+      const item = byKey.get(authIndex);
+      if (!item || item.provider !== 'claude') return undefined;
+      return { account: { has_claude_pro: item.claudePlan !== 'max', has_claude_max: item.claudePlan === 'max' } };
+    },
+    // Antigravity's summary: the weekly bucket is what the advice ranks, and a
+    // scene can leave it out so every card lands under "no long window".
+    antigravityUsage(authIndex, nowMSValue = Date.now()) {
+      const item = byKey.get(authIndex);
+      if (!item || item.provider !== 'antigravity') return undefined;
+      const state = windowState(`${authIndex}:antigravity-week`, item.resetSeconds);
+      const rolled = rollWindow(state, WEEK_SECONDS, nowMSValue);
+      return {
+        groups: [{
+          displayName: 'Gemini Models',
+          buckets: [
+            ...(item.longWindow === false || state.resetAtMS == null ? [] : [{
+              bucketId: 'gemini-week', displayName: 'Weekly Limit', window: 'weekly',
+              remainingFraction: rolled ? 1 : (item.remaining ?? 0) / 100,
+              resetTime: new Date(state.resetAtMS).toISOString(),
+            }]),
+            {
+              bucketId: 'gemini-5h', displayName: 'Five Hour Limit', window: '5h',
+              remainingFraction: (item.shortRemaining ?? 90) / 100,
+              resetTime: new Date(nowMSValue + (item.shortResetSeconds ?? 1800) * 1000).toISOString(),
+            },
+          ],
+        }],
+      };
+    },
+    antigravitySubscription(authIndex) {
+      const item = byKey.get(authIndex);
+      if (!item || item.provider !== 'antigravity') return undefined;
+      return { currentTier: { id: item.antigravityTier ?? 'g1-pro-tier', name: item.antigravityTierName ?? 'Pro' } };
     },
     subscription(authIndex) {
       const item = byKey.get(authIndex);
@@ -1297,7 +1380,7 @@ export function createCpaLendingFixture(name, { seedMS = Date.now() } = {}) {
           : [],
       };
     },
-    commandcode(authIndex) {
+    commandcode(authIndex, nowMSValue = Date.now()) {
       const item = byKey.get(authIndex);
       if (!item || item.type !== 'commandcode') return undefined;
       // The credits document is the read whose failure is fatal to the snapshot, so
@@ -1305,11 +1388,16 @@ export function createCpaLendingFixture(name, { seedMS = Date.now() } = {}) {
       // reauth" for a Command Code credential.
       if (item.readingFailure === 'reauth') return { failure_status: 401 };
       if (item.readingFailure === 'error') return { failure_status: 500 };
-      const window = (spec) => spec == null ? undefined : {
-        used: spec.used,
-        cap: spec.cap,
-        ...(spec.exceeded ? { exceeded: true } : {}),
-        ...(spec.resetSeconds == null ? {} : { resetAt: seedMS + spec.resetSeconds * 1000 }),
+      const window = (spec, id, periodSeconds) => {
+        if (spec == null) return undefined;
+        const state = windowState(`${authIndex}:${id}`, spec.resetSeconds);
+        const rolled = rollWindow(state, periodSeconds, nowMSValue);
+        return {
+          used: rolled ? 0 : spec.used,
+          cap: spec.cap,
+          ...(spec.exceeded ? { exceeded: true } : {}),
+          ...(state.resetAtMS == null ? {} : { resetAt: state.resetAtMS }),
+        };
       };
       return {
         credits: {
@@ -1319,8 +1407,8 @@ export function createCpaLendingFixture(name, { seedMS = Date.now() } = {}) {
           },
           windowLimits: {
             ...(item.limited === undefined ? {} : { limited: item.limited }),
-            ...(item.fiveHour == null ? {} : { fiveHour: window(item.fiveHour) }),
-            ...(item.weekly == null ? {} : { weekly: window(item.weekly) }),
+            ...(item.fiveHour == null ? {} : { fiveHour: window(item.fiveHour, 'fiveHour', 5 * 3600) }),
+            ...(item.weekly == null ? {} : { weekly: window(item.weekly, 'weekly', WEEK_SECONDS) }),
           },
         },
         subscription: item.planId ? {
@@ -1333,16 +1421,30 @@ export function createCpaLendingFixture(name, { seedMS = Date.now() } = {}) {
         } : undefined,
       };
     },
+    // Force the next read to report a just-refilled long window: the reset moves
+    // one period out from now and the usage is cleared.
+    refill(authIndex, nowMSValue = Date.now()) {
+      const item = byKey.get(authIndex);
+      if (!item || item.resetSeconds == null) return undefined;
+      const key = item.provider === 'claude' ? `${authIndex}:seven_day`
+        : item.provider === 'antigravity' ? `${authIndex}:antigravity-week`
+          : item.type === 'commandcode' ? `${authIndex}:weekly`
+            : `${authIndex}:secondary`;
+      const state = windowState(key, item.resetSeconds);
+      state.resetAtMS = nowMSValue;
+      state.rolled = true;
+      return { authIndex, resetAtMS: nowMSValue };
+    },
   };
 }
 
-function usagePayload(item, seedMS) {
+function usagePayload(item, state, nowMSValue) {
   const rateLimit = {};
   if (item.longWindow !== false) {
     rateLimit.secondary_window = {
-      ...(item.remaining === undefined ? {} : { used_percent: 100 - item.remaining }),
+      ...(item.remaining === undefined ? {} : { used_percent: state.rolled ? 0 : 100 - item.remaining }),
       limit_window_seconds: item.periodSeconds ?? WEEK_SECONDS,
-      ...resetFields(item, seedMS),
+      ...resetFields(item, state, nowMSValue),
     };
   }
   // The short window rides beside the long one so the page can prove it is not used
@@ -1361,17 +1463,17 @@ function usagePayload(item, seedMS) {
   };
 }
 
-function resetFields(item, seedMS) {
+function resetFields(item, state, nowMSValue) {
   if (item.resetSeconds == null) return {};
   if (item.accuracy === 'derived') {
     // A derived reset is computed by the reader from "now"; keeping the distance
     // stable is what makes the precision marker reproducible.
     return { reset_after_seconds: Math.max(1, Math.round(item.resetSeconds)) };
   }
-  const resetAtMS = seedMS + item.resetSeconds * 1000;
+  if (state.resetAtMS == null) return {};
   return {
-    reset_at: Math.floor(resetAtMS / 1000),
-    reset_after_seconds: Math.max(1, Math.round((resetAtMS - Date.now()) / 1000)),
+    reset_at: Math.floor(state.resetAtMS / 1000),
+    reset_after_seconds: Math.max(1, Math.round((state.resetAtMS - nowMSValue) / 1000)),
   };
 }
 
@@ -1817,6 +1919,97 @@ const CPA_FIXTURES = {
       { key: 'b', name: 'codex-demo-b.json', remaining: 40, resetSeconds: HERO_B_RESET, priority: 0 },
       { key: 't1', name: 'codex-demo-t1.json', planType: 'team', remaining: 70, resetSeconds: 3.0 * 86_400, priority: 0 },
       { key: 't2', name: 'codex-demo-t2.json', planType: 'team', remaining: 30, resetSeconds: 3.5 * 86_400, priority: 0 },
+    ],
+  },
+
+  // ---------------------------------------------------------------------------
+  // Scenes for the managed-write verification (PRD 5.3 items 11-14). Every name
+  // is invented; none of them is product data.
+  // ---------------------------------------------------------------------------
+
+  // One pool, four seats, three of them a change apart. The first seat keeps the
+  // group's highest current number and each later tier is ten lower, so a batch
+  // write has an order (lowest suggestion first) and can be stopped after any
+  // seat without inventing a different scene.
+  managedBatch: {
+    prefix: 'auth-lend-batch',
+    cards: [
+      { key: 'a', name: 'codex-demo-a.json', label: 'codex-demo-a', remaining: 88, resetSeconds: 5.5 * 86_400, priority: 0 },
+      { key: 'b', name: 'codex-demo-b.json', label: 'codex-demo-b', remaining: 70, resetSeconds: 4.5 * 86_400, priority: 0 },
+      { key: 'c', name: 'codex-demo-c.json', label: 'codex-demo-c', remaining: 55, resetSeconds: 3.5 * 86_400, priority: 0 },
+      { key: 'd', name: 'codex-demo-d.json', label: 'codex-demo-d', remaining: 35, resetSeconds: 2.5 * 86_400, priority: 0 },
+    ],
+  },
+
+  // One pool per provider that can give advice, so "managed per provider" is
+  // testable in one scene: Codex, Claude and Command Code, each with two seats
+  // one change apart.
+  managedProviders: {
+    prefix: 'auth-lend-providers',
+    cards: [
+      { key: 'cx-a', name: 'codex-demo-a.json', label: 'codex-demo-a', remaining: 90, resetSeconds: 5 * 86_400, priority: 0 },
+      { key: 'cx-b', name: 'codex-demo-b.json', label: 'codex-demo-b', remaining: 60, resetSeconds: 4 * 86_400, priority: 0 },
+      {
+        key: 'cl-a', name: 'claude-demo-a.json', label: 'claude-demo-a', type: 'claude', provider: 'claude',
+        models: ['claude-demo-model'], claudePlan: 'pro', remaining: 80, resetSeconds: 6 * 86_400, priority: 0,
+      },
+      {
+        key: 'cl-b', name: 'claude-demo-b.json', label: 'claude-demo-b', type: 'claude', provider: 'claude',
+        models: ['claude-demo-model'], claudePlan: 'pro', remaining: 50, resetSeconds: 4 * 86_400, priority: 0,
+      },
+      {
+        key: 'cc-a', name: 'commandcode-demo-a.json', label: 'commandcode-demo-a', type: 'commandcode', provider: 'commandcode',
+        models: ['commandcode-demo-model'], planId: 'individual-goat', limited: true,
+        weekly: { used: 14, cap: 70, resetSeconds: 5 * 86_400 }, priority: 0,
+      },
+      {
+        key: 'cc-b', name: 'commandcode-demo-b.json', label: 'commandcode-demo-b', type: 'commandcode', provider: 'commandcode',
+        models: ['commandcode-demo-model'], planId: 'individual-goat', limited: true,
+        weekly: { used: 35, cap: 70, resetSeconds: 4 * 86_400 }, priority: 0,
+      },
+    ],
+  },
+
+  // Every seat lacks the long window the advice ranks, so the pool has no board
+  // and both managed buttons stay disabled with "no long window" as the reason.
+  managedNoLongWindow: {
+    prefix: 'auth-lend-antigravity',
+    cards: [
+      {
+        key: 'ag-a', name: 'antigravity-demo-a.json', label: 'antigravity-demo-a', type: 'antigravity', provider: 'antigravity',
+        projectId: 'demo-antigravity-project', models: ['antigravity-demo-model'], longWindow: false,
+        shortRemaining: 80, priority: 0,
+      },
+      {
+        key: 'ag-b', name: 'antigravity-demo-b.json', label: 'antigravity-demo-b', type: 'antigravity', provider: 'antigravity',
+        projectId: 'demo-antigravity-project', models: ['antigravity-demo-model'], longWindow: false,
+        shortRemaining: 60, priority: 0,
+      },
+    ],
+  },
+
+  // A pool with one runtime-only seat: it takes part in the ranking but cannot be
+  // written, which is the "can't change" row the page has to leave alone.
+  managedRuntimeOnly: {
+    prefix: 'auth-lend-runtime',
+    cards: [
+      { key: 'a', name: 'codex-demo-a.json', label: 'codex-demo-a', remaining: 90, resetSeconds: 5.5 * 86_400, priority: 0 },
+      { key: 'b', name: 'codex-demo-b.json', label: 'codex-demo-b', remaining: 70, resetSeconds: 4.5 * 86_400, priority: 0 },
+      {
+        key: 'v', name: 'codex-runtime-demo.json', label: 'codex-runtime-demo', runtimeOnly: true,
+        remaining: 60, resetSeconds: 3.5 * 86_400, priority: 0,
+      },
+    ],
+  },
+
+  // Two seats whose order flips when the later-resetting one refills: the seat
+  // that resets later leads, and after it refills the other one leads. A managed
+  // loop has something to move in both states.
+  managedFlip: {
+    prefix: 'auth-lend-flip',
+    cards: [
+      { key: 'a', name: 'codex-demo-a.json', label: 'codex-demo-a', remaining: 55, resetSeconds: 1.5 * 86_400, priority: 0 },
+      { key: 'b', name: 'codex-demo-b.json', label: 'codex-demo-b', remaining: 60, resetSeconds: 3 * 86_400, priority: 0 },
     ],
   },
 };
