@@ -2548,8 +2548,10 @@ roster, patch one credential's fields) and never imports HTTP or SQL; `internal/
 `*repository.Repository` to the engine's `Store`.
 
 `Apply` first asks `Options.Enabled` whether the feature may write at all; a closed master
-switch returns `ErrLendingDisabled` before the pool guard or the global write gate, so a
-closed switch writes nothing and never waits. It then takes one pool permit and the
+switch returns `ErrLendingDisabled` before request validation, the batch lookup, the pool
+guard or the global write gate, so a closed switch writes nothing and never waits. A nil
+resolver is a closed switch, not an open one: a deployment that forgets to wire the setting
+still ships off, and the HTTP handlers run the same check before decoding a body. It then takes one pool permit and the
 console's single provider-write permit for the whole batch. Inside that window it reads the
 roster once and recomputes the pool and every suggestion with the same
 `quota.ProjectLendingAdvice` the page reads; the request's `target_priority` is only
@@ -2562,10 +2564,25 @@ the expensive card ahead of the one being saved.
 For each card the engine stores the value-level adjustment row and its audit attempt in one
 transaction before the PATCH; if that record cannot be written, the card is not written and
 the batch stops. The PATCH body carries only `name` and `priority`. The engine then re-reads
-the roster and requires the new value; a refused PATCH, a missing card or a stale readback
-stops the batch and leaves later cards `not_attempted`. Cards already written keep their
-value, their snapshot and their baseline entry, and the batch is summarized (success,
-partial, nothing written) with a stable reason code in the same pass.
+the roster and requires the new value. A clear 4xx refusal is "definitely not written"; a
+timeout, a 5xx, a connection lost mid-request or an unavailable readback is "uncertain":
+the snapshot is marked `uncertain`, one readback decides between applied and refused when it
+can, and otherwise the card reports `unknown` - as does a card the readback roster no longer
+lists. An uncertain card counts as a failure and stops the batch; later cards are
+`not_attempted`. Cards already written keep their value, their snapshot and their baseline
+entry, and the batch is summarized (success, partial, nothing written, needs_review) with a
+stable reason code in the same pass. A card whose retry finds the target already in place is
+reported `already_applied` without a second write and gets a `success` settlement row
+("retry read X in place"), so a later fact answers the uncertain attempt instead of a second
+PATCH.
+
+Every outcome record - snapshot state, adjustment result, batch summary - is written with a
+context detached from the request, so a client that disconnects mid-batch cannot leave a
+written card without the snapshot that makes it revertible. When the snapshot still cannot
+be stored after one retry, the batch becomes `needs_review` and a revert still compares the
+live value. `RecoverInterrupted` closes batches a restarted process left `running` as
+`interrupted`, turns their unresolved snapshots into `uncertain`, and fails their attempt
+rows; the managed loop calls it once at startup.
 
 A batch stores each written card's pre-write priority. The revert preview classifies every
 snapshot against the live roster (`restore`, `skipped_changed`, `already_restored`,
@@ -2574,8 +2591,19 @@ restores only cards still at the value this batch wrote, takes the same pool per
 write gate, and updates the "last set" baseline to the restored value. A provider in
 `running` or `idle` managed state is refused before the lock (`ErrManagedActive`) because
 the loop may be writing the same cards; `paused`, `failed` and `not_managed` may revert. A
-revert batch cannot itself be reverted. Batches and snapshots are pruned after the snapshot
-retention, while adjustment rows and the baseline are the long-lived record.
+revert batch cannot itself be reverted. Batches and snapshots have no cleanup loop of their
+own: they follow the `lending_snapshots` rolling policy in `TABLE_LIFECYCLES`, so the shared
+lifecycle pass deletes a batch only when `MAX(created_at_ms, revert_expires_at_ms)` is past
+`OMCPA_LENDING_SNAPSHOT_RETENTION`; a revertible batch therefore always outlives its revert
+window, and a snapshot goes with its batch or on the same horizon. Startup rejects a
+snapshot retention shorter than the revert retention. Adjustment rows and the baseline are
+the long-lived record.
+
+CPA answers 200 before it durably saves, and it discards the persistence error; the readback
+OMC performs reads CPA's in-memory value. A result therefore means "in effect in CPA now",
+never "saved to disk": a failed write-behind is invisible to OMC, and a credential loaded
+from the configuration source or marked runtime-only can return to its old value after CPA
+restarts. The console's copy says 已生效, not 已保存.
 
 The wire shape, error codes and the notification event types (S10 emits, S11 receives) are
 in `docs/delivery/2026-11-27-omc-quota-lending-managed/contract.md`; the event types live in

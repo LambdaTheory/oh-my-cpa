@@ -30,6 +30,12 @@ func (h *Handler) postQuotaLendingApply(writer http.ResponseWriter, request *htt
 	if engine == nil {
 		return
 	}
+	// The master switch is checked before the body is decoded: a closed switch
+	// answers 409 lending_disabled, never a 400 about a malformed request.
+	if err := engine.CheckWriteAllowed(request.Context()); err != nil {
+		h.writeLendingError(writer, err)
+		return
+	}
 	client, ok := h.managementClientOrError(writer, request)
 	if !ok {
 		return
@@ -67,6 +73,10 @@ func (h *Handler) getQuotaLendingRevertPreview(writer http.ResponseWriter, reque
 func (h *Handler) postQuotaLendingRevert(writer http.ResponseWriter, request *http.Request) {
 	engine := h.lendingEngineOrError(writer)
 	if engine == nil {
+		return
+	}
+	if err := engine.CheckWriteAllowed(request.Context()); err != nil {
+		h.writeLendingError(writer, err)
 		return
 	}
 	client, ok := h.managementClientOrError(writer, request)
@@ -128,7 +138,7 @@ func (h *Handler) lendingEngineOrError(writer http.ResponseWriter) *lending.Engi
 // window by the engine, not passed in by the client.
 func (h *Handler) lendingSession(request *http.Request, client *management.Client) lending.Session {
 	return lending.Session{
-		Gateway: client,
+		Gateway: lendingGateway{client: client},
 		// The engine refuses a revert while the managed loop holds the provider
 		// (running or idle), so the console points the operator at "pause" instead
 		// of racing the next pass.
@@ -214,6 +224,8 @@ func (h *Handler) writeLendingError(writer http.ResponseWriter, err error) {
 		writeLendingCode(writer, http.StatusServiceUnavailable, "write_busy", "another management write is in progress")
 	case errors.Is(err, lending.ErrRecordUnavailable):
 		writeLendingCode(writer, http.StatusInternalServerError, "lending_record_failed", "the lending record could not be written")
+	case errors.Is(err, lending.ErrStoreUnavailable):
+		writeLendingCode(writer, http.StatusInternalServerError, "lending_store_error", "the lending tables could not be read or written")
 	default:
 		writeCPAFacadeError(writer, err)
 	}

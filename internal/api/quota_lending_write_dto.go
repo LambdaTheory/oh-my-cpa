@@ -98,6 +98,7 @@ type lendingRevertInfoDTO struct {
 
 type lendingRevertPreviewDTO struct {
 	BatchID         string                        `json:"batch_id"`
+	Source          string                        `json:"source"`
 	PoolID          string                        `json:"pool_id"`
 	Provider        string                        `json:"provider"`
 	ExpiresAtMS     int64                         `json:"expires_at_ms"`
@@ -199,6 +200,7 @@ func projectLendingRevertPreview(preview lending.RevertPreview) lendingRevertPre
 	return lendingRevertPreviewDTO{
 		BatchID:         preview.BatchID,
 		PoolID:          preview.PoolID,
+		Source:          string(preview.Source),
 		Provider:        preview.Provider,
 		ExpiresAtMS:     preview.ExpiresAtMS,
 		Expired:         preview.Expired,

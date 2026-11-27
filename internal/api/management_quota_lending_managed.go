@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/lending"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/managed"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 )
@@ -530,7 +531,9 @@ func (h *Handler) applyPoolRevert(ctx context.Context, pool *lendingPoolDTO, now
 	}
 	restorable := 0
 	for _, snapshot := range snapshots {
-		if !snapshot.Written {
+		// Only a card the engine wrote, or may have written, is a revert candidate;
+		// the rest never had a value to restore.
+		if snapshot.WriteState != lending.SnapshotWritten && snapshot.WriteState != lending.SnapshotUncertain {
 			continue
 		}
 		priority, ok := current[snapshot.AuthIndex]

@@ -246,25 +246,42 @@ card is re-checked against the live roster and the recommendation is recomputed 
 window; the request's `target_priority` is only cross-checked, never written. Ineligible
 cards are skipped, writes go from the cheapest target upwards, the value-level record and
 the audit attempt are stored before the PATCH (which carries only `name` and `priority`),
-and a successful PATCH is read back; a mismatch stops the batch. One refused card leaves the
-rest `not_attempted`, and cards already written stay written. A batch is revertible for
-seven days from the values captured before the write; a card changed since the write is
-never overwritten.
+and a PATCH that answers success is read back. A clear 4xx refusal is recorded as not
+written; a timeout, a 5xx, a connection lost mid-request or an unavailable readback is
+recorded as uncertain: CPA may already hold the new number, so the snapshot stays revertible
+and the revert compares the live value instead of claiming the card was never written. An
+uncertain card counts as a failure and stops the batch, like any other failed card; its
+adjustment and audit rows say `uncertain`, not `failure`. A retry that finds the value already
+in place reports `already_applied`, sends no PATCH, and appends one `success` record whose
+reason says the retry read it. A roster that no longer lists the card during a readback is
+`unknown`, never a refusal. Outcome
+records use a context detached from the request, so a client that disconnects cannot leave a
+written card without its snapshot; if the snapshot still cannot be stored the batch is
+marked `needs_review`. One refused card leaves the rest `not_attempted`, and cards already
+written stay written. A batch is revertible for seven days from the values captured before
+the write; a card changed since the write is never overwritten. A batch left `running` by a
+restart is closed as `interrupted` on startup, and its cards are reverted by comparing the
+live value.
 
 | Variable | Default | Range | Purpose |
 | --- | --- | --- | --- |
-| `OMCPA_LENDING_ENABLED` | unset | `true` / `false` / unset | Deployment-side master switch. Unset follows the web switch; `false` forces it off and makes the web switch read-only (`409 lending_env_forced`); `true` forces it on |
-| `OMCPA_LENDING_POOL_INTERVAL` | `1h` | 1m-24h | Minimum time between two automatic adjustments of one pool |
+| `OMCPA_LENDING_ENABLED` | unset | `true` / `false` / unset | Deployment-side master switch. Unset follows the web switch; `false` forces it off and refuses every write including a revert (`409 lending_disabled`); `true` forces it on |
+| `OMCPA_LENDING_POOL_INTERVAL` | `1h` | 1m-24h | Minimum gap between two automatic adjustments of one pool; any successful write to the pool, manual or automatic, starts the clock |
 | `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | 0-100 (0 = no cap) | Most automatic adjustments of one card per calendar day; the attempt at one more pauses the provider |
 | `OMCPA_LENDING_WRITE_RETRY` | `1` | 0-5 | Extra attempts after a failed write before the provider enters `failed` |
 | `OMCPA_LENDING_LOOP_INTERVAL` | `30s` | 5s-10m | Background pass cadence |
-| `OMCPA_LENDING_REVERT_RETENTION` | `168h` | 1h-720h | How long a batch stays revertible |
-| `OMCPA_LENDING_SNAPSHOT_RETENTION` | `720h` | 24h-8760h | How long batch and snapshot rows survive for inspection after the revert window |
+| `OMCPA_LENDING_REVERT_RETENTION` | `168h` | 1h-720h | How long a written batch stays revertible |
+| `OMCPA_LENDING_SNAPSHOT_RETENTION` | `720h` | 24h-8760h | How long batch headers and snapshots are kept before the hourly rolling lifecycle deletes them; must be at least the revert retention; adjustments are kept |
+| `OMCPA_LENDING_BATCH_TIMEOUT` | `2m` | 30s-10m | Total write phase of one batch. At the limit the card in flight is `unknown`, the rest `not_attempted`, and the batch reports `batch_timeout`; bookkeeping is not bounded by it |
 
 The write path owns `quota_lending_write_batches`, `quota_lending_write_snapshots`,
-`quota_lending_adjustments` and `quota_lending_priority_baseline` (migration 069). Batches
-and snapshots are pruned after the snapshot retention; adjustments and the "last set"
-baseline are the long-lived record. Every actual write also records an attempt and an
+`quota_lending_adjustments` and `quota_lending_priority_baseline` (migration 069; the snapshot
+write states, the extra batch outcomes and the `uncertain` adjustment result come from
+migration 072). Batches and snapshots are registered as a rolling lifecycle policy, so the
+existing hourly maintenance deletes them once `MAX(created_at_ms, revert_expires_at_ms)` is
+past the snapshot retention; nothing prunes them per day and a batch inside its revert window
+is never deleted. A snapshot retention shorter than the revert retention is rejected at
+startup. Adjustments and the "last set" baseline are the long-lived record. Every actual write also records an attempt and an
 outcome in the operation audit.
 
 ### Quota-lending managed hosting

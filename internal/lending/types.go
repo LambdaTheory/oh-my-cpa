@@ -11,6 +11,7 @@ package lending
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -50,19 +51,47 @@ const (
 	BatchSuccess        = "success"
 	BatchPartial        = "partial"
 	BatchNothingWritten = "nothing_written"
+	// BatchInterrupted is a run the process never finished; RecoverInterrupted
+	// closes it on startup so its written cards stay revertible.
+	BatchInterrupted = "interrupted"
+	// BatchNeedsReview means cards were written but their snapshot state could
+	// not be recorded. A revert must still compare the live value.
+	BatchNeedsReview = "needs_review"
 )
 
 // Per-card results. They are stable wire values; the console maps them to its
 // own copy.
 const (
 	CardApplied              = "applied"
+	CardAlreadyApplied       = "already_applied"
 	CardSkippedChanged       = "skipped_changed"
 	CardSkippedAdviceChanged = "skipped_advice_changed"
 	CardSkippedNotEligible   = "skipped_not_eligible"
 	CardRefused              = "refused"
 	CardReadbackMismatch     = "readback_mismatch"
 	CardRecordFailed         = "record_failed"
-	CardNotAttempted         = "not_attempted"
+	// CardSkippedNotWritten is used by a revert's execution for a card this batch
+	// never wrote, matching the preview's own status for the same card.
+	CardSkippedNotWritten = "skipped_not_written"
+	CardUnknown           = "unknown"
+	CardNotAttempted      = "not_attempted"
+)
+
+// AdjustmentInProgress is a read-time projection of an attempt row whose batch
+// is still within its time budget; the stored row stays "attempt".
+const AdjustmentInProgress = "in_progress"
+
+// AdjustmentUncertain is a settled-but-unknown outcome: the write may have
+// landed. It is a record result, not a batch or card status.
+const AdjustmentUncertain = "uncertain"
+
+// Snapshot write states. `uncertain` records that a PATCH timed out (or a
+// readback was unavailable) after the request may already have reached CPA, so
+// a revert compares the live priority instead of assuming nothing was written.
+const (
+	SnapshotPending   = "pending"
+	SnapshotWritten   = "written"
+	SnapshotUncertain = "uncertain"
 )
 
 // Revert preview results.
@@ -71,20 +100,26 @@ const (
 	RevertSkippedChanged    = "skipped_changed"
 	RevertAlreadyRestored   = "already_restored"
 	RevertSkippedMissing    = "skipped_missing"
-	RevertSkippedNotWritten = "skipped_not_written"
+	RevertSkippedNotWritten = CardSkippedNotWritten
 	RevertSkippedExpired    = "skipped_expired"
 )
 
 // Batch-level reasons a nothing-written batch reports.
 const (
-	ReasonAllChanged         = "all_changed"
-	ReasonAdviceChanged      = "advice_changed"
-	ReasonNoneEligible       = "none_eligible"
-	ReasonAdviceUnavailable  = "advice_unavailable"
-	ReasonGatewayUnavailable = "gateway_unavailable"
-	ReasonRefused            = "refused"
-	ReasonReadbackMismatch   = "readback_mismatch"
-	ReasonRecordUnavailable  = "record_unavailable"
+	ReasonAllChanged          = "all_changed"
+	ReasonAdviceChanged       = "advice_changed"
+	ReasonNoneEligible        = "none_eligible"
+	ReasonAdviceUnavailable   = "advice_unavailable"
+	ReasonGatewayUnavailable  = "gateway_unavailable"
+	ReasonRefused             = "refused"
+	ReasonReadbackMismatch    = "readback_mismatch"
+	ReasonRecordUnavailable   = "record_unavailable"
+	ReasonUnknown             = "unknown"
+	ReasonInterrupted         = "interrupted"
+	ReasonSnapshotNotRecorded = "snapshot_not_recorded"
+	// ReasonBatchTimeout means the batch ran out of its total time budget; the
+	// card in flight is unknown and the rest were never attempted.
+	ReasonBatchTimeout = "batch_timeout"
 )
 
 // Per-card error codes.
@@ -94,6 +129,16 @@ const (
 	ErrorRecordUnavailable = "record_unavailable"
 	ErrorIdentityChanged   = "identity_changed"
 	ErrorInterrupted       = "interrupted"
+	ErrorWriteUnknown      = "write_unknown"
+)
+
+// Warnings are stable codes, never raw error text: the original error goes to
+// the process log, and the console decides what to say about each code.
+const (
+	WarningSnapshotNotRecorded = "snapshot_not_recorded"
+	WarningOutcomeNotRecorded  = "outcome_not_recorded"
+	WarningBaselineNotUpdated  = "baseline_not_updated"
+	WarningBatchNotCompleted   = "batch_not_completed"
 )
 
 // Options are the PRD's illustrative numbers. The engine never reads the
@@ -106,11 +151,18 @@ type Options struct {
 	CardDailyLimit    int
 	WriteRetry        int
 	LoopInterval      time.Duration
+	// BatchTimeout bounds the writing phase of one batch, never its bookkeeping.
+	BatchTimeout time.Duration
 
 	// Enabled reports whether lending may write at all right now. S10 implements
-	// it from the settings table (web switch plus OMCPA_LENDING_ENABLED); a nil
-	// func means enabled, so the write path stays usable before S10 lands.
+	// it from the settings table (web switch plus OMCPA_LENDING_ENABLED). A nil
+	// func is a closed switch: forgetting to wire the setting must never open
+	// the write path, and the deployment ships the feature off.
 	Enabled EnabledFunc
+
+	// Logger receives the original error behind a stable warning code. Nil uses
+	// slog.Default.
+	Logger *slog.Logger
 }
 
 const (
@@ -120,6 +172,7 @@ const (
 	DefaultCardDailyLimit    = 3
 	DefaultWriteRetry        = 1
 	DefaultLoopInterval      = 30 * time.Second
+	DefaultBatchTimeout      = 2 * time.Minute
 )
 
 func (o Options) withDefaults() Options {
@@ -141,15 +194,18 @@ func (o Options) withDefaults() Options {
 	if o.LoopInterval <= 0 {
 		o.LoopInterval = DefaultLoopInterval
 	}
+	if o.BatchTimeout <= 0 {
+		o.BatchTimeout = DefaultBatchTimeout
+	}
 	return o
 }
 
-// Gateway is the slice of the CPA client the engine may use. Restricting it here
-// is what keeps the write path from growing a second field: the engine can read
-// the roster and patch priority, and nothing else.
+// Gateway is the slice of the CPA client the engine may use. Restricting it to a
+// typed SetPriority means the write path cannot grow a second field: the wire
+// body is built by the adapter, not by this package.
 type Gateway interface {
 	AuthFiles(context.Context) (management.AuthFilesResponse, error)
-	PatchAuthFileFields(context.Context, string, map[string]any) (map[string]any, error)
+	SetPriority(ctx context.Context, name string, priority int) error
 }
 
 // AdviceFunc returns the current advice from the same pure projection the page
@@ -256,8 +312,10 @@ type RevertPreviewCard struct {
 }
 
 type RevertPreview struct {
-	BatchID         string
-	PoolID          string
+	BatchID string
+	PoolID  string
+	// Source is "manual" or "auto" so the console can label the revert bar.
+	Source          Source
 	Provider        string
 	ExpiresAtMS     int64
 	Expired         bool
@@ -305,7 +363,16 @@ type Snapshot struct {
 	DisplayName string
 	OldPriority *int
 	NewPriority int
-	Written     bool
+	WriteState  string
+}
+
+// MayHaveWritten reports whether a revert must compare the live value for this
+// card. An uncertain PATCH counts because CPA may already hold the new number;
+// an interrupted or needs-review batch counts the same way even when the state
+// row itself could not be updated.
+func (s Snapshot) MayHaveWritten(batch Batch) bool {
+	return s.WriteState != SnapshotPending ||
+		batch.Result == BatchInterrupted || batch.Result == BatchNeedsReview
 }
 
 type Adjustment struct {
@@ -357,8 +424,11 @@ type Store interface {
 	CompleteBatch(context.Context, string, BatchSummary, int64) error
 	Batch(context.Context, string) (Batch, error)
 	Snapshots(context.Context, string) ([]Snapshot, error)
-	MarkSnapshotWritten(context.Context, string, string) error
+	SetSnapshotWriteState(context.Context, string, string, string) error
+	RunningBatches(context.Context) ([]Batch, error)
+	InterruptAdjustments(context.Context, string, int64, string) error
 	BeginAdjustment(context.Context, Adjustment, AuditMeta) (int64, error)
+	RecordSettledAdjustment(context.Context, Adjustment, AuditMeta) error
 	CompleteAdjustment(context.Context, int64, string, string, AuditMeta, int64) error
 	LatestRevertableBatch(context.Context, string, int64) (*Batch, error)
 	Adjustments(context.Context, AdjustmentQuery) (AdjustmentPage, error)
@@ -366,7 +436,6 @@ type Store interface {
 	Baseline(context.Context, string) (Baseline, bool, error)
 	LastAdjustmentAt(context.Context, string) (*int64, error)
 	AdjustmentCounts(context.Context, []string, int64) (map[string]int, error)
-	DeleteBatchesBefore(context.Context, int64) (int64, error)
 }
 
 var (
@@ -378,8 +447,11 @@ var (
 	ErrRevertExpired     = errors.New("lending revert expired")
 	ErrRevertNotAllowed  = errors.New("lending batch cannot be reverted")
 	ErrRecordUnavailable = errors.New("lending record unavailable")
-	ErrLendingDisabled   = errors.New("lending is disabled")
-	ErrManagedActive     = errors.New("lending managed loop is active; pause it before reverting")
+	// ErrStoreUnavailable is the OMC database, not CPA: a failed read or write of
+	// the lending tables must not be reported as a CPA outage.
+	ErrStoreUnavailable = errors.New("lending store unavailable")
+	ErrLendingDisabled  = errors.New("lending is disabled")
+	ErrManagedActive    = errors.New("lending managed loop is active; pause it before reverting")
 )
 
 // PoolBusyError names the batch that already holds the pool.

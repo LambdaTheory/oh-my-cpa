@@ -17,6 +17,7 @@ import (
 )
 
 var ErrNotFound = sql.ErrNoRows
+var ErrInvalidCursor = errors.New("invalid cursor")
 
 type Repository struct {
 	db         *DB

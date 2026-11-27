@@ -37,7 +37,11 @@ func (h *Handler) backgroundGateway(ctx context.Context) (lending.Gateway, error
 	if err != nil {
 		return nil, err
 	}
-	return h.clientForInstance(ctx, instance)
+	client, err := h.clientForInstance(ctx, instance)
+	if err != nil {
+		return nil, err
+	}
+	return lendingGateway{client: client}, nil
 }
 
 func (w managedLendingWriter) ApplyPool(ctx context.Context, request managed.WriteRequest) (managed.WriteResult, error) {

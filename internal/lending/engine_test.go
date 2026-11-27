@@ -3,6 +3,7 @@ package lending
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sort"
 	"sync"
 	"testing"
@@ -25,37 +26,86 @@ type fakeGateway struct {
 	patches     []recordedPatch
 	failPatchAt int
 	keepStale   bool
+	// patchFailure is what a forced patch failure returns. Nil means an explicit
+	// 422 refusal; a deadline models the ambiguous timeout CPA may still apply.
+	patchFailure error
+	// applyOnFailure changes the fake CPA before returning the error, which is
+	// how a timeout that already reached CPA is reproduced.
+	applyOnFailure bool
+	// failAuthAfterPatch makes every readback fail, leaving the write uncertain.
+	failAuthAfterPatch bool
+	// afterPatch runs after the Nth successful patch, so a test can cancel the
+	// caller's context in the middle of a batch.
+	afterPatch func(int)
+	// patchDelay makes each write slow, so a test can spend the batch budget.
+	patchDelay time.Duration
+	// omitAfterPatch hides one credential from every readback once a patch has
+	// landed, reproducing a roster that no longer lists the card.
+	omitAfterPatch string
 }
 
 func (g *fakeGateway) AuthFiles(context.Context) (management.AuthFilesResponse, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	files := append([]management.AuthFile(nil), g.files...)
+	if g.failAuthAfterPatch && len(g.patches) > 0 {
+		return management.AuthFilesResponse{}, errors.New("credential list unavailable")
+	}
+	files := make([]management.AuthFile, 0, len(g.files))
+	for _, file := range g.files {
+		if g.omitAfterPatch != "" && len(g.patches) > 0 && file.AuthIndex == g.omitAfterPatch {
+			continue
+		}
+		files = append(files, file)
+	}
 	return management.AuthFilesResponse{Files: files}, nil
 }
 
-func (g *fakeGateway) PatchAuthFileFields(_ context.Context, name string, fields map[string]any) (map[string]any, error) {
+func (g *fakeGateway) SetPriority(ctx context.Context, name string, priority int) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	copied := make(map[string]any, len(fields))
-	for key, value := range fields {
-		copied[key] = value
-	}
-	g.patches = append(g.patches, recordedPatch{name: name, fields: copied})
-	if g.failPatchAt > 0 && len(g.patches) == g.failPatchAt {
-		return nil, errors.New("CPA refused the write")
-	}
-	if g.keepStale {
-		return map[string]any{}, nil
-	}
-	for index := range g.files {
-		if g.files[index].Name == name {
-			if priority, ok := fields["priority"].(int); ok {
+	g.patches = append(g.patches, recordedPatch{name: name, fields: map[string]any{"priority": priority}})
+	apply := func() {
+		for index := range g.files {
+			if g.files[index].Name == name {
 				g.files[index].Priority = priority
 			}
 		}
 	}
-	return map[string]any{}, nil
+	if g.patchDelay > 0 {
+		timer := time.NewTimer(g.patchDelay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			if g.applyOnFailure {
+				apply()
+			}
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if g.applyOnFailure {
+			apply()
+		}
+		return ctxErr
+	}
+	if g.failPatchAt > 0 && len(g.patches) == g.failPatchAt {
+		if g.applyOnFailure {
+			apply()
+		}
+		if g.patchFailure != nil {
+			return g.patchFailure
+		}
+		return &management.HTTPError{StatusCode: http.StatusUnprocessableEntity}
+	}
+	if g.keepStale {
+		return nil
+	}
+	apply()
+	if g.afterPatch != nil {
+		g.afterPatch(len(g.patches))
+	}
+	return nil
 }
 
 func (g *fakeGateway) patchNames() []string {
@@ -77,6 +127,8 @@ type fakeStore struct {
 	nextAdjustmentID    int64
 	failCreateBatch     bool
 	failBeginAdjustment bool
+	failMarkSnapshot    bool
+	markAttempts        int
 }
 
 func newFakeStore() *fakeStore {
@@ -132,18 +184,50 @@ func (s *fakeStore) Snapshots(_ context.Context, batchID string) ([]Snapshot, er
 	return append([]Snapshot(nil), s.snapshots[batchID]...), nil
 }
 
-func (s *fakeStore) MarkSnapshotWritten(_ context.Context, batchID, authIndex string) error {
+func (s *fakeStore) SetSnapshotWriteState(_ context.Context, batchID, authIndex, state string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.markAttempts++
+	if s.failMarkSnapshot {
+		return errors.New("database is locked")
+	}
 	for index := range s.snapshots[batchID] {
 		if s.snapshots[batchID][index].AuthIndex == authIndex {
-			s.snapshots[batchID][index].Written = true
+			s.snapshots[batchID][index].WriteState = state
 		}
 	}
 	return nil
 }
 
-func (s *fakeStore) BeginAdjustment(_ context.Context, adjustment Adjustment, _ AuditMeta) (int64, error) {
+func (s *fakeStore) RunningBatches(_ context.Context) ([]Batch, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	batches := []Batch{}
+	for _, batch := range s.batches {
+		if batch.Result == BatchRunning {
+			batches = append(batches, batch)
+		}
+	}
+	return batches, nil
+}
+
+func (s *fakeStore) InterruptAdjustments(_ context.Context, batchID string, completedAtMS int64, errorCode string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for index := range s.adjustments {
+		if s.adjustments[index].BatchID == batchID && s.adjustments[index].Result == "attempt" {
+			s.adjustments[index].Result = "failure"
+			s.adjustments[index].ErrorCode = errorCode
+			s.adjustments[index].CompletedAtMS = &completedAtMS
+		}
+	}
+	return nil
+}
+
+func (s *fakeStore) BeginAdjustment(ctx context.Context, adjustment Adjustment, _ AuditMeta) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	if s.failBeginAdjustment {
 		return 0, errors.New("database is unavailable")
 	}
@@ -156,6 +240,17 @@ func (s *fakeStore) BeginAdjustment(_ context.Context, adjustment Adjustment, _ 
 	return adjustment.ID, nil
 }
 
+func (s *fakeStore) RecordSettledAdjustment(_ context.Context, adjustment Adjustment, _ AuditMeta) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextAdjustmentID++
+	adjustment.ID = s.nextAdjustmentID
+	adjustment.Result = "success"
+	completed := adjustment.OccurredAtMS
+	adjustment.CompletedAtMS = &completed
+	s.adjustments = append(s.adjustments, adjustment)
+	return nil
+}
 func (s *fakeStore) CompleteAdjustment(_ context.Context, id int64, result, errorCode string, _ AuditMeta, completedAtMS int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -174,8 +269,16 @@ func (s *fakeStore) LatestRevertableBatch(_ context.Context, poolID string, nowM
 	defer s.mu.Unlock()
 	var latest *Batch
 	for _, batch := range s.batches {
-		if batch.PoolID != poolID || batch.Action != ActionWrite || batch.Source != SourceManual ||
-			batch.AppliedCount == 0 || batch.RevertExpiresAtMS <= nowMS {
+		if batch.PoolID != poolID || batch.Action != ActionWrite || batch.RevertExpiresAtMS <= nowMS {
+			continue
+		}
+		written := false
+		for _, snapshot := range s.snapshots[batch.ID] {
+			if snapshot.WriteState == SnapshotWritten || snapshot.WriteState == SnapshotUncertain {
+				written = true
+			}
+		}
+		if !written {
 			continue
 		}
 		copied := batch
@@ -232,7 +335,8 @@ func (s *fakeStore) AdjustmentCounts(_ context.Context, authIndexes []string, si
 	defer s.mu.Unlock()
 	counts := map[string]int{}
 	for _, adjustment := range s.adjustments {
-		if adjustment.OccurredAtMS >= sinceMS && adjustment.Action == ActionWrite && adjustment.Result == "success" {
+		if adjustment.OccurredAtMS >= sinceMS && adjustment.Action == ActionWrite &&
+			adjustment.Source == SourceAuto && adjustment.Result == "success" {
 			counts[adjustment.AuthIndex]++
 		}
 	}
@@ -243,20 +347,9 @@ func (s *fakeStore) AdjustmentCounts(_ context.Context, authIndexes []string, si
 	return result, nil
 }
 
-func (s *fakeStore) DeleteBatchesBefore(_ context.Context, beforeMS int64) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var removed int64
-	for id, batch := range s.batches {
-		if batch.CreatedAtMS < beforeMS {
-			delete(s.batches, id)
-			delete(s.snapshots, id)
-			removed++
-		}
-	}
-	return removed, nil
+func testOptions() Options {
+	return Options{Enabled: func(context.Context) (bool, string) { return true, "" }}
 }
-
 func testClock() func() time.Time {
 	return func() time.Time { return time.UnixMilli(1_795_224_000_000) }
 }
@@ -310,7 +403,7 @@ func TestApplyWritesAscendingByTargetAndRecords(t *testing.T) {
 		advisedCard("codex-a", "codex-a.json", 0, 10),
 		advisedCard("codex-b", "codex-b.json", 10, 25),
 	)
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 
 	result, err := engine.Apply(context.Background(), testSession(gateway, advice), ApplyRequest{
 		PoolID: testPoolID,
@@ -348,8 +441,8 @@ func TestApplyWritesAscendingByTargetAndRecords(t *testing.T) {
 		t.Fatalf("snapshots = %d, want 2", len(snapshots))
 	}
 	for _, snapshot := range snapshots {
-		if !snapshot.Written {
-			t.Fatalf("snapshot %s was not marked written", snapshot.AuthIndex)
+		if snapshot.WriteState != SnapshotWritten {
+			t.Fatalf("snapshot %s state = %q, want written", snapshot.AuthIndex, snapshot.WriteState)
 		}
 	}
 	if baseline := store.baselines["codex-a"]; baseline.Priority != 10 {
@@ -375,7 +468,7 @@ func TestApplyStopsAfterRefusedCard(t *testing.T) {
 		advisedCard("codex-b", "codex-b.json", 10, 20),
 		advisedCard("codex-c", "codex-c.json", 20, 30),
 	)
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 
 	result, err := engine.Apply(context.Background(), testSession(gateway, advice), ApplyRequest{
 		PoolID: testPoolID,
@@ -419,7 +512,7 @@ func TestApplyReadbackMismatchStops(t *testing.T) {
 		advisedCard("codex-a", "codex-a.json", 0, 10),
 		advisedCard("codex-b", "codex-b.json", 10, 20),
 	)
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 
 	result, err := engine.Apply(context.Background(), testSession(gateway, advice), ApplyRequest{
 		PoolID: testPoolID,
@@ -449,7 +542,7 @@ func TestApplySkipsChangedCurrentPriority(t *testing.T) {
 	store := newFakeStore()
 	gateway := &fakeGateway{files: []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}}}
 	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 
 	result, err := engine.Apply(context.Background(), testSession(gateway, advice), ApplyRequest{
 		PoolID: testPoolID,
@@ -473,7 +566,7 @@ func TestApplySkipsAdviceThatMoved(t *testing.T) {
 	store := newFakeStore()
 	gateway := &fakeGateway{files: []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}}}
 	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 
 	result, err := engine.Apply(context.Background(), testSession(gateway, advice), ApplyRequest{
 		PoolID: testPoolID,
@@ -515,7 +608,7 @@ func TestApplyRecordFailureStopsBeforeWrite(t *testing.T) {
 	store.failBeginAdjustment = true
 	gateway := &fakeGateway{files: []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}}}
 	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 
 	result, err := engine.Apply(context.Background(), testSession(gateway, advice), ApplyRequest{
 		PoolID: testPoolID,
@@ -535,7 +628,7 @@ func TestApplyRecordFailureStopsBeforeWrite(t *testing.T) {
 func TestApplySamePoolBusy(t *testing.T) {
 	store := newFakeStore()
 	gateway := &fakeGateway{files: []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}}}
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 	if err := engine.beginPool(testPoolID, "active-batch"); err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +650,7 @@ func TestApplySamePoolBusy(t *testing.T) {
 func TestApplyPoolGoneFromAdvice(t *testing.T) {
 	store := newFakeStore()
 	gateway := &fakeGateway{files: []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}}}
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 
 	result, err := engine.Apply(context.Background(), testSession(gateway, quotaEmptyAdvice()), ApplyRequest{
 		PoolID: testPoolID,

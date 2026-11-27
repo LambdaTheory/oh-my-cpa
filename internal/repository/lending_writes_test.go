@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -62,19 +63,19 @@ func TestLendingBatchSnapshotAndCompletion(t *testing.T) {
 	if rows[1].OldPriority != nil {
 		t.Fatalf("old priority = %v, want nil for an unset value", rows[1].OldPriority)
 	}
-	if rows[0].Written || rows[1].Written {
-		t.Fatal("snapshots must start unwritten")
+	if rows[0].WriteState != "pending" || rows[1].WriteState != "pending" {
+		t.Fatal("snapshots must start pending")
 	}
 
-	if err := repo.MarkLendingSnapshotWritten(ctx, "batch-1", "codex-a"); err != nil {
-		t.Fatalf("mark written: %v", err)
+	if err := repo.SetLendingSnapshotWriteState(ctx, "batch-1", "codex-a", "uncertain"); err != nil {
+		t.Fatalf("set state: %v", err)
 	}
 	rows, err = repo.LendingSnapshots(ctx, "batch-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !rows[0].Written || rows[1].Written {
-		t.Fatalf("written flags = %v/%v, want only codex-a", rows[0].Written, rows[1].Written)
+	if rows[0].WriteState != "uncertain" || rows[1].WriteState != "pending" {
+		t.Fatalf("write states = %s/%s, want only codex-a uncertain", rows[0].WriteState, rows[1].WriteState)
 	}
 
 	if err := repo.CompleteLendingBatch(ctx, "batch-1", "success", "", 2, 0, 0, 0, 2_000); err != nil {
@@ -97,7 +98,10 @@ func TestLendingAdjustmentsBaselineAndRevertableLookup(t *testing.T) {
 		Source: "manual", Action: "write", Reason: "按推荐配置", Result: "running",
 		RequestedCount: 1, CreatedAtMS: 1_000, RevertExpiresAtMS: 5_000,
 	}
-	if err := repo.CreateLendingBatch(ctx, batch, nil); err != nil {
+	if err := repo.CreateLendingBatch(ctx, batch, []LendingSnapshotRecord{{
+		BatchID: "batch-1", AuthIndex: "codex-a", Name: "codex-a.json",
+		OldPriority: lendingPointer(0), NewPriority: 10, WriteState: "written",
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.CompleteLendingBatch(ctx, "batch-1", "success", "", 1, 0, 0, 0, 1_500); err != nil {
@@ -161,8 +165,8 @@ func TestLendingAdjustmentsBaselineAndRevertableLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if counts["codex-a"] != 1 || counts["codex-b"] != 0 {
-		t.Fatalf("counts = %v, want only the successful write", counts)
+	if counts["codex-a"] != 0 || counts["codex-b"] != 0 {
+		t.Fatalf("counts = %v, manual writes must not spend the daily budget", counts)
 	}
 
 	if err := repo.UpsertLendingBaseline(ctx, LendingBaselineRecord{
@@ -201,7 +205,7 @@ func TestLatestRevertableBatchCountsEverySource(t *testing.T) {
 			CreatedAtMS: 2_000, RevertExpiresAtMS: 10_000},
 	} {
 		if err := repo.CreateLendingBatch(ctx, batch, []LendingSnapshotRecord{{
-			BatchID: batch.ID, AuthIndex: "codex-a", Name: "codex-a.json", NewPriority: 10, Written: true,
+			BatchID: batch.ID, AuthIndex: "codex-a", Name: "codex-a.json", NewPriority: 10, WriteState: "written",
 		}}); err != nil {
 			t.Fatal(err)
 		}
@@ -217,7 +221,7 @@ func TestLatestRevertableBatchCountsEverySource(t *testing.T) {
 		Action: "write", Reason: "x", Result: "success", RequestedCount: 1, AppliedCount: 1,
 		CreatedAtMS: 2_500, RevertExpiresAtMS: 10_000,
 	}, []LendingSnapshotRecord{{
-		BatchID: "batch-manual-2", AuthIndex: "codex-a", Name: "codex-a.json", NewPriority: 20, Written: true,
+		BatchID: "batch-manual-2", AuthIndex: "codex-a", Name: "codex-a.json", NewPriority: 20, WriteState: "written",
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -227,18 +231,28 @@ func TestLatestRevertableBatchCountsEverySource(t *testing.T) {
 	}
 }
 
-func TestLendingPruneKeepsAdjustments(t *testing.T) {
+// Lending batches and their snapshots roll with the hourly lifecycle pass, not
+// with the managed loop. A batch is deleted only after its revert window has
+// closed and the snapshot retention has passed; the adjustment row survives so
+// the value-level record outlives the batch.
+func TestLendingLifecycleKeepsRevertibleBatches(t *testing.T) {
 	repo := openLendingRepository(t)
 	ctx := context.Background()
-	if err := repo.CreateLendingBatch(ctx, LendingBatchRecord{
-		ID: "batch-old", PoolID: "codex:pro", Provider: "codex", PlanType: "pro",
-		Source: "manual", Action: "write", Reason: "x", Result: "success",
-		RequestedCount: 1, AppliedCount: 1, CreatedAtMS: 1_000, RevertExpiresAtMS: 2_000,
-	}, []LendingSnapshotRecord{{
-		BatchID: "batch-old", AuthIndex: "codex-a", Name: "codex-a.json", NewPriority: 10,
-	}}); err != nil {
-		t.Fatal(err)
+	seed := func(id string, expires int64) {
+		t.Helper()
+		if err := repo.CreateLendingBatch(ctx, LendingBatchRecord{
+			ID: id, PoolID: "codex:pro", Provider: "codex", PlanType: "pro",
+			Source: "manual", Action: "write", Reason: "x", Result: "success",
+			RequestedCount: 1, AppliedCount: 1, CreatedAtMS: 1_000, RevertExpiresAtMS: expires,
+		}, []LendingSnapshotRecord{{
+			BatchID: id, AuthIndex: "codex-a", Name: "codex-a.json", NewPriority: 10,
+			WriteState: "written",
+		}}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	seed("batch-old", 2_000)
+	seed("batch-fresh", 5_000)
 	if _, err := repo.BeginLendingAdjustment(ctx, LendingAdjustmentRecord{
 		BatchID: "batch-old", OccurredAtMS: 1_100, Source: "manual", Action: "write",
 		PoolID: "codex:pro", Provider: "codex", AuthIndex: "codex-a", Name: "codex-a.json", NewPriority: 10,
@@ -246,15 +260,146 @@ func TestLendingPruneKeepsAdjustments(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	removed, err := repo.DeleteLendingBatchesBefore(ctx, 2_000)
-	if err != nil || removed != 1 {
-		t.Fatalf("removed = %d err = %v, want one batch", removed, err)
+	cutoffs := map[string]int64{LifecycleLendingSnapshots: 2_000}
+	// The pass that publishes a horizon deletes nothing.
+	if report, err := repo.RunLifecycle(ctx, cutoffs, 50); err != nil || report.Total() != 0 {
+		t.Fatalf("publishing pass = %+v: %v", report, err)
+	}
+	report, err := repo.RunLifecycle(ctx, cutoffs, 50)
+	if err != nil || report.Deleted["quota_lending_write_batches"] != 1 {
+		t.Fatalf("report = %+v err = %v, want the expired batch deleted", report, err)
 	}
 	if snapshots, err := repo.LendingSnapshots(ctx, "batch-old"); err != nil || len(snapshots) != 0 {
-		t.Fatalf("snapshots = %+v err = %v, want pruned", snapshots, err)
+		t.Fatalf("snapshots = %+v err = %v, want the expired batch pruned", snapshots, err)
+	}
+	if snapshots, err := repo.LendingSnapshots(ctx, "batch-fresh"); err != nil || len(snapshots) != 1 {
+		t.Fatalf("snapshots = %+v err = %v, a batch inside its revert window must survive", snapshots, err)
 	}
 	page, err := repo.LendingAdjustments(ctx, LendingAdjustmentQuery{Limit: 10})
 	if err != nil || len(page.Items) != 1 {
 		t.Fatalf("adjustments = %+v err = %v, the long-lived record must survive the prune", page.Items, err)
+	}
+
+	cutoffs = map[string]int64{LifecycleLendingSnapshots: 6_000}
+	if _, err := repo.RunLifecycle(ctx, cutoffs, 50); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := repo.RunLifecycle(ctx, cutoffs, 50); err != nil || report.Deleted["quota_lending_write_batches"] != 1 {
+		t.Fatalf("report = %+v err = %v, want the second batch deleted once its window passed", report, err)
+	}
+	if snapshots, err := repo.LendingSnapshots(ctx, "batch-fresh"); err != nil || len(snapshots) != 0 {
+		t.Fatalf("snapshots = %+v err = %v, want no orphan snapshot", snapshots, err)
+	}
+}
+func TestLatestRevertableExcludesFullyRevertedBatch(t *testing.T) {
+	repo := openLendingRepository(t)
+	ctx := context.Background()
+	if err := repo.CreateLendingBatch(ctx, LendingBatchRecord{
+		ID: "batch-write", PoolID: "codex:pro", Provider: "codex", PlanType: "pro",
+		Source: "manual", Action: "write", Reason: "x", Result: "success",
+		RequestedCount: 1, AppliedCount: 1, CreatedAtMS: 1_000, RevertExpiresAtMS: 9_000,
+	}, []LendingSnapshotRecord{{
+		BatchID: "batch-write", AuthIndex: "codex-a", Name: "codex-a.json",
+		NewPriority: 10, WriteState: "written",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := repo.LatestRevertableLendingBatch(ctx, "codex:pro", 2_000)
+	if err != nil || latest == nil || latest.ID != "batch-write" {
+		t.Fatalf("latest = %+v err = %v, want batch-write", latest, err)
+	}
+
+	if err := repo.CreateLendingBatch(ctx, LendingBatchRecord{
+		ID: "batch-revert", PoolID: "codex:pro", Provider: "codex", PlanType: "pro",
+		Source: "manual", Action: "revert", Reason: "撤回", Result: "success",
+		RevertOfBatchID: "batch-write", RequestedCount: 1, AppliedCount: 1,
+		CreatedAtMS: 2_000, RevertExpiresAtMS: 0,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	latest, err = repo.LatestRevertableLendingBatch(ctx, "codex:pro", 3_000)
+	if err != nil || latest != nil {
+		t.Fatalf("latest = %+v err = %v, a fully reverted batch must not be offered again", latest, err)
+	}
+}
+
+func TestLendingAdjustmentsRejectsMalformedCursor(t *testing.T) {
+	repo := openLendingRepository(t)
+	_, err := repo.LendingAdjustments(context.Background(), LendingAdjustmentQuery{Cursor: "1:x"})
+	if !errors.Is(err, ErrInvalidCursor) {
+		t.Fatalf("err = %v, want ErrInvalidCursor", err)
+	}
+}
+
+// The revert bar points at the newest revertible batch whether a person or the
+// managed loop wrote it, and the row carries the source so the console can
+// label it.
+func TestLatestRevertableIncludesAutomaticBatches(t *testing.T) {
+	repo := openLendingRepository(t)
+	ctx := context.Background()
+	if err := repo.CreateLendingBatch(ctx, LendingBatchRecord{
+		ID: "batch-auto", PoolID: "codex:pro", Provider: "codex", PlanType: "pro",
+		Source: "auto", Action: "write", Reason: "托管调节", Result: "success",
+		RequestedCount: 1, AppliedCount: 1, CreatedAtMS: 1_000, RevertExpiresAtMS: 9_000,
+	}, []LendingSnapshotRecord{{
+		BatchID: "batch-auto", AuthIndex: "codex-a", Name: "codex-a.json",
+		NewPriority: 10, WriteState: "written",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := repo.LatestRevertableLendingBatch(ctx, "codex:pro", 2_000)
+	if err != nil || latest == nil || latest.ID != "batch-auto" || latest.Source != "auto" {
+		t.Fatalf("latest = %+v err = %v, want the automatic batch with its source", latest, err)
+	}
+}
+
+// A batch the process never finished has applied_count == 0, but a snapshot it
+// already marked written is still revertible and must be offered.
+func TestLatestRevertableFindsInterruptedBatchWithWrittenSnapshot(t *testing.T) {
+	repo := openLendingRepository(t)
+	ctx := context.Background()
+	if err := repo.CreateLendingBatch(ctx, LendingBatchRecord{
+		ID: "batch-interrupted", PoolID: "codex:pro", Provider: "codex", PlanType: "pro",
+		Source: "manual", Action: "write", Reason: "x", Result: "interrupted",
+		RequestedCount: 2, AppliedCount: 0, CreatedAtMS: 1_000, RevertExpiresAtMS: 9_000,
+	}, []LendingSnapshotRecord{{
+		BatchID: "batch-interrupted", AuthIndex: "codex-a", Name: "codex-a.json",
+		NewPriority: 10, WriteState: "written",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := repo.LatestRevertableLendingBatch(ctx, "codex:pro", 2_000)
+	if err != nil || latest == nil || latest.ID != "batch-interrupted" {
+		t.Fatalf("latest = %+v err = %v, want the interrupted batch", latest, err)
+	}
+}
+
+// The per-card daily limit is the managed loop's budget: an operator's manual
+// write must not spend it, but a manual write still counts as the pool's last
+// adjustment so the loop does not immediately undo it.
+func TestLendingAdjustmentCountsOnlyAutomaticWrites(t *testing.T) {
+	repo := openLendingRepository(t)
+	ctx := context.Background()
+	for index, source := range []string{"manual", "auto"} {
+		occurred := int64(1_000 + index*500)
+		id, err := repo.BeginLendingAdjustment(ctx, LendingAdjustmentRecord{
+			BatchID: "batch-1", OccurredAtMS: occurred, Source: source, Action: "write",
+			PoolID: "codex:pro", Provider: "codex", AuthIndex: "codex-a", Name: "codex-a.json",
+			NewPriority: 10, Reason: "x",
+		}, LendingAuditMeta{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.CompleteLendingAdjustment(ctx, id, "success", "", LendingAuditMeta{}, occurred+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counts, err := repo.LendingAdjustmentCounts(ctx, []string{"codex-a"}, 0)
+	if err != nil || counts["codex-a"] != 1 {
+		t.Fatalf("counts = %v err = %v, only the automatic write may count", counts, err)
+	}
+	last, err := repo.LastLendingAdjustmentAt(ctx, "codex:pro")
+	if err != nil || last == nil || *last != 1_500 {
+		t.Fatalf("last = %v err = %v, every successful write keeps the pool paced", last, err)
 	}
 }

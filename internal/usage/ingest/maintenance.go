@@ -32,6 +32,9 @@ type Maintenance struct {
 	followUpDelay time.Duration
 	// defaults is the environment's retention, in force until the console saves one.
 	defaults repository.UsageRetention
+	// lendingSnapshotRetention is the lending batch/snapshot horizon. It rides the
+	// same hourly lifecycle pass, so pruning does not depend on the managed loop.
+	lendingSnapshotRetention time.Duration
 	// aggregateBatch caps records folded per transaction.
 	aggregateBatch int
 	// retentionBatches caps delete transactions per pass, so a retention that was
@@ -93,6 +96,12 @@ func NewMaintenance(store *repository.Repository, logger *slog.Logger,
 
 // Defaults is the environment's retention.
 func (m *Maintenance) Defaults() repository.UsageRetention { return m.defaults }
+
+// SetLendingSnapshotRetention wires the lending batch/snapshot horizon into the
+// hourly pass. It is called once at start-up, before the loop runs.
+func (m *Maintenance) SetLendingSnapshotRetention(retention time.Duration) {
+	m.lendingSnapshotRetention = retention
+}
 
 // ApplyRetentionNow asks the running loop for a retention pass, so a changed
 // setting is acted on in seconds instead of at the next hourly pass.
@@ -306,7 +315,11 @@ func (m *Maintenance) purgeOnce(ctx context.Context) bool {
 		m.recordError(fmt.Errorf("read retention: %w", err))
 		return true
 	}
-	report, err := m.store.RunLifecycle(ctx, lifecycleCutoffs(setting.UsageRetention, m.now()), m.retentionBatches)
+	cutoffs := lifecycleCutoffs(setting.UsageRetention, m.now())
+	if m.lendingSnapshotRetention > 0 {
+		cutoffs[repository.LifecycleLendingSnapshots] = m.now().Add(-m.lendingSnapshotRetention).UnixMilli()
+	}
+	report, err := m.store.RunLifecycle(ctx, cutoffs, m.retentionBatches)
 	if err != nil {
 		m.recordError(fmt.Errorf("apply retention: %w", err))
 		return true
