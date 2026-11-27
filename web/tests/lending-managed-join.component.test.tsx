@@ -206,7 +206,7 @@ describe('the join-managed control', () => {
     wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={onClose} />);
     fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
     expect(await screen.findByText('托管没有开启')).toBeTruthy();
-    expect(screen.getByText('写了一半')).toBeTruthy();
+    expect(screen.getByText('写了 1 张，第 2 张没写进去')).toBeTruthy();
     expect(screen.getByText('刚刚有人改过，这次没写')).toBeTruthy();
     expect(screen.getByText('已生效')).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();

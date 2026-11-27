@@ -11,6 +11,10 @@ import { useVisibleNow } from '../../hooks/useVisibleNow';
 import { useT } from '../../i18n';
 import { LendingAdviceView } from './LendingAdviceView';
 import { mergeApplyIntoOverview, mergeRevertIntoOverview } from './apply/lendingWriteModel';
+import { LendingManagedJoinButton } from './managed/LendingManagedJoinButton';
+import { LendingManagedPauseAll } from './managed/LendingManagedPauseAll';
+import { LendingManagedStatusBar } from './managed/LendingManagedStatusBar';
+import { isManagedState, managedStateOf, providerPools } from './managed/managedCopy';
 import type { LendingWriteResponse } from '../../api/lendingWrite';
 import type { LendingOverview, QuotaOverviewResponse } from '../../types/quota';
 import { QUOTA_LENDING_BACK_LABEL_KEY, hasPreviousHistoryEntry } from '../../types/quotaLendingMount';
@@ -44,6 +48,7 @@ export const QuotaLendingPage: React.FC<{ headerExtra?: React.ReactNode }> = ({ 
     [key],
   );
   const lending = quotaQuery.data?.lending;
+  const hasManaged = Boolean(lending?.pools.some((pool) => isManagedState(managedStateOf(pool))));
   const patchLending = (merge: (old: LendingOverview | null | undefined) => LendingOverview | null | undefined) => {
     queryClient.setQueryData<QuotaOverviewResponse>(['management-quota'], (old) => (
       old ? { ...old, lending: merge(old.lending) } : old
@@ -54,7 +59,7 @@ export const QuotaLendingPage: React.FC<{ headerExtra?: React.ReactNode }> = ({ 
     <div className="terminal-page terminal-page-stack">
       <PageHeader
         title={t('quota.lending.title')}
-        actions={(canGoBack || headerExtra) ? (
+        actions={(canGoBack || headerExtra || hasManaged) ? (
           <>
             {canGoBack && (
               <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(-1)}>
@@ -62,6 +67,7 @@ export const QuotaLendingPage: React.FC<{ headerExtra?: React.ReactNode }> = ({ 
               </Button>
             )}
             {headerExtra}
+            <LendingManagedPauseAll lending={lending} />
           </>
         ) : undefined}
       />
@@ -78,6 +84,16 @@ export const QuotaLendingPage: React.FC<{ headerExtra?: React.ReactNode }> = ({ 
           mode="page"
           lending={lending}
           nowMS={visibleNow}
+          poolHeaderActions={lending ? (pool) => (
+            <LendingManagedJoinButton
+              pool={pool}
+              providerPools={providerPools(lending, pool.provider)}
+              lending={lending}
+            />
+          ) : undefined}
+          poolStatusBar={lending ? (pool) => (
+            <LendingManagedStatusBar pool={pool} writeEnabled={lending.write_enabled === true} />
+          ) : undefined}
           onApplied={(response: LendingWriteResponse) => patchLending((old) => mergeApplyIntoOverview(old, response))}
           onReverted={(response: LendingWriteResponse) => patchLending((old) => mergeRevertIntoOverview(old, response))}
         />

@@ -8,10 +8,11 @@ import {
 } from '../../../api/lendingManaged';
 import { useToast } from '../../../components/feedback';
 import { useIsNarrowViewport } from '../../../hooks/useIsNarrowViewport';
-import { useT } from '../../../i18n';
+import { useT, type TFunc } from '../../../i18n';
 import type { LendingPool } from '../../../types/quota';
+import { applyOutcomeKind, type ApplyOutcomeKind } from '../apply/lendingWriteModel';
+import { WriteResultRows } from '../apply/LendingWriteResult';
 import { collectJoinCards, findJoinCardPool, joinRowText, managedErrorText } from './managedCopy';
-import { LendingManagedApplyResult } from './LendingManagedApplyResult';
 import styles from './LendingManaged.module.css';
 
 interface LendingManagedJoinDialogProps {
@@ -19,6 +20,22 @@ interface LendingManagedJoinDialogProps {
   provider: string;
   pools: LendingPool[];
   onClose: () => void;
+}
+
+/**
+ * A pool's outcome in the four categories the manual apply dialog names (AC-33, 6.3), worded with
+ * that dialog's own copy so one write reads the same whichever surface started it.
+ */
+function applyResultTitle(kind: ApplyOutcomeKind, counts: { applied: number }, t: TFunc): string {
+  if (kind === 'success') return t('quota.lending.apply.result.success_title');
+  if (kind === 'partial') {
+    return t('quota.lending.apply.result.partial_title', {
+      written: counts.applied,
+      next: counts.applied + 1,
+    });
+  }
+  if (kind === 'skipped') return t('quota.lending.apply.result.skipped_title');
+  return t('quota.lending.apply.result.failed_title');
 }
 
 /**
@@ -154,11 +171,19 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
             <p className={styles['join-empty']}>{t('quota.lending.managed.apply_nothing')}</p>
           ) : (
             result.applies.map((entry) => {
-              const poolLabel = pools.find((value) => value.id === entry.pool_id)?.plan_label ?? entry.pool_id;
+              const pool = pools.find((value) => value.id === entry.pool_id);
+              const kind = applyOutcomeKind(entry);
               return (
-                <section key={entry.pool_id} data-lending-managed-join-result-pool={entry.pool_id}>
-                  <p className={styles['join-heading']}>{poolLabel}</p>
-                  <LendingManagedApplyResult apply={entry} />
+                <section
+                  key={entry.pool_id}
+                  data-lending-managed-join-result-pool={entry.pool_id}
+                  data-lending-managed-result={kind}
+                >
+                  <p className={styles['join-heading']}>{pool?.plan_label ?? entry.pool_id}</p>
+                  <p className={styles['result-head']} data-lending-managed-result-title={kind}>
+                    {applyResultTitle(kind, entry.counts, t)}
+                  </p>
+                  <WriteResultRows cards={entry.cards} t={t} flow="apply" />
                 </section>
               );
             })

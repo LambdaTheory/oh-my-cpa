@@ -35,7 +35,10 @@ export function writeCardStatusText(
   t: TFunc,
   flow: WriteFlow,
 ): string {
-  const key = (flow === 'revert' ? REVERT_STATUS_KEYS : APPLY_STATUS_KEYS)[card.status];
+  const key: string | undefined = (flow === 'revert' ? REVERT_STATUS_KEYS : APPLY_STATUS_KEYS)[card.status];
+  // A status this console has not learned yet is the backend's own new word. Show the sentence it
+  // sent rather than the literal key, which the dictionary would hand back as "undefined".
+  if (!key) return card.message || t('quota.lending.apply.card.not_attempted');
   if (key === 'quota.lending.revert.card.changed') {
     return t(key, { n: lendingPriorityText(card.old_priority ?? undefined) });
   }

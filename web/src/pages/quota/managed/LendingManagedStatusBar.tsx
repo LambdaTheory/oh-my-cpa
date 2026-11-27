@@ -14,6 +14,7 @@ import { useToast } from '../../../components/feedback';
 import { useT } from '../../../i18n';
 import type { LendingPool } from '../../../types/quota';
 import { formatShortDateTime } from '../quotaFormat';
+import { LendingRevertDialog } from '../apply/LendingRevertDialog';
 import {
   isHaltedState,
   isManagedState,
@@ -31,8 +32,6 @@ interface LendingManagedStatusBarProps {
   pool: LendingPool;
   /** The web master switch: with it off, "Resume" and "Retry" cannot run, but pausing and leaving can. */
   writeEnabled: boolean;
-  /** The revert control the manual-write surface supplies; absent until that surface is mounted. */
-  revertAction?: React.ReactNode;
 }
 
 const STATE_TONES: Record<'running' | 'idle' | 'paused' | 'failed', TagTone> = {
@@ -62,12 +61,13 @@ export function LendingManagedStatusBar(props: LendingManagedStatusBarProps) {
 }
 
 /** The bar itself: four states, the actions each allows, and the records fold. */
-function StatusBarBody({ pool, writeEnabled, revertAction }: LendingManagedStatusBarProps) {
+function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
   const t = useT();
   const toast = useToast();
   const queryClient = useQueryClient();
   const [isRecordsOpen, setIsRecordsOpen] = React.useState(false);
   const [isExitOpen, setIsExitOpen] = React.useState(false);
+  const [revertBatchId, setRevertBatchId] = React.useState<string | null>(null);
   const managedQuery = useQuery({
     queryKey: ['lending-managed'],
     queryFn: fetchLendingManaged,
@@ -188,7 +188,16 @@ function StatusBarBody({ pool, writeEnabled, revertAction }: LendingManagedStatu
             {t('quota.lending.managed.retry')}
           </Button>
         )}
-        {state === 'failed' && revertAction}
+        {state === 'failed' && writeEnabled && pool.revert_available && pool.revert_batch_id && (
+          <Button
+            size="small"
+            disabled={isBusy}
+            onClick={() => setRevertBatchId(pool.revert_batch_id ?? null)}
+            data-lending-managed-action="revert"
+          >
+            {t('quota.lending.managed.revert_last')}
+          </Button>
+        )}
         <Button
           size="small"
           disabled={isBusy}
@@ -206,6 +215,17 @@ function StatusBarBody({ pool, writeEnabled, revertAction }: LendingManagedStatu
         onCancel={() => { if (!isBusy) setIsExitOpen(false); }}
         onConfirm={() => mutation.mutate('exit')}
       />
+      {revertBatchId && (
+        <LendingRevertDialog
+          batchId={revertBatchId}
+          open
+          onClose={() => setRevertBatchId(null)}
+          onReverted={() => {
+            void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
+            void queryClient.invalidateQueries({ queryKey: ['lending-managed'] });
+          }}
+        />
+      )}
     </section>
   );
 }

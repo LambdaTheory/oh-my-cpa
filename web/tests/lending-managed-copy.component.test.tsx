@@ -4,8 +4,8 @@ import { App as AntdApp } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider } from '../src/i18n';
-import { LendingManagedApplyResult } from '../src/pages/quota/managed/LendingManagedApplyResult';
+import { I18nProvider, makeT } from '../src/i18n';
+import { WriteResultRows } from '../src/pages/quota/apply/LendingWriteResult';
 import { LendingManagedJoinDialog } from '../src/pages/quota/managed/LendingManagedJoinDialog';
 import { LendingManagedRecords } from '../src/pages/quota/managed/LendingManagedRecords';
 import { LendingManagedStatusBar } from '../src/pages/quota/managed/LendingManagedStatusBar';
@@ -121,7 +121,7 @@ describe('managed copy with the real catalog', () => {
         message: '后端的新说法',
       }],
     };
-    const { container } = wrap(<LendingManagedApplyResult apply={apply} />);
+    const { container } = wrap(<WriteResultRows cards={apply.cards} t={makeT('zh')} flow="apply" />);
     expect(container.textContent).toContain('后端的新说法');
     expect(container.textContent).not.toContain('{');
   });
