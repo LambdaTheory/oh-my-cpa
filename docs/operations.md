@@ -226,6 +226,47 @@ clears the consumed cycle instant; historical timestamps on completed rows are n
 displayed nor acted on. The loop performs a CPA write, so it never runs in demo mode.
 See ADR 0105.
 
+### Quota lending writes
+
+The quota page can write one number per credential: its routing `priority`. Two buttons use
+the same engine (`internal/lending`): 按推荐配置 writes the page's recommendation once, and
+加入托管 configures a provider before the managed loop takes over (S10). The feature ships
+off: with no deployment override the web switch under OMC settings → 额度拆借 is the only
+way on.
+
+When the master switch is off - the web switch, or an explicit deployment `false` - the
+server refuses every write the feature can start, including a revert, with HTTP 409 and
+`code: lending_disabled`, and refuses it before taking the write lock. Pausing, pause-all,
+leaving management and every read stay available; providers already under management enter
+`paused` with reason `master_switch_off`.
+
+A batch holds the console's one global provider-write permit, so it cannot interleave with
+another whole-list configuration write, and one pool can have only one batch in flight. Each
+card is re-checked against the live roster and the recommendation is recomputed inside that
+window; the request's `target_priority` is only cross-checked, never written. Ineligible
+cards are skipped, writes go from the cheapest target upwards, the value-level record and
+the audit attempt are stored before the PATCH (which carries only `name` and `priority`),
+and a successful PATCH is read back; a mismatch stops the batch. One refused card leaves the
+rest `not_attempted`, and cards already written stay written. A batch is revertible for
+seven days from the values captured before the write; a card changed since the write is
+never overwritten.
+
+| Variable | Default | Range | Purpose |
+| --- | --- | --- | --- |
+| `OMCPA_LENDING_ENABLED` | unset | `true` / `false` / unset | Deployment-side master switch. Unset follows the web switch; `false` forces it off and makes the web switch read-only (`409 lending_env_forced`); `true` forces it on |
+| `OMCPA_LENDING_POOL_INTERVAL` | `1h` | 1m-24h | Minimum time between two automatic adjustments of one pool |
+| `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | 0-100 (0 = no cap) | Most automatic adjustments of one card per calendar day; reaching it pauses the provider |
+| `OMCPA_LENDING_WRITE_RETRY` | `1` | 0-5 | Extra attempts after a failed write before the provider enters `failed` |
+| `OMCPA_LENDING_LOOP_INTERVAL` | `30s` | 5s-10m | Background pass cadence |
+| `OMCPA_LENDING_REVERT_RETENTION` | `168h` | 1h-720h | How long a batch stays revertible |
+| `OMCPA_LENDING_SNAPSHOT_RETENTION` | `720h` | 24h-8760h | How long batch and snapshot rows survive for inspection after the revert window |
+
+The write path owns `quota_lending_write_batches`, `quota_lending_write_snapshots`,
+`quota_lending_adjustments` and `quota_lending_priority_baseline` (migration 069). Batches
+and snapshots are pruned after the snapshot retention; adjustments and the "last set"
+baseline are the long-lived record. Every actual write also records an attempt and an
+outcome in the operation audit.
+
 ### Quota-lending managed hosting
 
 Quota-lending managed hosting keeps a provider's credential priorities at the value the
@@ -243,16 +284,6 @@ remain available: pause one provider, pause all, exit managed hosting, and the r
 background pass pauses every managed provider with reason `master_switch_off` and writes
 nothing. Turning the switch back on does not resume anything: every provider stays
 paused and has to be resumed one by one.
-
-| Variable | Default | Range | Purpose |
-| --- | --- | --- | --- |
-| `OMCPA_LENDING_ENABLED` | unset | `true` / `false` / unset | Deployment-side master switch. Unset follows the web switch; `false` forces it off and makes the web switch read-only (`409 lending_env_forced`); `true` forces it on |
-| `OMCPA_LENDING_POOL_INTERVAL` | `1h` | 1m-24h | Minimum time between two automatic adjustments of one pool |
-| `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | 0-100 (0 = no cap) | Most automatic adjustments of one card per calendar day; reaching it pauses the provider |
-| `OMCPA_LENDING_WRITE_RETRY` | `1` | 0-5 | Extra attempts after a failed write before the provider enters `failed` |
-| `OMCPA_LENDING_LOOP_INTERVAL` | `30s` | 5s-10m | Background pass cadence |
-| `OMCPA_LENDING_REVERT_RETENTION` | `168h` | 1h-720h | How long a batch stays revertible |
-| `OMCPA_LENDING_SNAPSHOT_RETENTION` | `720h` | 24h-8760h | How long batch and snapshot rows survive for inspection after the revert window |
 
 The calendar day for the per-card cap is the deployment's configured time zone. Both
 halves of the master switch are read through one function, so the console's
@@ -274,7 +305,6 @@ runs in demo mode.
 The notification level (`all` or `pause_failure`) is an S11 setting read through
 `managed.Service.NotifyLevel`; it filters Feishu delivery only, never the console's
 adjustment records.
-
 ### Ollama monitoring
 
 The Ollama collector stores several accounts and reads each one's quota from the

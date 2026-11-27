@@ -48,8 +48,7 @@ func TestRepoKeyIdentityMigration068From067PreservesOldRegistration(t *testing.T
 		t.Fatal(err)
 	}
 	if versions := embeddedMigrationVersions(t); ledgerCount != len(versions) || maxVersion != versions[len(versions)-1] {
-		t.Fatalf("post-upgrade ledger count/max = %d/%d, want %d/%d", ledgerCount, maxVersion, len(versions), versions[len(versions)-1])
-	}
+		t.Fatalf("post-upgrade ledger count/max = %d/%d, want %d/%d", ledgerCount, maxVersion, len(versions), versions[len(versions)-1])	}
 	repo := New(db)
 	binding, err := repo.GetActiveRepoKeyBinding(ctx, "default", "legacy-org/existing-repo")
 	if err != nil || binding.ID != "existing" || binding.KeyFingerprint != "synthetic-fp-existing" {

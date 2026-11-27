@@ -19,36 +19,31 @@ const (
 	NotifyLevelPauseFailure NotifyLevel = "pause_failure" // pauses and failures only
 )
 
-// NotifyCard is one credential in an event. Priorities are nil when unset.
+// NotifyCard is one credential in an event. Priorities are nil when unset (shown as 0).
 type NotifyCard struct {
-	Name        string
+	Name        string // the primary display name the page shows
 	OldPriority *int
 	NewPriority *int
 }
 
 // NotifyEvent is one transition or one written batch of a managed provider.
 type NotifyEvent struct {
-	// ID is unique and stable per transition or batch; the receiver dedupes on it.
-	ID           string
-	Kind         NotifyKind
-	Provider     string
-	PoolLabels   []string
-	OccurredAtMS int64
-	Source       Source
-	ReasonCode   string
-	Cards        []NotifyCard
-	// NextEarliestMS is set on adjusted events only.
-	NextEarliestMS *int64
-	// ErrorCode and Retried are set on failed events only.
-	ErrorCode string
-	Retried   int
-	// BatchID is set on adjusted and failed events.
-	BatchID string
+	ID             string // unique and stable per transition or batch; the receiver dedupes on it
+	Kind           NotifyKind
+	Provider       string   // normalized provider, e.g. "codex"
+	PoolLabels     []string // human labels of the pools involved, e.g. "codex · Plus"
+	OccurredAtMS   int64
+	Source         Source       // SourceAuto: the loop did it; SourceManual: an operator click did it
+	ReasonCode     string       // stable code from contract §5.2 (paused, failed); "joined"-style codes for adjusted
+	Cards          []NotifyCard // see the contract's card table
+	NextEarliestMS *int64       // adjusted only
+	ErrorCode      string       // failed only: the stable per-card result code of the final failure
+	Retried        int          // failed only: how many automatic retries were made
+	BatchID        string       // adjusted and failed: the batch involved
 }
 
-// Notifier receives events. Notify must return quickly (enqueue, do not send
-// inline) and must never block or fail the managed loop: the caller logs an error
-// and moves on.
+// Notifier receives events. Notify must return quickly (enqueue, do not send inline) and
+// must never block or fail the managed loop: the caller logs the error and moves on.
 type Notifier interface {
 	Notify(ctx context.Context, event NotifyEvent) error
 }
@@ -56,5 +51,4 @@ type Notifier interface {
 // NopNotifier is the default, so the loop runs without a receiver wired.
 type NopNotifier struct{}
 
-// Notify discards the event.
 func (NopNotifier) Notify(context.Context, NotifyEvent) error { return nil }

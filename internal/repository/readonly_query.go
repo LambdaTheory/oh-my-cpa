@@ -89,7 +89,6 @@ var QUERY_READABLE_TABLES = map[string][]string{
 	"quota_lending_managed_proposals": nil,
 	"quota_lending_daily_counts":      nil,
 	"quota_lending_settings":          nil,
-	"quota_lending_priority_baseline": nil,
 	"release_check_state":             nil,
 	"release_index":                   nil,
 	"resource_overrides":              nil,
@@ -104,11 +103,15 @@ var QUERY_READABLE_TABLES = map[string][]string{
 	"repo_key_recipients":             nil,
 	// `authorization_token_hash` is a one-way fingerprint, so the table carries no
 	// credential an operator query could lift out.
-	"repo_key_applications":    nil,
-	"repo_key_stops":           nil,
-	"repo_key_deliveries":      nil,
-	"usage_facts_local_daily":  nil,
-	"usage_retention_settings": nil,
+	"repo_key_applications":           nil,
+	"repo_key_stops":                  nil,
+	"repo_key_deliveries":             nil,
+	"usage_facts_local_daily":         nil,
+	"usage_retention_settings":        nil,
+	"quota_lending_write_batches":     nil,
+	"quota_lending_write_snapshots":   nil,
+	"quota_lending_adjustments":       nil,
+	"quota_lending_priority_baseline": nil,
 }
 
 // QUERY_HIDDEN_TABLES are never readable, with the reason recorded for the next reviewer.

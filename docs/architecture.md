@@ -143,9 +143,8 @@ cycle even though the `internal/usage` directory appears in both directions.
 | `internal/usage/ingest` | Collector loop, decode processor, usage-fact fold, passive-observation backfill and data-lifecycle maintenance | `repository`, `management`, `security`, `usage` |
 | `internal/quota` | Per-provider quota probes, normalization, balance and warmup evidence, the passive response-header parser, the active-observation projection, and the per-account refresh scheduler with its 429 backoff | `management`, `security`, `usage` |
 | `internal/automation` | Account-level auto-management: the pure weekly-exhaustion decision, the persisted plan and retry schedule, and the background pass that disables and enables a credential through the shared operations write path | `repository`, `security` |
-| `internal/lending` | Cross-credential priority writes: one pool's batch, its pre-write snapshot and value-level ledger, the revert path, the shared write gate, and the notification event shape | `cpa/management`, `quota` |
-| `internal/managed` | Quota-lending managed hosting: the per-provider state machine, the background pass (second-reading confirmation, pool interval, per-card daily cap, manual-change detection, retry and failure), joins, pause/resume/exit, and the settings behind the master switch | `lending`, `quota` |
-| `internal/ollama` | Ollama quota monitoring: the documented balance-API client, the fixed-settings-page cookie fallback, the credential decrypt seam, the persisted safe snapshot and the collection loop | `quota` |
+| `internal/lending` | The quota-lending write path: one batch per pool, the pre-write recheck, the record-before-write rule, readback, snapshots, revert, the "last set" baseline, and the notification event types S10 emits and S11 receives | `quota`, `cpa/management` |
+| `internal/managed` | Quota-lending managed hosting: the per-provider state machine, the background pass (second-reading confirmation, pool interval, per-card daily cap, manual-change detection, retry and failure), joins, pause/resume/exit, and the settings behind the master switch | `lending`, `quota` || `internal/ollama` | Ollama quota monitoring: the documented balance-API client, the fixed-settings-page cookie fallback, the credential decrypt seam, the persisted safe snapshot and the collection loop | `quota` |
 | `internal/feishu` | The Feishu notification bot: the read-only report DTO, denoise policy, card renderer, sender/source seams, dedup store, module lifecycle (long connection plus classification loop), and `prediction_digest.go` scheduled quota prediction job | — |
 | `internal/release` | Published-version observation: version comparison, the release feed client, the stored index, and the project's star count for the header link | `repository` |
 | `internal/updater` | The updater role of the binary (`oh-my-cpa updater serve\|install\|healthcheck`, ADR 0099): a Docker Engine API client over the unix socket, container replacement with rollback, signed-manifest verification, the two-request control service, the one-command installer, and the client the console uses to reach it | `release` |
@@ -2516,7 +2515,9 @@ are never marshalled directly. The console projects that same object with
 `web/src/pages/quota/lendingAdvice.ts`, re-reading only the clock-dependent figures against
 the page clock. The complete advice is rendered on `/quota-lending`; the OAuth header only
 summarises pool states in a link, and the credential drawer reads the same projection for
-that card. The advice itself is read-only: a read never writes anything back. Applying it is a
+that card. The projection itself writes nothing. The only route that can store a suggestion is the
+write path below, which recomputes the advice inside the write window rather than trusting
+the number the page sent. Applying it is a
 separate, explicit action through `internal/lending`, and only for a credential's
 priority - one integer. CPA routing weights, the schedule and every other setting stay
 outside this projection (ADR 0122).
@@ -2529,7 +2530,49 @@ confirmation and last-set baseline in SQLite, pauses the whole provider when a c
 longer holds the value OMC set, and stops on a repeated write failure. Both the web
 switch and `OMCPA_LENDING_ENABLED` are halves of one master switch; while it is off
 nothing is written, including a revert (ADR 0122).
+### Quota-lending write path
 
+`internal/lending` owns the one path that stores a recommendation. The console routes
+(`POST /management/quota/lending/apply`, the revert preview and execute routes, and the
+adjustment log) and a later managed loop call the same `Engine`, so the batch guard, the
+pre-write recheck, the readback and the record-before-write rule cannot drift between an
+operator click and the loop. The engine sees CPA through a two-method `Gateway` (read the
+roster, patch one credential's fields) and never imports HTTP or SQL; `internal/api` adapts
+`*repository.Repository` to the engine's `Store`.
+
+`Apply` first asks `Options.Enabled` whether the feature may write at all; a closed master
+switch returns `ErrLendingDisabled` before the pool guard or the global write gate, so a
+closed switch writes nothing and never waits. It then takes one pool permit and the
+console's single provider-write permit for the whole batch. Inside that window it reads the
+roster once and recomputes the pool and every suggestion with the same
+`quota.ProjectLendingAdvice` the page reads; the request's `target_priority` is only
+compared with that result. A card is skipped when the pool or card is gone, the suggestion
+moved, the card no longer needs or cannot take a change, or its live priority differs from
+the confirmation sheet. The remaining cards are written from the cheapest target upwards,
+so stopping anywhere leaves the pool at worst with two cards sharing a priority, never with
+the expensive card ahead of the one being saved.
+
+For each card the engine stores the value-level adjustment row and its audit attempt in one
+transaction before the PATCH; if that record cannot be written, the card is not written and
+the batch stops. The PATCH body carries only `name` and `priority`. The engine then re-reads
+the roster and requires the new value; a refused PATCH, a missing card or a stale readback
+stops the batch and leaves later cards `not_attempted`. Cards already written keep their
+value, their snapshot and their baseline entry, and the batch is summarized (success,
+partial, nothing written) with a stable reason code in the same pass.
+
+A batch stores each written card's pre-write priority. The revert preview classifies every
+snapshot against the live roster (`restore`, `skipped_changed`, `already_restored`,
+`skipped_missing`, `skipped_not_written`, `skipped_expired`) without writing; execute
+restores only cards still at the value this batch wrote, takes the same pool permit and
+write gate, and updates the "last set" baseline to the restored value. A provider in
+`running` or `idle` managed state is refused before the lock (`ErrManagedActive`) because
+the loop may be writing the same cards; `paused`, `failed` and `not_managed` may revert. A
+revert batch cannot itself be reverted. Batches and snapshots are pruned after the snapshot
+retention, while adjustment rows and the baseline are the long-lived record.
+
+The wire shape, error codes and the notification event types (S10 emits, S11 receives) are
+in `docs/delivery/2026-11-27-omc-quota-lending-managed/contract.md`; the event types live in
+`internal/lending/notify.go` so `internal/feishu` can depend on them without a cycle.
 ### Account-level auto-management
 
 `internal/automation` reads the account-level weekly window out of the observation

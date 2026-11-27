@@ -421,13 +421,6 @@ func (r *Repository) IncrementCardDailyCount(ctx context.Context, authIndex, day
 	return count, nil
 }
 
-func nullableInt64(value *int64) any {
-	if value == nil {
-		return nil
-	}
-	return *value
-}
-
 func uniqueStrings(values []string) []string {
 	seen := make(map[string]bool, len(values))
 	out := make([]string, 0, len(values))

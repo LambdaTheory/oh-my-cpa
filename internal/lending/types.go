@@ -106,6 +106,11 @@ type Options struct {
 	CardDailyLimit    int
 	WriteRetry        int
 	LoopInterval      time.Duration
+
+	// Enabled reports whether lending may write at all right now. S10 implements
+	// it from the settings table (web switch plus OMCPA_LENDING_ENABLED); a nil
+	// func means enabled, so the write path stays usable before S10 lands.
+	Enabled EnabledFunc
 }
 
 const (
@@ -151,6 +156,12 @@ type Gateway interface {
 // reads. The engine calls it inside the write window, so the number it writes is
 // server-computed rather than the client's.
 type AdviceFunc func(context.Context) (quota.LendingResult, error)
+
+// EnabledFunc reports whether the feature may write at all right now, and the
+// stable reason code when it may not. The engine checks it before taking the
+// write lock, so a closed switch costs no lock and writes nothing.
+// S10 supplies it from the settings table (web switch plus OMCPA_LENDING_ENABLED).
+type EnabledFunc func(context.Context) (bool, string)
 
 // AuditMeta carries the HTTP-only parts of an audit row. A background caller
 // leaves them empty; the record still gets its time, action and values.
@@ -346,7 +357,7 @@ type Store interface {
 	CompleteBatch(context.Context, string, BatchSummary, int64) error
 	Batch(context.Context, string) (Batch, error)
 	Snapshots(context.Context, string) ([]Snapshot, error)
-	MarkSnapshotWritten(context.Context, string, string, int64) error
+	MarkSnapshotWritten(context.Context, string, string) error
 	BeginAdjustment(context.Context, Adjustment, AuditMeta) (int64, error)
 	CompleteAdjustment(context.Context, int64, string, string, AuditMeta, int64) error
 	LatestRevertableBatch(context.Context, string, int64) (*Batch, error)
@@ -367,6 +378,7 @@ var (
 	ErrRevertExpired     = errors.New("lending revert expired")
 	ErrRevertNotAllowed  = errors.New("lending batch cannot be reverted")
 	ErrRecordUnavailable = errors.New("lending record unavailable")
+	ErrLendingDisabled   = errors.New("lending is disabled")
 	ErrManagedActive     = errors.New("lending managed loop is active; pause it before reverting")
 )
 
@@ -378,3 +390,15 @@ type PoolBusyError struct {
 
 func (e *PoolBusyError) Error() string { return "lending batch already running for pool " + e.PoolID }
 func (e *PoolBusyError) Unwrap() error { return ErrPoolBusy }
+
+// ManagedActiveError names the provider and state that blocked a revert, so the
+// console can point at the loop to pause.
+type ManagedActiveError struct {
+	Provider string
+	State    ManagedState
+}
+
+func (e *ManagedActiveError) Error() string {
+	return "lending managed loop is active for " + e.Provider
+}
+func (e *ManagedActiveError) Unwrap() error { return ErrManagedActive }

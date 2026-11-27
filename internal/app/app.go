@@ -183,6 +183,9 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 	// background pass, so the per-account lock and the intent version agree.
 	automationService := handler.BuildAutomationService()
 	handler.SetAutomation(automationService)
+	// Quota-lending writes share the console's global provider-write gate, so a
+	// batch cannot interleave with another whole-list configuration write.
+	handler.SetLendingEngine(handler.BuildLendingEngine())
 
 	// Quota-lending managed hosting shares one service between the HTTP routes and
 	// the background pass, so a pause and a pass cannot interleave. The advice comes

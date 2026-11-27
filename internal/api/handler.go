@@ -30,6 +30,7 @@ import (
 	appcrypto "github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/fontasset"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/lending"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/managed"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/ollama"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
@@ -119,6 +120,10 @@ type Handler struct {
 	// enable at the recorded reset). Nil until SetAutomation; nil-safe reads answer
 	// an empty roster.
 	automation *automation.Service
+	// lending is the quota-lending write engine the console routes use. It owns
+	// the batch guard and the write window; nil until SetLendingEngine, which is
+	// how a handler built without it answers 503 rather than writing.
+	lending *lending.Engine
 	// ollama is the shared Ollama collection service. The background pass, the
 	// console's manual refresh and the create/update triggers all go through one
 	// instance so the per-account lock, the concurrency cap and the persisted
@@ -149,6 +154,13 @@ func (h *Handler) SetAutomation(service *automation.Service) {
 // starting a second collector.
 func (h *Handler) SetOllamaService(service *ollama.Collector) {
 	h.ollama = service
+}
+
+// SetLendingEngine installs the quota-lending write engine. The application
+// builds one instance so the console routes and any later managed loop share the
+// batch guard and the write window.
+func (h *Handler) SetLendingEngine(engine *lending.Engine) {
+	h.lending = engine
 }
 
 // SetFeishuAPI installs the Feishu bot and enables its routes. The service is
@@ -415,6 +427,13 @@ func (h *Handler) routes() chi.Router {
 				v1.Post("/management/oauth/callback", h.handleOAuthCallback)
 				v1.Delete("/management/oauth/session", h.cancelOAuthSession)
 				v1.Get("/management/quota", h.getQuotaOverview)
+				// Quota-lending writes: one pool's recommendation, the snapshot
+				// revert, and the value-level adjustment log. The engine owns the
+				// rules; these routes are the console's only entry to it.
+				v1.Post("/management/quota/lending/apply", h.postQuotaLendingApply)
+				v1.Get("/management/quota/lending/batches/{batchID}/revert", h.getQuotaLendingRevertPreview)
+				v1.Post("/management/quota/lending/batches/{batchID}/revert", h.postQuotaLendingRevert)
+				v1.Get("/management/quota/lending/adjustments", h.getQuotaLendingAdjustments)
 				v1.Get("/management/quota/reset-announcements", h.listResetAnnouncements)
 				v1.Post("/management/quota/reset-announcements", h.createResetAnnouncement)
 				v1.Post("/management/quota/reset", h.resetCredentialQuota)

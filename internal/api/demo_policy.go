@@ -419,6 +419,12 @@ var demoPolicy = []demoPolicyRule{
 	{http.MethodPut, "/api/v1/management/quota/warmup/settings", demoRefuse, "automatic consuming requests require a real operator"},
 	{http.MethodPut, "/api/v1/management/quota/warmup/credentials/{authIndex}", demoRefuse, "automatic consuming requests require a real operator"},
 	{http.MethodPost, "/api/v1/management/quota/warmup/credentials/{authIndex}/run", demoRefuse, "warmup consumes real subscription entitlement"},
+	// Quota-lending writes change CPA priorities, and the demonstration has no
+	// write path or adjustment history to read back.
+	{http.MethodPost, "/api/v1/management/quota/lending/apply", demoRefuse, "quota lending writes are unavailable in the demonstration"},
+	{http.MethodGet, "/api/v1/management/quota/lending/batches/{batchID}/revert", demoRefuse, "the demonstration has no lending batch to revert"},
+	{http.MethodPost, "/api/v1/management/quota/lending/batches/{batchID}/revert", demoRefuse, "quota lending writes are unavailable in the demonstration"},
+	{http.MethodGet, "/api/v1/management/quota/lending/adjustments", demoRefuse, "the demonstration has no lending adjustment history"},
 	{http.MethodPost, "/api/v1/management/quota/redeem-credit", demoRefuse, "redeeming a reset credit is disabled: it spends a real entitlement"},
 }
 
