@@ -200,6 +200,13 @@ export function createFakeCpaServer({
   const requests = [];
   let legacyHostEnabled = legacyHost;
   let pluginQuotaMode = quotaMode;
+  // Readings are taken from this clock. Scenes seed their reset instants at it,
+  // so advancing the clock is what makes a window refill, the same way wall time
+  // would. Both fields default to no offset: an untouched fixture answers at real
+  // time.
+  let clockOffsetMS = 0;
+  let clockFixedMS = null;
+  const nowMS = () => (clockFixedMS == null ? Date.now() + clockOffsetMS : clockFixedMS);
   const baseAuthFiles = [
     {
       id: 'auth-e2e-1', auth_index: 'auth-index-e2e-1', name: 'fixture-auth.json', type: 'codex', provider: 'codex',
@@ -364,7 +371,7 @@ export function createFakeCpaServer({
   const disabledCredentialIndexes = new Set();
   // The lending scenes are credential sets of their own: a scenario that swaps
   // from one to another must not leave the previous scene's seats behind.
-  let activeLending = lendingFixture ? createCpaLendingFixture(lendingFixture) : null;
+  let activeLending = lendingFixture ? createCpaLendingFixture(lendingFixture, { seedMS: nowMS() }) : null;
   let syncedLendingIDs = new Set();
   let authFiles = JSON.parse(JSON.stringify((omitBaseCredentials || lendingOnly) ? [] : baseAuthFiles));
   const syncPluginQuotaCredentials = () => {
@@ -381,6 +388,78 @@ export function createFakeCpaServer({
     }
   };
   syncPluginQuotaCredentials();
+
+  // ---------------------------------------------------------------------------
+  // Verification controls for the lending writes.
+  //
+  // A real gateway can fail a write, answer slowly, accept a write it drops on
+  // restart, or move a window while nobody is looking. Exercising a batch write,
+  // its snapshot and undo, and a managed loop against this fixture alone needs
+  // each of those to be reachable on purpose, so they are controls rather than
+  // scenes. None of them changes an untouched server: the clock starts at real
+  // time and the rule list starts empty.
+  // ---------------------------------------------------------------------------
+
+  // One ordered rule list: the first rule whose match fits and that still has
+  // attempts left answers the write. An exhausted rule drops out; `times: 0`
+  // keeps a rule answering until it is cleared, which is how a suite holds the
+  // write path open long enough for the console's own write-busy timeout.
+  const writeRules = [];
+  let writeCounter = 0;
+  // The priority a card carried when the scene was seeded. A write marked
+  // volatile is forgotten on restart, which is the "readback agreed, restart went
+  // back" case a disk failure produces.
+  let initialPriorities = new Map();
+  const volatileWriteNames = new Set();
+  const controlWrites = [];
+  const heldWrites = new Set();
+
+  const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+  const captureInitialPriorities = () => {
+    for (const file of authFiles) {
+      if (initialPriorities.has(file.name)) continue;
+      initialPriorities.set(file.name, {
+        has: Object.prototype.hasOwnProperty.call(file, 'priority'),
+        value: file.priority,
+      });
+    }
+  };
+  captureInitialPriorities();
+
+  const matchWriteRule = (payload, target, index) => {
+    for (const rule of writeRules) {
+      if (rule.times !== 0 && (rule.remaining ?? 1) <= 0) continue;
+      if (rule.nth != null && rule.nth !== index) continue;
+      if (rule.name != null && rule.name !== payload.name) continue;
+      if (rule.provider != null && ![target?.type, target?.provider].includes(rule.provider)) continue;
+      if (rule.runtimeOnly != null && Boolean(target?.runtime_only) !== rule.runtimeOnly) continue;
+      if (rule.fields && !rule.fields.every((field) => Object.prototype.hasOwnProperty.call(payload, field))) continue;
+      if (rule.times !== 0) rule.remaining = (rule.remaining ?? rule.times ?? 1) - 1;
+      return rule;
+    }
+    return null;
+  };
+
+  const restoreAfterRestart = () => {
+    const restored = [];
+    for (const file of authFiles) {
+      if (!file.runtime_only && !volatileWriteNames.has(file.name)) continue;
+      const initial = initialPriorities.get(file.name);
+      if (!initial) continue;
+      if (initial.has) file.priority = initial.value;
+      else delete file.priority;
+      restored.push(file.name);
+    }
+    volatileWriteNames.clear();
+    // A restart abandons requests the gateway never answered.
+    for (const response of heldWrites) {
+      try { response.destroy(); } catch { /* the client may already be gone */ }
+    }
+    heldWrites.clear();
+    return restored;
+  };
+
   let oauthModelAliases = {
     codex: [{ name: 'gpt-e2e', alias: 'gpt-e2e-preview', fork: true, 'force-mapping': false, 'display-name': 'GPT E2E Preview' }],
     claude: [{ name: 'claude-3-5-sonnet', alias: 'sonnet-latest' }],
@@ -832,7 +911,27 @@ export function createFakeCpaServer({
       let payload = {};
       try { payload = JSON.parse(bodyText || '{}'); } catch {}
       const target = authFiles.find(f => f.name === payload.name);
-      if (target) {
+      writeCounter += 1;
+      const rule = matchWriteRule(payload, target, writeCounter);
+      if (rule?.delayMs) await delay(rule.delayMs);
+      if (rule?.hang) {
+        // Nothing is written and nothing is answered: the caller's own timeout is
+        // what ends this, exactly as an unresponsive gateway would.
+        heldWrites.add(response);
+        return;
+      }
+      if (rule?.respond) {
+        json(response, rule.respond.status, rule.respond.body ?? { error: rule.respond.error ?? 'injected write failure' });
+        return;
+      }
+      if (target?.runtime_only) {
+        // Real CPA rejects plugin virtual credentials outright. Runtime-only cards
+        // are refused here too: the console already disables the write, and a
+        // silent success would hide a caller that wrote one anyway.
+        json(response, 409, { error: 'plugin virtual auth cannot be modified directly; edit or delete the source auth file' });
+        return;
+      }
+      if (target && rule?.skipApply !== true) {
         if (payload.priority !== undefined) target.priority = payload.priority;
         if (payload.weight !== undefined) target.weight = payload.weight;
         if (payload.note !== undefined) target.note = payload.note;
@@ -848,6 +947,7 @@ export function createFakeCpaServer({
         else if (payload.request_retry !== undefined) target.request_retry = payload.request_retry;
         if (payload.request_scoped_errors !== undefined) target.request_scoped_errors = payload.request_scoped_errors;
         if (payload.model_aliases !== undefined) target.model_aliases = payload.model_aliases;
+        if (rule?.volatile) volatileWriteNames.add(target.name);
       }
       json(response, 200, { status: 'ok' });
       return;
@@ -1202,7 +1302,7 @@ export function createFakeCpaServer({
         return;
       }
       if (targetURL.includes('backend-api/wham/usage')) {
-        const lendingUsage = activeLending?.usage(lendingAuthIndex);
+        const lendingUsage = activeLending?.usage(lendingAuthIndex, nowMS());
         // A lending scene reaches "reading failed" (500) and "needs reauth" (401)
         // through the same provider call a real credential would fail on.
         if (lendingUsage?.failure_status) {
@@ -1235,7 +1335,7 @@ export function createFakeCpaServer({
       // the one whose failure is fatal, so a scene can drive "reading failed" or
       // "needs reauth" from it while the subscription stays best effort.
       if (targetURL.includes('api.commandcode.ai/alpha/billing/')) {
-        const lendingCommandCode = activeLending?.commandcode(lendingAuthIndex);
+        const lendingCommandCode = activeLending?.commandcode(lendingAuthIndex, nowMS());
         if (lendingCommandCode?.failure_status) {
           json(response, 200, {
             status_code: lendingCommandCode.failure_status,
@@ -1257,6 +1357,11 @@ export function createFakeCpaServer({
         }
       }
       if (targetURL.includes('oauth/usage')) {
+        const lendingClaude = activeLending?.claudeUsage(lendingAuthIndex, nowMS());
+        if (lendingClaude) {
+          json(response, 200, { status_code: 200, header: { 'content-type': ['application/json'] }, body: lendingClaude });
+          return;
+        }
         json(response, 200, {
           status_code: 200,
           header: { 'content-type': ['application/json'] },
@@ -1268,10 +1373,20 @@ export function createFakeCpaServer({
         return;
       }
       if (targetURL.includes('oauth/profile')) {
+        const lendingProfile = activeLending?.claudeProfile(lendingAuthIndex);
+        if (lendingProfile) {
+          json(response, 200, { status_code: 200, header: { 'content-type': ['application/json'] }, body: lendingProfile });
+          return;
+        }
         json(response, 200, { status_code: 200, header: { 'content-type': ['application/json'] }, body: { account: { has_claude_pro: true } } });
         return;
       }
       if (targetURL.includes('retrieveUserQuotaSummary')) {
+        const lendingAntigravity = activeLending?.antigravityUsage(lendingAuthIndex, nowMS());
+        if (lendingAntigravity) {
+          json(response, 200, { status_code: 200, header: { 'content-type': ['application/json'] }, body: lendingAntigravity });
+          return;
+        }
         // Mirrors the real antigravity summary: two groups, weekly bucket listed
         // before the five-hour one, display names like "Five Hour Limit".
         json(response, 200, {
@@ -1293,6 +1408,15 @@ export function createFakeCpaServer({
               ] },
             ],
           },
+        });
+        return;
+      }
+      if (targetURL.includes('loadCodeAssist')) {
+        const lendingPlan = activeLending?.antigravitySubscription(lendingAuthIndex);
+        json(response, 200, {
+          status_code: 200,
+          header: { 'content-type': ['application/json'] },
+          body: lendingPlan ?? {},
         });
         return;
       }
@@ -1472,8 +1596,12 @@ export function createFakeCpaServer({
     // Swap the lending scene without restarting the fixture. The reset instants are
     // anchored at this call, which is also how a run reseeds the hero scene.
     setLendingFixture(name) {
-      activeLending = name ? createCpaLendingFixture(name) : null;
+      activeLending = name ? createCpaLendingFixture(name, { seedMS: nowMS() }) : null;
+      // A scene is a new baseline: its seeded priorities are what a restart goes
+      // back to, not the numbers a previous run wrote over the old scene.
+      initialPriorities = new Map();
       syncPluginQuotaCredentials();
+      captureInitialPriorities();
     },
     lendingAuthIndexes() {
       if (!activeLending) return [];
@@ -1509,6 +1637,47 @@ export function createFakeCpaServer({
       plugins.set('decoy-quota', JSON.parse(JSON.stringify(decoyQuotaPlugin)));
       pluginConfigs.set('decoy-quota', { enabled: true });
     },
+    // ---------------------------------------------------------------------
+    // Lending-write verification controls. See docs/testing.md for the recipes
+    // these build: partial failure, write-busy, disk failure, edited elsewhere
+    // and a window refilling on demand.
+    // ---------------------------------------------------------------------
+    now() { return nowMS(); },
+    advanceClock(milliseconds) { clockOffsetMS += Number(milliseconds) || 0; return nowMS(); },
+    setClock(instantMS) { clockFixedMS = Number(instantMS); return nowMS(); },
+    resetClock() { clockOffsetMS = 0; clockFixedMS = null; return nowMS(); },
+    addWriteRule(rule) { writeRules.push({ ...rule }); return writeRules.length; },
+    setWriteRules(rules) { writeRules.splice(0, writeRules.length, ...rules.map((rule) => ({ ...rule }))); },
+    clearWriteRules() { writeRules.length = 0; },
+    writeRules() { return writeRules.map((rule) => ({ ...rule })); },
+    writeCount() { return writeCounter; },
+    resetWriteCounters() { writeCounter = 0; },
+    // Mark a card's priority writes as memory-only: they read back until a
+    // restart, which then restores the seeded number.
+    setWritePersistence(name, durable) {
+      if (durable) volatileWriteNames.delete(name);
+      else volatileWriteNames.add(name);
+    },
+    restart() { return restoreAfterRestart(); },
+    priorityOf(name) { return authFiles.find((file) => file.name === name)?.priority; },
+    // "Someone edited this card elsewhere": applied directly, outside the write
+    // rules and outside the request log, and recorded as a control write so a
+    // suite can tell it apart from a console write.
+    setPriority(name, priority) {
+      const target = authFiles.find((file) => file.name === name);
+      if (!target) return false;
+      target.priority = priority;
+      controlWrites.push({ name, priority, atMS: nowMS() });
+      return true;
+    },
+    controlWrites() { return controlWrites.map((entry) => ({ ...entry })); },
+    // Make one card's long window refill now. The next read reports a full window
+    // whose reset is one period out.
+    refill(name) {
+      const target = authFiles.find((file) => file.name === name);
+      if (!target || !activeLending) return undefined;
+      return activeLending.refill(target.auth_index, nowMS());
+    },
   };
-  return { server, requests, fixture };
+  return { server, requests, controlWrites, fixture };
 }

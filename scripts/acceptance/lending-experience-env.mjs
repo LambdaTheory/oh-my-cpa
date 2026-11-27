@@ -30,11 +30,11 @@
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { createFakeCpaServer, FAKE_CPA_MANAGEMENT_KEY } from '../fake-cpa.mjs';
+import { createLendingControlServer } from './lending-managed/control.mjs';
 import { isolatedAppEnvironment } from './environment.mjs';
 import { closeBrowser, closeServer, launchBrowser, stopProcess } from './lifecycle.mjs';
 
@@ -45,6 +45,12 @@ const mode = process.argv.includes('--check') ? 'check' : process.argv.includes(
 const HERO = mode === 'run' ? (process.env.OMC_LENDING_FIXTURE?.trim() || 'hero') : 'hero';
 const PASSWORD = FAKE_CPA_MANAGEMENT_KEY;
 const BINARY = path.resolve(root, process.env.OMCPA_BROWSER_BINARY?.trim() || 'tmp/omc-lending.exe');
+// Settings a suite needs the application to see (a faster background loop, its
+// on/off switch) travel as OMCPA_* like any deployment setting. These two name
+// tools of this script, not settings, so they stay out of the application.
+const TOOL_ONLY_ENV = new Set(['OMCPA_BROWSER_BINARY', 'OMCPA_SEED_USAGE_BINARY']);
+const appPassthrough = Object.fromEntries(Object.entries(process.env)
+  .filter(([name]) => /^OMCPA_/i.test(name) && !TOOL_ONLY_ENV.has(name.toUpperCase())));
 
 function port(name, fallback) {
   const raw = process.env[name];
@@ -104,6 +110,7 @@ async function startEnvironment() {
     cwd: root,
     windowsHide: true,
     env: isolatedAppEnvironment({
+      ...appPassthrough,
       OMCPA_LISTEN_ADDR: `127.0.0.1:${APP_PORT}`,
       OMCPA_BASE_PATH: '/omc',
       OMCPA_DATA_DIR: dataDir,
@@ -320,34 +327,29 @@ async function reseed() {
 }
 async function run() {
   const environment = await startEnvironment();
-  const control = http.createServer(async (request, response) => {
-    if (request.method === 'POST' && request.url === '/reseed') {
-      try {
+  // The fake CPA's controls (clock, injected failures, direct edits, restart) come
+  // from the shared module so a suite can drive this environment and an
+  // in-process fixture through the same client. The host adds the two routes that
+  // need the application.
+  const control = createLendingControlServer({
+    fakeCpa: environment.fakeCpa,
+    extraRoutes: {
+      'POST /reseed': async () => {
         environment.fakeCpa.fixture.setLendingFixture(HERO);
-        const status = await environment.seed();
-        response.writeHead(200, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ ok: true, seedStatus: status, seededAt: new Date().toISOString() }));
-      } catch (error) {
-        response.writeHead(500, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ ok: false, error: String(error?.message ?? error) }));
-      }
-      return;
-    }
-    if (request.method === 'GET' && request.url === '/requests') {
-      response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({
-        requests: environment.fakeCpa.requests.map(({ method, path, query }) => ({ method, path, query })),
-      }));
-      return;
-    }
-    if (request.method === 'GET' && request.url === '/status') {
-      response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ ok: true, url: pageURL, lendingUrl: lendingURL }));
-      return;
-    }
-    response.writeHead(404, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ error: 'not found' }));
-  });  await new Promise((resolve, reject) => {
+        const seedStatus = await environment.seed();
+        return { payload: { ok: true, seedStatus, seededAt: new Date().toISOString() } };
+      },
+      'GET /status': async () => ({
+        payload: {
+          ok: true,
+          url: pageURL,
+          lendingUrl: lendingURL,
+          clockMS: environment.fakeCpa.fixture.now(),
+        },
+      }),
+    },
+  });
+  await new Promise((resolve, reject) => {
     control.once('error', reject);
     control.listen(CONTROL_PORT, '127.0.0.1', resolve);
   });
@@ -356,7 +358,7 @@ async function run() {
   const stop = async (code = 0) => {
     if (stopping) return;
     stopping = true;
-    await new Promise((resolve) => control.close(resolve));
+    await closeServer(control).catch(() => {});
     await environment.stop().catch(() => {});
     process.exit(code);
   };
@@ -382,8 +384,12 @@ async function run() {
   console.log(`lending:   ${lendingURL}`);
   console.log(`password:  ${PASSWORD}`);
   console.log(`fake CPA:  http://127.0.0.1:${CPA_PORT}`);
+  console.log(`control:   http://127.0.0.1:${CONTROL_PORT}`);
   console.log(`state:     ${path.relative(root, statePath)}`);
   console.log(`log:       ${path.relative(root, logPath)}`);
+  console.log('write controls: inject failures/delays (`POST /write-rules`), edit a card (`POST /priority`),');
+  console.log('                refill a window (`POST /refill`), advance the clock (`POST /clock`),');
+  console.log('                simulate a restart (`POST /restart`); inspect calls at `GET /requests`.');
   console.log('reseed:    node scripts/acceptance/lending-experience-env.mjs --reseed');
   console.log(`stop:      stop this node process (PID ${process.pid}); the app (PID ${environment.appProcess.pid}) stops with it`);
 
