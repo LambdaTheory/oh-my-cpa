@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,16 +63,27 @@ func (e *Engine) Options() Options { return e.options }
 
 // ensureEnabled refuses a write while the feature master switch is off. It runs
 // before the pool guard and the write lock: a closed switch writes nothing and
-// never waits on a lock.
+// never waits on a lock. A nil resolver is a closed switch rather than an open
+// one, so a deployment that forgets to wire the setting still ships off.
 func (e *Engine) ensureEnabled(ctx context.Context) error {
 	if e.options.Enabled == nil {
-		return nil
+		return ErrLendingDisabled
 	}
 	enabled, _ := e.options.Enabled(ctx)
 	if !enabled {
 		return ErrLendingDisabled
 	}
 	return nil
+}
+
+// CheckWriteAllowed exposes the master-switch check so an HTTP handler can
+// refuse before it decodes a request body. It is the same check Apply and
+// Revert run first.
+func (e *Engine) CheckWriteAllowed(ctx context.Context) error {
+	if e == nil {
+		return errors.New("lending engine is not initialized")
+	}
+	return e.ensureEnabled(ctx)
 }
 
 // Apply writes one pool's recommendation. The target for every card is
@@ -78,14 +93,17 @@ func (e *Engine) Apply(ctx context.Context, session Session, request ApplyReques
 	if e == nil || e.store == nil {
 		return ApplyResult{}, errors.New("lending engine is not initialized")
 	}
+	// The master switch is the first check: a closed switch answers 409 even
+	// for a malformed request, a busy pool or a missing batch, and never reads
+	// or writes anything on the way.
+	if err := e.ensureEnabled(ctx); err != nil {
+		return ApplyResult{}, err
+	}
 	if err := validateApplyRequest(&request); err != nil {
 		return ApplyResult{}, err
 	}
 	if session.Gateway == nil || session.Advice == nil {
 		return ApplyResult{}, fmt.Errorf("%w: gateway and advice are required", ErrInvalidRequest)
-	}
-	if err := e.ensureEnabled(ctx); err != nil {
-		return ApplyResult{}, err
 	}
 	source := request.Source
 	if source == "" {
@@ -142,11 +160,18 @@ func (e *Engine) Apply(ctx context.Context, session Session, request ApplyReques
 			eligible = append(eligible, plan)
 			continue
 		}
+		if plan.result.Status == CardAlreadyApplied {
+			counts.Applied++
+			continue
+		}
 		counts.Skipped++
 	}
+	settledWarnings := e.recordSettlements(ctx, session, batchID, request.PoolID, source, plans)
 	cards := applyCardResults(plans)
 	if len(eligible) == 0 {
-		return e.finishNothing(ctx, batchID, request, source, reason, nothingReason(plans), nowMS, cards)
+		result, err := e.finishNothing(ctx, batchID, request, source, reason, nothingReason(plans), nowMS, cards)
+		result.Warnings = append(result.Warnings, settledWarnings...)
+		return result, err
 	}
 
 	// The cheapest card is written first: stopping anywhere leaves the pool at
@@ -181,6 +206,7 @@ func (e *Engine) Apply(ctx context.Context, session Session, request ApplyReques
 			DisplayName: plan.result.DisplayName,
 			OldPriority: plan.oldPriority,
 			NewPriority: plan.target,
+			WriteState:  SnapshotPending,
 		})
 	}
 	if err := e.store.CreateBatch(ctx, batch, snapshots); err != nil {
@@ -188,8 +214,11 @@ func (e *Engine) Apply(ctx context.Context, session Session, request ApplyReques
 	}
 
 	result := e.writeCards(ctx, session, batch, eligible, cards, &counts, ActionWrite)
+	result.Warnings = append(result.Warnings, settledWarnings...)
 	result.RevertOfBatchID = ""
-	if counts.Applied > 0 {
+	// Only a batch with snapshots has something to undo; a retry that found every
+	// value already in place wrote nothing and must not offer a revert.
+	if len(eligible) > 0 && counts.Applied > 0 {
 		result.Revert = &RevertInfo{Available: true, BatchID: batchID, ExpiresAtMS: batch.RevertExpiresAtMS}
 	}
 	return result, nil
@@ -224,6 +253,25 @@ func planCard(card ApplyCard, pool *quota.LendingPool, files []management.AuthFi
 	if adviceCard.PriorityKnown {
 		result.OldPriority = nullablePriority(*adviceCard.Priority)
 	}
+	live, ok := findLiveFile(files, card.AuthIndex, card.Name)
+	if !ok {
+		result.Status = CardSkippedChanged
+		result.ErrorCode = ErrorIdentityChanged
+		result.Message = "这张卡已经换了，这次没写"
+		return cardPlan{result: result}
+	}
+	result.OldPriority = nullablePriority(live.Priority)
+	// A retry can find the number already in place: the earlier attempt landed
+	// even though its result was uncertain. That is "already effective", not a
+	// concurrent edit, and the card is not written again. This check precedes
+	// "needs change" because a successful write makes the fresh advice say the
+	// card no longer needs one.
+	if live.Priority == card.TargetPriority {
+		result.Status = CardAlreadyApplied
+		result.NewPriority = intPointer(live.Priority)
+		result.Message = "现在已经是这个数，不用再写"
+		return cardPlan{result: result}
+	}
 	if !adviceCard.CanEditPriority || !adviceCard.PriorityKnown || adviceCard.NeedsChange == nil ||
 		!*adviceCard.NeedsChange || adviceCard.SuggestedPriority == nil {
 		result.Status = CardSkippedNotEligible
@@ -235,21 +283,16 @@ func planCard(card ApplyCard, pool *quota.LendingPool, files []management.AuthFi
 		result.Message = "建议已变，这次没写"
 		return cardPlan{result: result}
 	}
-	live, ok := findLiveFile(files, card.AuthIndex, card.Name)
-	if !ok {
-		result.Status = CardSkippedChanged
-		result.ErrorCode = ErrorIdentityChanged
-		result.Message = "这张卡已经换了，这次没写"
-		return cardPlan{result: result}
-	}
-	result.OldPriority = nullablePriority(live.Priority)
+	// The value written is the one just recomputed on the server; the request's
+	// number was only the confirmation-sheet key checked above.
+	target := *adviceCard.SuggestedPriority
 	if live.Priority != priorityOrZero(card.CurrentPriority) {
 		result.Status = CardSkippedChanged
 		result.Message = "刚刚有人改过，这次没写"
 		return cardPlan{result: result}
 	}
 	result.Status = ""
-	return cardPlan{result: result, eligible: true, oldPriority: nullablePriority(live.Priority), target: card.TargetPriority}
+	return cardPlan{result: result, eligible: true, oldPriority: nullablePriority(live.Priority), target: target}
 }
 
 func applyCardResults(plans []cardPlan) []ApplyCardResult {
@@ -413,15 +456,27 @@ func (e *Engine) finishNothing(ctx context.Context, batchID string, request Appl
 	if err := e.store.CreateBatch(ctx, batch, nil); err != nil {
 		return ApplyResult{}, fmt.Errorf("%w: %v", ErrRecordUnavailable, err)
 	}
+	// A card the retry found already at its target counts as effective, so a
+	// batch with no writes left can still be success rather than nothing written.
 	summary := BatchSummary{
-		Result:       BatchNothingWritten,
-		ReasonCode:   reasonCode,
 		Applied:      counts.Applied,
 		Failed:       counts.Failed,
 		Skipped:      counts.Skipped,
 		NotAttempted: counts.NotAttempted,
 	}
-	if err := e.store.CompleteBatch(ctx, batch.ID, summary, nowMS); err != nil {
+	switch {
+	case counts.Applied == 0:
+		summary.Result = BatchNothingWritten
+		summary.ReasonCode = reasonCode
+	case counts.Failed > 0 || counts.NotAttempted > 0:
+		summary.Result = BatchPartial
+	default:
+		summary.Result = BatchSuccess
+	}
+	recCtx, cancel := e.recordContext(ctx)
+	err := e.store.CompleteBatch(recCtx, batch.ID, summary, nowMS)
+	cancel()
+	if err != nil {
 		return ApplyResult{}, fmt.Errorf("%w: %v", ErrRecordUnavailable, err)
 	}
 	return ApplyResult{
@@ -429,8 +484,8 @@ func (e *Engine) finishNothing(ctx context.Context, batchID string, request Appl
 		PoolID:     batch.PoolID,
 		Provider:   batch.Provider,
 		Source:     batch.Source,
-		Result:     BatchNothingWritten,
-		ReasonCode: reasonCode,
+		Result:     summary.Result,
+		ReasonCode: summary.ReasonCode,
 		Counts:     counts,
 		Cards:      cards,
 	}, nil
@@ -444,12 +499,27 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 		Source:   batch.Source,
 		Cards:    cards,
 	}
+	// The batch budget covers the writing phase only. Bookkeeping below uses
+	// recordContext, which is detached from this deadline, so a batch that ran out
+	// of time still records exactly what it did.
+	writeCtx, cancelWrite := context.WithTimeout(ctx, e.options.BatchTimeout)
+	defer cancelWrite()
 	stopped := false
 	failureReason := ""
+	needsReview := false
 	for _, plan := range ordered {
 		if stopped {
 			cards[plan.index].Status = CardNotAttempted
 			counts.NotAttempted++
+			continue
+		}
+		if errors.Is(writeCtx.Err(), context.DeadlineExceeded) {
+			// The budget is spent before this card was touched: nothing was sent for
+			// it, so it is not attempted rather than unknown.
+			cards[plan.index].Status = CardNotAttempted
+			counts.NotAttempted++
+			stopped = true
+			failureReason = ReasonBatchTimeout
 			continue
 		}
 		nowMS := e.now().UnixMilli()
@@ -467,6 +537,9 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 			NewPriority:  plan.target,
 			Reason:       batch.Reason,
 		}
+		// The attempt row is the pre-write gate: if it cannot be recorded the
+		// card is not written. It deliberately uses the request context, because
+		// a request cancelled before the write has nothing to record.
 		adjustmentID, err := e.store.BeginAdjustment(ctx, adjustment, session.Audit)
 		if err != nil {
 			cards[plan.index].Status = CardRecordFailed
@@ -477,51 +550,137 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 			failureReason = ReasonRecordUnavailable
 			continue
 		}
-		if _, patchErr := session.Gateway.PatchAuthFileFields(ctx, plan.result.Name, map[string]any{"priority": plan.target}); patchErr != nil {
-			_ = e.store.CompleteAdjustment(ctx, adjustmentID, "failure", ErrorCPARejected, session.Audit, e.now().UnixMilli())
-			cards[plan.index].Status = CardRefused
-			cards[plan.index].ErrorCode = ErrorCPARejected
-			cards[plan.index].Message = "CPA 没有接受这次修改"
+
+		patchErr := session.Gateway.SetPriority(writeCtx, plan.result.Name, plan.target)
+		if patchErr != nil {
+			if errors.Is(writeCtx.Err(), context.DeadlineExceeded) {
+				// The request was in flight when the budget ran out, so CPA may already
+				// hold the new value. A readback would spend budget the batch no longer
+				// has, so the card stays unknown and its snapshot stays revertible.
+				if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotUncertain, &result) {
+					needsReview = true
+				}
+				e.completeAdjustment(ctx, adjustmentID, AdjustmentUncertain, ErrorWriteUnknown, session, &result)
+				cards[plan.index].Status = CardUnknown
+				cards[plan.index].ErrorCode = ErrorWriteUnknown
+				cards[plan.index].Message = "没读到现在的数字，请到卡详情核对"
+				counts.Failed++
+				stopped = true
+				failureReason = ReasonBatchTimeout
+				continue
+			}
+			if definitePatchRefusal(patchErr) {
+				e.completeAdjustment(ctx, adjustmentID, "failure", ErrorCPARejected, session, &result)
+				cards[plan.index].Status = CardRefused
+				cards[plan.index].ErrorCode = ErrorCPARejected
+				cards[plan.index].Message = "CPA 没有接受这次修改"
+				counts.Failed++
+				stopped = true
+				failureReason = ReasonRefused
+				continue
+			}
+			// A timeout, a 5xx or a connection lost mid-request may have left CPA
+			// with the new value. Mark the snapshot uncertain before anything
+			// else, then let one readback decide what is true now.
+			if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotUncertain, &result) {
+				needsReview = true
+			}
+			live, known := e.readLivePriority(ctx, session, plan)
+			switch {
+			case known && live == plan.target:
+				if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotWritten, &result) {
+					needsReview = true
+				}
+				e.recordApplied(ctx, session, batch, plan, adjustmentID, &result)
+				cards[plan.index].Status = CardApplied
+				cards[plan.index].NewPriority = intPointer(plan.target)
+				counts.Applied++
+				continue
+			case known && live == priorityOrZero(plan.oldPriority):
+				// The readback proves CPA still holds the old number.
+				_ = e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotPending, &result)
+				e.completeAdjustment(ctx, adjustmentID, "failure", ErrorCPARejected, session, &result)
+				cards[plan.index].Status = CardRefused
+				cards[plan.index].ErrorCode = ErrorCPARejected
+				cards[plan.index].Message = "CPA 没有接受这次修改"
+				counts.Failed++
+				stopped = true
+				failureReason = ReasonRefused
+				continue
+			default:
+				if known {
+					cards[plan.index].NewPriority = nullablePriority(live)
+				}
+				e.completeAdjustment(ctx, adjustmentID, AdjustmentUncertain, ErrorWriteUnknown, session, &result)
+				cards[plan.index].Status = CardUnknown
+				cards[plan.index].ErrorCode = ErrorWriteUnknown
+				cards[plan.index].Message = "没读到现在的数字，请到卡详情核对"
+				counts.Failed++
+				stopped = true
+				failureReason = ReasonUnknown
+				continue
+			}
+		}
+
+		if errors.Is(writeCtx.Err(), context.DeadlineExceeded) {
+			// The PATCH returned in time but the budget is now gone. The write may have
+			// landed, so it is unknown rather than applied, and no further CPA call is
+			// made on this batch's behalf.
+			if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotUncertain, &result) {
+				needsReview = true
+			}
+			e.completeAdjustment(ctx, adjustmentID, AdjustmentUncertain, ErrorWriteUnknown, session, &result)
+			cards[plan.index].Status = CardUnknown
+			cards[plan.index].ErrorCode = ErrorWriteUnknown
+			cards[plan.index].Message = "没读到现在的数字，请到卡详情核对"
 			counts.Failed++
 			stopped = true
-			failureReason = ReasonRefused
+			failureReason = ReasonBatchTimeout
 			continue
 		}
-		roster, readErr := session.Gateway.AuthFiles(ctx)
-		live, found := findLiveFile(roster.Files, plan.result.AuthIndex, plan.result.Name)
-		if readErr != nil || !found || live.Priority != plan.target {
-			_ = e.store.CompleteAdjustment(ctx, adjustmentID, "failure", ErrorReadbackMismatch, session.Audit, e.now().UnixMilli())
+
+		live, known := e.readLivePriority(ctx, session, plan)
+		if !known {
+			// PATCH answered success but the readback was unavailable. That is
+			// still an uncertain result, so the snapshot stays revertible and
+			// one more readback gets a chance to settle it.
+			if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotUncertain, &result) {
+				needsReview = true
+			}
+			live, known = e.readLivePriority(ctx, session, plan)
+			if !known {
+				e.completeAdjustment(ctx, adjustmentID, AdjustmentUncertain, ErrorWriteUnknown, session, &result)
+				cards[plan.index].Status = CardUnknown
+				cards[plan.index].ErrorCode = ErrorWriteUnknown
+				cards[plan.index].Message = "没读到现在的数字，请到卡详情核对"
+				counts.Failed++
+				stopped = true
+				failureReason = ReasonUnknown
+				continue
+			}
+		}
+		if live != plan.target {
+			// A readback that succeeds with anything else proves the write did
+			// not take effect as asked; the card is not marked written.
+			_ = e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotPending, &result)
+			e.completeAdjustment(ctx, adjustmentID, "failure", ErrorReadbackMismatch, session, &result)
 			cards[plan.index].Status = CardReadbackMismatch
 			cards[plan.index].ErrorCode = ErrorReadbackMismatch
-			if found {
-				cards[plan.index].NewPriority = nullablePriority(live.Priority)
-			}
+			cards[plan.index].NewPriority = nullablePriority(live)
 			cards[plan.index].Message = "写进去了，但读回来还是旧数字"
 			counts.Failed++
 			stopped = true
 			failureReason = ReasonReadbackMismatch
 			continue
 		}
+
+		if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotWritten, &result) {
+			needsReview = true
+		}
+		e.recordApplied(ctx, session, batch, plan, adjustmentID, &result)
 		cards[plan.index].Status = CardApplied
 		cards[plan.index].NewPriority = intPointer(plan.target)
 		counts.Applied++
-		if err := e.store.MarkSnapshotWritten(ctx, batch.ID, plan.result.AuthIndex); err != nil {
-			result.Warnings = append(result.Warnings, "snapshot not marked written: "+err.Error())
-		}
-		if err := e.store.UpsertBaseline(ctx, Baseline{
-			AuthIndex:   plan.result.AuthIndex,
-			Name:        plan.result.Name,
-			Provider:    batch.Provider,
-			Priority:    plan.target,
-			Source:      batch.Source,
-			BatchID:     batch.ID,
-			UpdatedAtMS: e.now().UnixMilli(),
-		}); err != nil {
-			result.Warnings = append(result.Warnings, "baseline not updated: "+err.Error())
-		}
-		if err := e.store.CompleteAdjustment(ctx, adjustmentID, "success", "", session.Audit, e.now().UnixMilli()); err != nil {
-			result.Warnings = append(result.Warnings, "outcome record not completed: "+err.Error())
-		}
 	}
 
 	summary := BatchSummary{
@@ -537,27 +696,182 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 		if summary.ReasonCode == "" {
 			summary.ReasonCode = ReasonNoneEligible
 		}
-	case counts.Applied < counts.Requested:
+	case needsReview:
+		summary.Result = BatchNeedsReview
+		summary.ReasonCode = ReasonSnapshotNotRecorded
+	case counts.Failed > 0 || counts.NotAttempted > 0:
+		// A card the pre-write check skipped is not a failure: the page shows it
+		// with its own reason, so a batch whose work set all succeeded is still
+		// success next to those skipped rows.
 		summary.Result = BatchPartial
+		if failureReason != "" {
+			summary.ReasonCode = failureReason
+		}
 	default:
 		summary.Result = BatchSuccess
 	}
-	if err := e.store.CompleteBatch(ctx, batch.ID, summary, e.now().UnixMilli()); err != nil {
-		result.Warnings = append(result.Warnings, "batch record not completed: "+err.Error())
-	}
+	e.completeBatch(ctx, batch.ID, summary, &result)
 	result.Result = summary.Result
 	result.ReasonCode = summary.ReasonCode
 	result.Counts = *counts
 	return result
 }
 
+// recordTimeout bounds the context used to record an outcome. The request that
+// started a write may already be gone, but what CPA did still has to be stored.
+const recordTimeout = 5 * time.Second
+
+func (e *Engine) logger() *slog.Logger {
+	if e.options.Logger != nil {
+		return e.options.Logger
+	}
+	return slog.Default()
+}
+
+// recordContext detaches from the caller's cancellation: losing the client must
+// not also lose the record that keeps a written card revertible.
+func (e *Engine) recordContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+}
+
+// readLivePriority reads the credential list once with a context detached from
+// the request, so a client that disconnected can still be told what happened.
+func (e *Engine) readLivePriority(ctx context.Context, session Session, plan cardPlan) (int, bool) {
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	roster, err := session.Gateway.AuthFiles(readCtx)
+	if err != nil {
+		e.logger().Error("lending readback failed", "auth_index", plan.result.AuthIndex, "error", err)
+		return 0, false
+	}
+	live, found := findLiveFile(roster.Files, plan.result.AuthIndex, plan.result.Name)
+	if !found {
+		return 0, false
+	}
+	return live.Priority, true
+}
+
+// setSnapshotState retries once: the snapshot is what makes a written card
+// revertible, so a transient failure is worth one more attempt. When both fail
+// the batch is flagged for review and the caller keeps the card's value-based
+// revert path.
+func (e *Engine) setSnapshotState(ctx context.Context, batchID, authIndex, state string, result *ApplyResult) bool {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		recCtx, cancel := e.recordContext(ctx)
+		lastErr = e.store.SetSnapshotWriteState(recCtx, batchID, authIndex, state)
+		cancel()
+		if lastErr == nil {
+			return true
+		}
+	}
+	result.Warnings = append(result.Warnings, WarningSnapshotNotRecorded)
+	e.logger().Error("lending snapshot state not recorded", "batch_id", batchID,
+		"auth_index", authIndex, "state", state, "error", lastErr)
+	return false
+}
+
+// recordSettlements writes the success a retry was looking for when the live
+// value is already the target. No PATCH is sent: the value is already there, and
+// the row exists so the record does not read as a skip.
+func (e *Engine) recordSettlements(ctx context.Context, session Session, batchID, poolID string, source Source, plans []cardPlan) []string {
+	provider, _ := splitPoolID(poolID)
+	warnings := []string{}
+	for _, plan := range plans {
+		if plan.result.Status != CardAlreadyApplied {
+			continue
+		}
+		target := plan.result.TargetPriority
+		adjustment := Adjustment{
+			BatchID:      batchID,
+			OccurredAtMS: e.now().UnixMilli(),
+			Source:       source,
+			Action:       ActionWrite,
+			PoolID:       poolID,
+			Provider:     provider,
+			AuthIndex:    plan.result.AuthIndex,
+			Name:         plan.result.Name,
+			DisplayName:  plan.result.DisplayName,
+			OldPriority:  plan.result.OldPriority,
+			NewPriority:  target,
+			Reason:       fmt.Sprintf("重试时读到已是 %d", target),
+		}
+		recCtx, cancel := e.recordContext(ctx)
+		err := e.store.RecordSettledAdjustment(recCtx, adjustment, session.Audit)
+		cancel()
+		if err != nil {
+			warnings = append(warnings, WarningOutcomeNotRecorded)
+			e.logger().Error("lending settlement not recorded", "batch_id", batchID,
+				"auth_index", plan.result.AuthIndex, "error", err)
+		}
+	}
+	return warnings
+}
+func (e *Engine) recordApplied(ctx context.Context, session Session, batch Batch, plan cardPlan, adjustmentID int64, result *ApplyResult) {
+	recCtx, cancel := e.recordContext(ctx)
+	err := e.store.UpsertBaseline(recCtx, Baseline{
+		AuthIndex:   plan.result.AuthIndex,
+		Name:        plan.result.Name,
+		Provider:    batch.Provider,
+		Priority:    plan.target,
+		Source:      batch.Source,
+		BatchID:     batch.ID,
+		UpdatedAtMS: e.now().UnixMilli(),
+	})
+	cancel()
+	if err != nil {
+		result.Warnings = append(result.Warnings, WarningBaselineNotUpdated)
+		e.logger().Error("lending baseline not updated", "batch_id", batch.ID,
+			"auth_index", plan.result.AuthIndex, "error", err)
+	}
+	e.completeAdjustment(ctx, adjustmentID, "success", "", session, result)
+}
+
+func (e *Engine) completeAdjustment(ctx context.Context, id int64, outcome, errorCode string, session Session, result *ApplyResult) {
+	recCtx, cancel := e.recordContext(ctx)
+	err := e.store.CompleteAdjustment(recCtx, id, outcome, errorCode, session.Audit, e.now().UnixMilli())
+	cancel()
+	if err != nil {
+		result.Warnings = append(result.Warnings, WarningOutcomeNotRecorded)
+		e.logger().Error("lending outcome not recorded", "adjustment_id", id, "error", err)
+	}
+}
+
+func (e *Engine) completeBatch(ctx context.Context, id string, summary BatchSummary, result *ApplyResult) {
+	recCtx, cancel := e.recordContext(ctx)
+	err := e.store.CompleteBatch(recCtx, id, summary, e.now().UnixMilli())
+	cancel()
+	if err != nil {
+		result.Warnings = append(result.Warnings, WarningBatchNotCompleted)
+		e.logger().Error("lending batch not completed", "batch_id", id, "error", err)
+	}
+}
+
+// definitePatchRefusal says CPA certainly did not apply the write. A 4xx (but
+// not 408) is an explicit refusal, and a dial failure never reached CPA.
+// Everything else - 5xx, 408, a connection lost mid-request, a cancelled
+// request - may have been processed and must be treated as uncertain.
+func definitePatchRefusal(err error) bool {
+	var httpErr *management.HTTPError
+	if errors.As(err, &httpErr) {
+		if httpErr.StatusCode >= 400 && httpErr.StatusCode < 500 {
+			return httpErr.StatusCode != http.StatusRequestTimeout
+		}
+		return false
+	}
+	var netErr *net.OpError
+	if errors.As(err, &netErr) && netErr.Op == "dial" {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNREFUSED)
+}
 func countResults(cards []ApplyCardResult) Counts {
 	counts := Counts{Requested: len(cards)}
 	for _, card := range cards {
 		switch card.Status {
-		case CardApplied:
+		case CardApplied, CardAlreadyApplied:
 			counts.Applied++
-		case CardSkippedChanged, CardSkippedAdviceChanged, CardSkippedNotEligible:
+		case CardSkippedChanged, CardSkippedAdviceChanged, CardSkippedNotEligible, CardSkippedNotWritten:
 			counts.Skipped++
 		case CardNotAttempted:
 			counts.NotAttempted++
@@ -612,6 +926,7 @@ func (e *Engine) PreviewRevert(ctx context.Context, session Session, batchID str
 	preview := RevertPreview{
 		BatchID:     batch.ID,
 		PoolID:      batch.PoolID,
+		Source:      batch.Source,
 		Provider:    batch.Provider,
 		ExpiresAtMS: batch.RevertExpiresAtMS,
 		Expired:     batch.RevertExpiresAtMS <= nowMS,
@@ -630,7 +945,7 @@ func (e *Engine) PreviewRevert(ctx context.Context, session Session, batchID str
 			RestorePriority: priorityOrZero(snapshot.OldPriority),
 		}
 		switch {
-		case !snapshot.Written:
+		case !snapshot.MayHaveWritten(batch):
 			card.Status = RevertSkippedNotWritten
 			card.Message = "这一批没有写这张"
 		case preview.Expired:
@@ -665,15 +980,17 @@ func (e *Engine) Revert(ctx context.Context, session Session, batchID string) (A
 	if e == nil || e.store == nil {
 		return ApplyResult{}, errors.New("lending engine is not initialized")
 	}
+	// A closed switch wins over a missing batch or an active managed loop: the
+	// contract promises one answer, 409 lending_disabled, before any lookup.
+	if err := e.ensureEnabled(ctx); err != nil {
+		return ApplyResult{}, err
+	}
 	original, err := e.store.Batch(ctx, batchID)
 	if err != nil {
 		return ApplyResult{}, err
 	}
 	if original.Action != ActionWrite {
 		return ApplyResult{}, ErrRevertNotAllowed
-	}
-	if err := e.ensureEnabled(ctx); err != nil {
-		return ApplyResult{}, err
 	}
 	if err := e.ensureManagedRevertAllowed(ctx, session, original.Provider); err != nil {
 		return ApplyResult{}, err
@@ -715,9 +1032,11 @@ func (e *Engine) Revert(ctx context.Context, session Session, batchID string) (A
 		}
 		live, ok := findLiveFile(roster.Files, snapshot.AuthIndex, snapshot.Name)
 		switch {
-		case !snapshot.Written:
-			card.Status = CardSkippedChanged
-			card.Message = "这一批没有写这张，不动它"
+		case !snapshot.MayHaveWritten(original):
+			// The preview calls this card skipped_not_written; the execution uses
+			// the same status so one card has one name in both phases.
+			card.Status = CardSkippedNotWritten
+			card.Message = "这一批没有写这张"
 		case !ok:
 			card.Status = CardSkippedChanged
 			card.ErrorCode = ErrorIdentityChanged
@@ -746,9 +1065,10 @@ func (e *Engine) Revert(ctx context.Context, session Session, batchID string) (A
 	provider, planType := splitPoolID(original.PoolID)
 	// The eligible cards still have an empty status: writeCards fills in applied,
 	// failed and not_attempted, so counting them here would count them twice.
-	// Requested counts what this revert set out to restore; a card skipped
-	// because the operator changed it is not a shortfall, which is why a revert
-	// whose restorable cards all succeed reports success next to skipped cards.
+	// Requested is this revert's work set: the cards whose live value still
+	// equals what this batch wrote. A card skipped because the operator changed
+	// it is outside the work set, so a revert whose restorable cards all succeed
+	// reports success next to skipped cards.
 	counts := Counts{Requested: len(plans)}
 	for _, card := range cards {
 		if card.Status != "" {
@@ -774,7 +1094,10 @@ func (e *Engine) Revert(ctx context.Context, session Session, batchID string) (A
 		}
 		reasonCode := ReasonAllChanged
 		summary := BatchSummary{Result: BatchNothingWritten, ReasonCode: reasonCode, Skipped: counts.Skipped}
-		if err := e.store.CompleteBatch(ctx, revertBatch.ID, summary, e.now().UnixMilli()); err != nil {
+		recCtx, cancel := e.recordContext(ctx)
+		err := e.store.CompleteBatch(recCtx, revertBatch.ID, summary, e.now().UnixMilli())
+		cancel()
+		if err != nil {
 			return ApplyResult{}, fmt.Errorf("%w: %v", ErrRecordUnavailable, err)
 		}
 		return ApplyResult{
@@ -805,6 +1128,7 @@ func (e *Engine) Revert(ctx context.Context, session Session, batchID string) (A
 			DisplayName: plan.result.DisplayName,
 			OldPriority: plan.oldPriority,
 			NewPriority: plan.target,
+			WriteState:  SnapshotPending,
 		})
 	}
 	if err := e.store.CreateBatch(ctx, revertBatch, revertSnapshots); err != nil {
@@ -826,8 +1150,30 @@ func (e *Engine) Adjustments(ctx context.Context, query AdjustmentQuery) (Adjust
 	if err != nil {
 		return AdjustmentPage{}, err
 	}
-	for index := range page.Items {
-		if page.Items[index].Result == "attempt" {
+	if len(page.Items) > 0 {
+		nowMS := e.now().UnixMilli()
+		batches := make(map[string]*Batch, len(page.Items))
+		for index := range page.Items {
+			if page.Items[index].Result != "attempt" {
+				continue
+			}
+			batch, seen := batches[page.Items[index].BatchID]
+			if !seen {
+				loaded, err := e.store.Batch(ctx, page.Items[index].BatchID)
+				if err == nil {
+					batch = &loaded
+				}
+				batches[page.Items[index].BatchID] = batch
+			}
+			// A live batch inside its budget is still writing, so its attempt row must
+			// not read as a failure while the page polls. Anything else - a batch
+			// that outlived its budget or could not be read - is interrupted.
+			if batch != nil && batch.Result == BatchRunning &&
+				nowMS-batch.CreatedAtMS <= e.options.BatchTimeout.Milliseconds() {
+				page.Items[index].Result = AdjustmentInProgress
+				page.Items[index].ErrorCode = ""
+				continue
+			}
 			page.Items[index].Result = "failure"
 			page.Items[index].ErrorCode = ErrorInterrupted
 		}
@@ -851,6 +1197,54 @@ func (e *Engine) CardAdjustmentCounts(ctx context.Context, authIndexes []string,
 	return e.store.AdjustmentCounts(ctx, authIndexes, sinceMS)
 }
 
-func (e *Engine) PruneBatches(ctx context.Context, beforeMS int64) (int64, error) {
-	return e.store.DeleteBatchesBefore(ctx, beforeMS)
+// RecoverInterrupted closes batches a previous process left running. Their
+// snapshots become uncertain, so a revert compares the live value instead of
+// claiming the batch never wrote a card. S10 calls this once at startup.
+func (e *Engine) RecoverInterrupted(ctx context.Context) (int, error) {
+	if e == nil || e.store == nil {
+		return 0, errors.New("lending engine is not initialized")
+	}
+	batches, err := e.store.RunningBatches(ctx)
+	if err != nil {
+		return 0, err
+	}
+	nowMS := e.now().UnixMilli()
+	recovered := 0
+	for _, batch := range batches {
+		snapshots, err := e.store.Snapshots(ctx, batch.ID)
+		if err != nil {
+			return recovered, err
+		}
+		applied := 0
+		for _, snapshot := range snapshots {
+			state := snapshot.WriteState
+			if state == SnapshotPending {
+				state = SnapshotUncertain
+				if err := e.store.SetSnapshotWriteState(ctx, batch.ID, snapshot.AuthIndex, state); err != nil {
+					return recovered, err
+				}
+			}
+			if state != SnapshotPending {
+				applied++
+			}
+		}
+		if err := e.store.InterruptAdjustments(ctx, batch.ID, nowMS, ErrorInterrupted); err != nil {
+			return recovered, err
+		}
+		notAttempted := batch.RequestedCount - applied
+		if notAttempted < 0 {
+			notAttempted = 0
+		}
+		summary := BatchSummary{
+			Result:       BatchInterrupted,
+			ReasonCode:   ReasonInterrupted,
+			Applied:      applied,
+			NotAttempted: notAttempted,
+		}
+		if err := e.store.CompleteBatch(ctx, batch.ID, summary, nowMS); err != nil {
+			return recovered, err
+		}
+		recovered++
+	}
+	return recovered, nil
 }

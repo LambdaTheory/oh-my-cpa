@@ -210,6 +210,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 			db.Close()
 			return nil, fmt.Errorf("build usage maintenance: %w", err)
 		}
+		usageMaintenance.SetLendingSnapshotRetention(cfg.Lending.SnapshotRetention)
 		handler.SetUsageMaintenance(usageMaintenance)
 	}
 	pipeline, err := buildUsagePipeline(cfg, repo, handler, logger, cipher, usageMaintenance)

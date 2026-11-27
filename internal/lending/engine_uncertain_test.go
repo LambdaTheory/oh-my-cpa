@@ -1,0 +1,580 @@
+package lending
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
+)
+
+type countingGate struct {
+	acquires int
+	busy     bool
+}
+
+func (g *countingGate) Acquire(context.Context) error {
+	g.acquires++
+	if g.busy {
+		return ErrWriteBusy
+	}
+	return nil
+}
+
+func (g *countingGate) Release() {}
+
+func singleCardApply(authIndex string, current *int, target int) ApplyRequest {
+	return ApplyRequest{
+		PoolID: testPoolID,
+		Cards: []ApplyCard{{
+			AuthIndex:       authIndex,
+			Name:            authIndex + ".json",
+			CurrentPriority: current,
+			TargetPriority:  target,
+		}},
+	}
+}
+
+// A timeout may have reached CPA. The readback proves the new value landed, so
+// the card is applied and the snapshot is written, which keeps the revert open.
+func TestApplyTimeoutThatReachedCPAIsAppliedAndRevertible(t *testing.T) {
+	store := newFakeStore()
+	gateway := &fakeGateway{
+		files:          []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}},
+		failPatchAt:    1,
+		patchFailure:   context.DeadlineExceeded,
+		applyOnFailure: true,
+	}
+	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), singleCardApply("codex-a", intPtr(0), 10))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Result != BatchSuccess || result.Counts.Applied != 1 || result.Cards[0].Status != CardApplied {
+		t.Fatalf("result = %+v, want one applied card", result)
+	}
+	snapshots := store.snapshots[result.BatchID]
+	if len(snapshots) != 1 || snapshots[0].WriteState != SnapshotWritten {
+		t.Fatalf("snapshots = %+v, want one written", snapshots)
+	}
+	if len(store.adjustments) != 1 || store.adjustments[0].Result != "success" {
+		t.Fatalf("adjustments = %+v, want one success", store.adjustments)
+	}
+
+	reverted, err := engine.Revert(context.Background(), testSession(gateway, quotaEmptyAdvice()), result.BatchID)
+	if err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if reverted.Result != BatchSuccess || reverted.Counts.Applied != 1 || gateway.files[0].Priority != 0 {
+		t.Fatalf("revert = %+v priority = %d, want the old value restored", reverted, gateway.files[0].Priority)
+	}
+}
+
+// Neither the PATCH answer nor the readback is available, so the card is
+// uncertain. It still counts as a failure, the next card is not attempted, and
+// the revert compares the live value instead of claiming nothing was written.
+func TestApplyTimeoutWithUnavailableReadbackIsUnknown(t *testing.T) {
+	store := newFakeStore()
+	gateway := &fakeGateway{
+		files: []management.AuthFile{
+			{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0},
+			{AuthIndex: "codex-b", Name: "codex-b.json", Priority: 20},
+		},
+		failPatchAt:        1,
+		patchFailure:       context.DeadlineExceeded,
+		applyOnFailure:     true,
+		failAuthAfterPatch: true,
+	}
+	advice := adviceWith(testPoolID,
+		advisedCard("codex-a", "codex-a.json", 0, 10),
+		advisedCard("codex-b", "codex-b.json", 20, 30),
+	)
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), ApplyRequest{
+		PoolID: testPoolID,
+		Cards: []ApplyCard{
+			{AuthIndex: "codex-a", Name: "codex-a.json", CurrentPriority: intPtr(0), TargetPriority: 10},
+			{AuthIndex: "codex-b", Name: "codex-b.json", CurrentPriority: intPtr(20), TargetPriority: 30},
+		},
+	})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardUnknown || !strings.Contains(result.Cards[0].Message, "请到卡详情核对") {
+		t.Fatalf("first card = %+v, want unknown with the review message", result.Cards[0])
+	}
+	if strings.Contains(result.Cards[0].Message, "没有写进去") {
+		t.Fatalf("message %q must not claim the write did not happen", result.Cards[0].Message)
+	}
+	if result.Cards[1].Status != CardNotAttempted {
+		t.Fatalf("second card = %+v, want not_attempted", result.Cards[1])
+	}
+	if result.Result != BatchNothingWritten || result.ReasonCode != ReasonUnknown {
+		t.Fatalf("batch = %s/%s, want nothing_written/unknown", result.Result, result.ReasonCode)
+	}
+	if snapshots := store.snapshots[result.BatchID]; len(snapshots) != 2 || snapshots[0].WriteState != SnapshotUncertain {
+		t.Fatalf("snapshots = %+v, want the first card uncertain", snapshots)
+	}
+
+	gateway.failAuthAfterPatch = false
+	reverted, err := engine.Revert(context.Background(), testSession(gateway, quotaEmptyAdvice()), result.BatchID)
+	if err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if reverted.Counts.Applied != 1 || gateway.files[0].Priority != 0 {
+		t.Fatalf("revert = %+v priority = %d, want the uncertain card restored", reverted, gateway.files[0].Priority)
+	}
+}
+
+// An explicit 4xx is a definite refusal: the snapshot stays pending and the
+// revert reports that this batch never wrote the card.
+func TestApplyExplicitRejectionIsDefinitelyNotWritten(t *testing.T) {
+	store := newFakeStore()
+	gateway := &fakeGateway{
+		files:       []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}},
+		failPatchAt: 1,
+	}
+	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), singleCardApply("codex-a", intPtr(0), 10))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardRefused || result.Result != BatchNothingWritten || result.ReasonCode != ReasonRefused {
+		t.Fatalf("result = %+v, want refused/nothing_written", result)
+	}
+	if snapshots := store.snapshots[result.BatchID]; len(snapshots) != 1 || snapshots[0].WriteState != SnapshotPending {
+		t.Fatalf("snapshots = %+v, want pending", snapshots)
+	}
+	preview, err := engine.PreviewRevert(context.Background(), testSession(gateway, quotaEmptyAdvice()), result.BatchID)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if preview.Cards[0].Status != RevertSkippedNotWritten {
+		t.Fatalf("preview card = %+v, want skipped_not_written", preview.Cards[0])
+	}
+}
+
+// A PATCH that answers success but cannot be read back is uncertain, not a
+// mismatch and not a claim that the write failed.
+func TestApplySuccessfulPatchWithUnavailableReadbackIsUnknown(t *testing.T) {
+	store := newFakeStore()
+	gateway := &fakeGateway{
+		files:              []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}},
+		failAuthAfterPatch: true,
+	}
+	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), singleCardApply("codex-a", intPtr(0), 10))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardUnknown || result.ReasonCode != ReasonUnknown {
+		t.Fatalf("result = %+v, want unknown", result)
+	}
+	if snapshots := store.snapshots[result.BatchID]; snapshots[0].WriteState != SnapshotUncertain {
+		t.Fatalf("snapshot = %+v, want uncertain", snapshots[0])
+	}
+}
+
+// A client disconnect must not leave the already-written card unrecorded. The
+// outcome write uses a detached context, and the batch is finished rather than
+// left running.
+func TestApplyClientCancelKeepsWrittenCardRevertible(t *testing.T) {
+	store := newFakeStore()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gateway := &fakeGateway{
+		files: []management.AuthFile{
+			{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0},
+			{AuthIndex: "codex-b", Name: "codex-b.json", Priority: 20},
+		},
+		applyOnFailure: true,
+		afterPatch: func(count int) {
+			if count == 1 {
+				cancel()
+			}
+		},
+	}
+	advice := adviceWith(testPoolID,
+		advisedCard("codex-a", "codex-a.json", 0, 10),
+		advisedCard("codex-b", "codex-b.json", 20, 30),
+	)
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(ctx, testSession(gateway, advice), ApplyRequest{
+		PoolID: testPoolID,
+		Cards: []ApplyCard{
+			{AuthIndex: "codex-a", Name: "codex-a.json", CurrentPriority: intPtr(0), TargetPriority: 10},
+			{AuthIndex: "codex-b", Name: "codex-b.json", CurrentPriority: intPtr(20), TargetPriority: 30},
+		},
+	})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardApplied || result.Result == BatchRunning {
+		t.Fatalf("result = %+v, want the written card applied and the batch finished", result)
+	}
+	stored := store.batches[result.BatchID]
+	if stored.Result == BatchRunning || stored.CompletedAtMS == nil {
+		t.Fatalf("stored batch = %+v, want a completed result", stored)
+	}
+	if snapshots := store.snapshots[result.BatchID]; snapshots[0].WriteState != SnapshotWritten {
+		t.Fatalf("snapshot = %+v, want written", snapshots[0])
+	}
+	reverted, err := engine.Revert(context.Background(), testSession(gateway, quotaEmptyAdvice()), result.BatchID)
+	if err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if reverted.Counts.Applied != 1 || gateway.files[0].Priority != 0 {
+		t.Fatalf("revert = %+v priority = %d, want codex-a restored", reverted, gateway.files[0].Priority)
+	}
+}
+
+// When the snapshot state cannot be stored the batch is marked needs_review,
+// the warning is a stable code rather than the database error, and the revert
+// still restores a card whose live value is the batch's new number.
+func TestApplySnapshotRecordFailureNeedsReviewAndStaysRevertible(t *testing.T) {
+	store := newFakeStore()
+	store.failMarkSnapshot = true
+	gateway := &fakeGateway{
+		files: []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}},
+	}
+	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), singleCardApply("codex-a", intPtr(0), 10))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Result != BatchNeedsReview || result.Cards[0].Status != CardApplied {
+		t.Fatalf("result = %+v, want needs_review with the card applied", result)
+	}
+	if len(result.Warnings) != 1 || result.Warnings[0] != WarningSnapshotNotRecorded {
+		t.Fatalf("warnings = %v, want one stable snapshot_not_recorded code", result.Warnings)
+	}
+	for _, warning := range result.Warnings {
+		if strings.Contains(warning, "database") {
+			t.Fatalf("warning %q carries the raw error text", warning)
+		}
+	}
+
+	store.failMarkSnapshot = false
+	reverted, err := engine.Revert(context.Background(), testSession(gateway, quotaEmptyAdvice()), result.BatchID)
+	if err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if reverted.Counts.Applied != 1 || gateway.files[0].Priority != 0 {
+		t.Fatalf("revert = %+v priority = %d, want the card restored", reverted, gateway.files[0].Priority)
+	}
+}
+
+// A batch left running by a restarted process is closed as interrupted, its
+// attempt rows become failures, and its unresolved snapshots become uncertain
+// so a revert compares the live value.
+func TestRecoverInterruptedClosesRunningBatch(t *testing.T) {
+	store := newFakeStore()
+	nowMS := testClock()().UnixMilli()
+	store.batches["batch-run"] = Batch{
+		ID: "batch-run", PoolID: testPoolID, Provider: "codex", PlanType: "pro",
+		Source: SourceManual, Action: ActionWrite, Reason: "按推荐配置", Result: BatchRunning,
+		RequestedCount: 2, CreatedAtMS: nowMS - 60_000, RevertExpiresAtMS: nowMS + 3_600_000,
+	}
+	store.snapshots["batch-run"] = []Snapshot{
+		{BatchID: "batch-run", AuthIndex: "codex-a", Name: "codex-a.json", OldPriority: intPtr(0), NewPriority: 10, WriteState: SnapshotPending},
+		{BatchID: "batch-run", AuthIndex: "codex-b", Name: "codex-b.json", OldPriority: intPtr(5), NewPriority: 20, WriteState: SnapshotPending},
+	}
+	store.adjustments = []Adjustment{{
+		ID: 1, BatchID: "batch-run", OccurredAtMS: nowMS - 60_000, Source: SourceManual,
+		Action: ActionWrite, PoolID: testPoolID, Provider: "codex", AuthIndex: "codex-a",
+		Name: "codex-a.json", NewPriority: 10, Result: "attempt",
+	}}
+	gateway := &fakeGateway{files: []management.AuthFile{
+		{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 10},
+		{AuthIndex: "codex-b", Name: "codex-b.json", Priority: 5},
+	}}
+	engine := New(store, nil, testClock(), testOptions())
+
+	recovered, err := engine.RecoverInterrupted(context.Background())
+	if err != nil || recovered != 1 {
+		t.Fatalf("recovered = %d err = %v, want one interrupted batch", recovered, err)
+	}
+	stored := store.batches["batch-run"]
+	if stored.Result != BatchInterrupted || stored.CompletedAtMS == nil {
+		t.Fatalf("batch = %+v, want interrupted and completed", stored)
+	}
+	for _, snapshot := range store.snapshots["batch-run"] {
+		if snapshot.WriteState != SnapshotUncertain {
+			t.Fatalf("snapshot = %+v, want uncertain", snapshot)
+		}
+	}
+	if store.adjustments[0].Result != "failure" || store.adjustments[0].ErrorCode != ErrorInterrupted {
+		t.Fatalf("adjustment = %+v, want failure/interrupted", store.adjustments[0])
+	}
+
+	reverted, err := engine.Revert(context.Background(), testSession(gateway, quotaEmptyAdvice()), "batch-run")
+	if err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if reverted.Counts.Applied != 1 || gateway.files[0].Priority != 0 {
+		t.Fatalf("revert = %+v, want only codex-a restored", reverted)
+	}
+	if gateway.files[1].Priority != 5 {
+		t.Fatalf("codex-b priority = %d, an untouched card must not move", gateway.files[1].Priority)
+	}
+}
+
+// The retry rule: a single-card retry whose live value already equals the batch
+// target reports already_applied, writes nothing, and is not skipped as a
+// concurrent edit.
+func TestApplyRetryFindsTheNumberAlreadyInPlace(t *testing.T) {
+	store := newFakeStore()
+	gateway := &fakeGateway{
+		files: []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 10}},
+	}
+	advice := adviceWith(testPoolID, quota.LendingCard{
+		AuthIndex: "codex-a", Name: "codex-a.json", DisplayName: "codex-a@example.test",
+		Priority: intPtr(10), PriorityKnown: true, CanEditPriority: true,
+		SuggestedPriority: intPtr(10), NeedsChange: boolPtr(false),
+	})
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), singleCardApply("codex-a", intPtr(0), 10))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardAlreadyApplied || result.Result != BatchSuccess || result.Counts.Applied != 1 {
+		t.Fatalf("result = %+v, want already_applied and success", result)
+	}
+	if len(gateway.patches) != 0 {
+		t.Fatalf("patches = %v, an already effective card must not be written", gateway.patchNames())
+	}
+	if len(store.adjustments) != 1 || store.adjustments[0].Result != "success" ||
+		!strings.Contains(store.adjustments[0].Reason, "重试时读到已是 10") {
+		t.Fatalf("adjustments = %+v, want one success carrying the retry reason", store.adjustments)
+	}
+	if result.Revert != nil {
+		t.Fatalf("revert = %+v, a batch that wrote nothing must not offer one", result.Revert)
+	}
+}
+
+func TestApplyEligibilityGatesSkipTheCard(t *testing.T) {
+	cases := map[string]quota.LendingCard{
+		"cannot edit": {
+			AuthIndex: "codex-a", Name: "codex-a.json", Priority: intPtr(0), PriorityKnown: true,
+			CanEditPriority: false, SuggestedPriority: intPtr(10), NeedsChange: boolPtr(true),
+		},
+		"priority unknown": {
+			AuthIndex: "codex-a", Name: "codex-a.json", Priority: nil, PriorityKnown: false,
+			CanEditPriority: true, SuggestedPriority: intPtr(10), NeedsChange: boolPtr(true),
+		},
+		"needs no change": {
+			AuthIndex: "codex-a", Name: "codex-a.json", Priority: intPtr(0), PriorityKnown: true,
+			CanEditPriority: true, SuggestedPriority: intPtr(10), NeedsChange: boolPtr(false),
+		},
+	}
+	for name, card := range cases {
+		t.Run(name, func(t *testing.T) {
+			store := newFakeStore()
+			gateway := &fakeGateway{files: []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}}}
+			engine := New(store, nil, testClock(), testOptions())
+			result, err := engine.Apply(context.Background(), testSession(gateway, adviceWith(testPoolID, card)), singleCardApply("codex-a", intPtr(0), 10))
+			if err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			if result.Cards[0].Status != CardSkippedNotEligible {
+				t.Fatalf("card = %+v, want skipped_not_eligible", result.Cards[0])
+			}
+			if len(gateway.patches) != 0 {
+				t.Fatal("an ineligible card must not be written")
+			}
+		})
+	}
+}
+
+func TestApplyRejectsDuplicateAuthIndexAndTooManyCards(t *testing.T) {
+	store := newFakeStore()
+	engine := New(store, nil, testClock(), testOptions())
+	session := testSession(&fakeGateway{}, quotaEmptyAdvice())
+
+	duplicate := ApplyRequest{PoolID: testPoolID, Cards: []ApplyCard{
+		{AuthIndex: "codex-a", Name: "codex-a.json", TargetPriority: 1},
+		{AuthIndex: "codex-a", Name: "codex-a.json", TargetPriority: 2},
+	}}
+	if _, err := engine.Apply(context.Background(), session, duplicate); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("duplicate err = %v, want invalid request", err)
+	}
+
+	many := ApplyRequest{PoolID: testPoolID}
+	for index := 0; index <= maxBatchCards; index++ {
+		name := "codex-" + string(rune('a'+index%26)) + string(rune('0'+index/26))
+		many.Cards = append(many.Cards, ApplyCard{AuthIndex: name, Name: name + ".json", TargetPriority: 1})
+	}
+	if _, err := engine.Apply(context.Background(), session, many); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("oversize err = %v, want invalid request", err)
+	}
+}
+
+func TestApplyNilEnabledIsDisabled(t *testing.T) {
+	store := newFakeStore()
+	engine := New(store, nil, testClock(), Options{})
+	_, err := engine.Apply(context.Background(), testSession(&fakeGateway{}, quotaEmptyAdvice()), singleCardApply("codex-a", intPtr(0), 10))
+	if !errors.Is(err, ErrLendingDisabled) {
+		t.Fatalf("err = %v, want ErrLendingDisabled when Enabled is nil", err)
+	}
+	if len(store.batches) != 0 {
+		t.Fatal("a closed switch must not create a batch")
+	}
+}
+
+// The switch check must come before the write lock: a closed switch answers
+// disabled without waiting on or taking the gate.
+func TestApplyChecksEnabledBeforeTheWriteLock(t *testing.T) {
+	store := newFakeStore()
+	gate := &countingGate{busy: true}
+	engine := New(store, gate, testClock(), Options{Enabled: func(context.Context) (bool, string) { return false, "master_switch_off" }})
+	_, err := engine.Apply(context.Background(), testSession(&fakeGateway{}, quotaEmptyAdvice()), singleCardApply("codex-a", intPtr(0), 10))
+	if !errors.Is(err, ErrLendingDisabled) {
+		t.Fatalf("err = %v, want ErrLendingDisabled", err)
+	}
+	if gate.acquires != 0 {
+		t.Fatalf("gate acquired %d times, a closed switch must not touch it", gate.acquires)
+	}
+}
+
+// A closed switch wins over the managed state too, so the answer is always
+// lending_disabled rather than a managed-active error.
+func TestRevertChecksEnabledBeforeManagedState(t *testing.T) {
+	store := newFakeStore()
+	seedWrittenBatch(store, "batch-1", testClock()().UnixMilli()+3_600_000,
+		Snapshot{AuthIndex: "codex-a", Name: "codex-a.json", OldPriority: intPtr(0), NewPriority: 10})
+	engine := New(store, nil, testClock(), Options{Enabled: func(context.Context) (bool, string) { return false, "master_switch_off" }})
+	session := testSession(&fakeGateway{}, quotaEmptyAdvice())
+	session.ManagedState = func(context.Context, string) (ManagedState, error) { return ManagedRunning, nil }
+
+	_, err := engine.Revert(context.Background(), session, "batch-1")
+	if !errors.Is(err, ErrLendingDisabled) {
+		t.Fatalf("err = %v, want ErrLendingDisabled before the managed-state check", err)
+	}
+}
+
+func TestRevertRefusesWhileManagedIdleOrRunning(t *testing.T) {
+	for _, state := range []ManagedState{ManagedRunning, ManagedIdle} {
+		t.Run(string(state), func(t *testing.T) {
+			store := newFakeStore()
+			seedWrittenBatch(store, "batch-1", testClock()().UnixMilli()+3_600_000,
+				Snapshot{AuthIndex: "codex-a", Name: "codex-a.json", OldPriority: intPtr(0), NewPriority: 10})
+			engine := New(store, nil, testClock(), testOptions())
+			session := testSession(&fakeGateway{}, quotaEmptyAdvice())
+			session.ManagedState = func(context.Context, string) (ManagedState, error) { return state, nil }
+			_, err := engine.Revert(context.Background(), session, "batch-1")
+			var active *ManagedActiveError
+			if !errors.As(err, &active) || active.State != state {
+				t.Fatalf("err = %v, want ManagedActiveError in state %s", err, state)
+			}
+		})
+	}
+}
+
+// A readback that answers but no longer lists the card leaves the result
+// unknown: the roster is the only evidence, and an absent card is not proof
+// that the PATCH was refused.
+func TestApplyReadbackThatDropsTheCardIsUnknown(t *testing.T) {
+	store := newFakeStore()
+	gateway := &fakeGateway{
+		files:          []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}},
+		omitAfterPatch: "codex-a",
+	}
+	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), singleCardApply("codex-a", intPtr(0), 10))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardUnknown || result.Cards[0].ErrorCode != ErrorWriteUnknown {
+		t.Fatalf("card = %+v, want unknown", result.Cards[0])
+	}
+	if snapshots := store.snapshots[result.BatchID]; len(snapshots) != 1 || snapshots[0].WriteState != SnapshotUncertain {
+		t.Fatalf("snapshots = %+v, want one uncertain", snapshots)
+	}
+	if len(store.adjustments) != 1 || store.adjustments[0].Result != AdjustmentUncertain {
+		t.Fatalf("adjustments = %+v, want one uncertain outcome", store.adjustments)
+	}
+}
+
+// The batch budget is a stop reason of its own: the card in flight is unknown,
+// every later card is not_attempted, and the batch says batch_timeout.
+func TestApplyBatchTimeoutStopsWithUnknown(t *testing.T) {
+	store := newFakeStore()
+	gateway := &fakeGateway{
+		files: []management.AuthFile{
+			{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0},
+			{AuthIndex: "codex-b", Name: "codex-b.json", Priority: 20},
+		},
+		patchDelay: 60 * time.Millisecond,
+	}
+	advice := adviceWith(testPoolID,
+		advisedCard("codex-a", "codex-a.json", 0, 10),
+		advisedCard("codex-b", "codex-b.json", 20, 30),
+	)
+	options := testOptions()
+	options.BatchTimeout = 25 * time.Millisecond
+	engine := New(store, nil, testClock(), options)
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), ApplyRequest{
+		PoolID: testPoolID,
+		Cards: []ApplyCard{
+			{AuthIndex: "codex-a", Name: "codex-a.json", CurrentPriority: intPtr(0), TargetPriority: 10},
+			{AuthIndex: "codex-b", Name: "codex-b.json", CurrentPriority: intPtr(20), TargetPriority: 30},
+		},
+	})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardUnknown {
+		t.Fatalf("first card = %+v, want unknown", result.Cards[0])
+	}
+	if result.Cards[1].Status != CardNotAttempted {
+		t.Fatalf("second card = %+v, want not_attempted", result.Cards[1])
+	}
+	if result.Result != BatchNothingWritten || result.ReasonCode != ReasonBatchTimeout {
+		t.Fatalf("batch = %s/%s, want nothing_written/batch_timeout", result.Result, result.ReasonCode)
+	}
+	if len(store.adjustments) != 1 || store.adjustments[0].Result != AdjustmentUncertain {
+		t.Fatalf("adjustments = %+v, want one uncertain outcome", store.adjustments)
+	}
+}
+
+// A slow gateway that still answers inside the budget is a normal success; the
+// deadline must not turn latency into an unknown result.
+func TestApplySlowGatewayWithinTheBudgetSucceeds(t *testing.T) {
+	store := newFakeStore()
+	gateway := &fakeGateway{
+		files:      []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}},
+		patchDelay: 10 * time.Millisecond,
+	}
+	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
+	options := testOptions()
+	options.BatchTimeout = time.Second
+	engine := New(store, nil, testClock(), options)
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), singleCardApply("codex-a", intPtr(0), 10))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Result != BatchSuccess || result.Cards[0].Status != CardApplied {
+		t.Fatalf("result = %+v, want one applied card", result)
+	}
+	if len(store.adjustments) != 1 || store.adjustments[0].Result != "success" {
+		t.Fatalf("adjustments = %+v, want one success", store.adjustments)
+	}
+}

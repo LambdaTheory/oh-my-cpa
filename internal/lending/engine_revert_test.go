@@ -25,7 +25,7 @@ func seedWrittenBatch(store *fakeStore, batchID string, expiresAtMS int64, snaps
 	}
 	for index := range snapshots {
 		snapshots[index].BatchID = batchID
-		snapshots[index].Written = true
+		snapshots[index].WriteState = SnapshotWritten
 	}
 	store.snapshots[batchID] = append([]Snapshot(nil), snapshots...)
 }
@@ -43,7 +43,7 @@ func TestPreviewRevertClassifiesEveryCard(t *testing.T) {
 		Snapshot{AuthIndex: "codex-c", Name: "codex-c.json", OldPriority: intPtr(0), NewPriority: 10},
 		Snapshot{AuthIndex: "codex-d", Name: "codex-d.json", OldPriority: intPtr(0), NewPriority: 10},
 	)
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 
 	preview, err := engine.PreviewRevert(context.Background(), testSession(gateway, quotaEmptyAdvice()), "batch-1")
 	if err != nil {
@@ -81,7 +81,7 @@ func TestRevertRestoresOnlyUntouchedCards(t *testing.T) {
 		Snapshot{AuthIndex: "codex-b", Name: "codex-b.json", OldPriority: intPtr(10), NewPriority: 20},
 		Snapshot{AuthIndex: "codex-c", Name: "codex-c.json", OldPriority: intPtr(0), NewPriority: 10},
 	)
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 
 	result, err := engine.Revert(context.Background(), testSession(gateway, quotaEmptyAdvice()), "batch-1")
 	if err != nil {
@@ -120,7 +120,7 @@ func TestRevertStopsWhenTheRestoreIsRefused(t *testing.T) {
 		Snapshot{AuthIndex: "codex-a", Name: "codex-a.json", OldPriority: intPtr(0), NewPriority: 10},
 		Snapshot{AuthIndex: "codex-b", Name: "codex-b.json", OldPriority: intPtr(0), NewPriority: 20},
 	)
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 
 	result, err := engine.Revert(context.Background(), testSession(gateway, quotaEmptyAdvice()), "batch-1")
 	if err != nil {
@@ -140,7 +140,7 @@ func TestRevertRefusesExpiredBatch(t *testing.T) {
 	seedWrittenBatch(store, "batch-1", testClock()().UnixMilli()-1,
 		Snapshot{AuthIndex: "codex-a", Name: "codex-a.json", OldPriority: intPtr(0), NewPriority: 10},
 	)
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 
 	_, err := engine.Revert(context.Background(), testSession(gateway, quotaEmptyAdvice()), "batch-1")
 	if !errors.Is(err, ErrRevertExpired) {
@@ -157,7 +157,7 @@ func TestRevertRefusesWhileManagedLoopIsActive(t *testing.T) {
 	seedWrittenBatch(store, "batch-1", testClock()().UnixMilli()+3_600_000,
 		Snapshot{AuthIndex: "codex-a", Name: "codex-a.json", OldPriority: intPtr(0), NewPriority: 10},
 	)
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 	session := testSession(gateway, quotaEmptyAdvice())
 	session.ManagedState = func(context.Context, string) (ManagedState, error) { return ManagedRunning, nil }
 
@@ -177,7 +177,7 @@ func TestRevertAllowedWhilePaused(t *testing.T) {
 	seedWrittenBatch(store, "batch-1", testClock()().UnixMilli()+3_600_000,
 		Snapshot{AuthIndex: "codex-a", Name: "codex-a.json", OldPriority: intPtr(0), NewPriority: 10},
 	)
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 	session := testSession(gateway, quotaEmptyAdvice())
 	session.ManagedState = func(context.Context, string) (ManagedState, error) { return ManagedPaused, nil }
 
@@ -208,7 +208,7 @@ func TestRevertRefusesWhenDisabled(t *testing.T) {
 func TestRevertRefusesRevertBatch(t *testing.T) {
 	store := newFakeStore()
 	store.batches["revert-1"] = Batch{ID: "revert-1", PoolID: testPoolID, Provider: "codex", Action: ActionRevert}
-	engine := New(store, nil, testClock(), Options{})
+	engine := New(store, nil, testClock(), testOptions())
 	gateway := &fakeGateway{}
 
 	_, err := engine.Revert(context.Background(), testSession(gateway, quotaEmptyAdvice()), "revert-1")

@@ -39,7 +39,7 @@ type LendingSnapshotRecord struct {
 	DisplayName string
 	OldPriority *int
 	NewPriority int
-	Written     bool
+	WriteState  string
 }
 
 type LendingAdjustmentRecord struct {
@@ -120,16 +120,16 @@ func (r *Repository) CreateLendingBatch(ctx context.Context, batch LendingBatchR
 		return fmt.Errorf("insert lending batch: %w", err)
 	}
 	for _, snapshot := range snapshots {
-		written := 0
-		if snapshot.Written {
-			written = 1
+		state := snapshot.WriteState
+		if state == "" {
+			state = "pending"
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO quota_lending_write_snapshots (batch_id, auth_index, name, display_name,
-				old_priority, new_priority, written)
+				old_priority, new_priority, write_state)
 			VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			snapshot.BatchID, snapshot.AuthIndex, snapshot.Name, snapshot.DisplayName,
-			nullableInt(snapshot.OldPriority), snapshot.NewPriority, written,
+			nullableInt(snapshot.OldPriority), snapshot.NewPriority, state,
 		); err != nil {
 			return fmt.Errorf("insert lending snapshot: %w", err)
 		}
@@ -233,7 +233,7 @@ func (r *Repository) LendingSnapshots(ctx context.Context, batchID string) ([]Le
 		return nil, errors.New("repository is not initialized")
 	}
 	rows, err := r.SQL().QueryContext(ctx, `
-		SELECT batch_id, auth_index, name, display_name, old_priority, new_priority, written
+		SELECT batch_id, auth_index, name, display_name, old_priority, new_priority, write_state
 		FROM quota_lending_write_snapshots WHERE batch_id = ? ORDER BY auth_index`, batchID)
 	if err != nil {
 		return nil, fmt.Errorf("read lending snapshots: %w", err)
@@ -243,16 +243,14 @@ func (r *Repository) LendingSnapshots(ctx context.Context, batchID string) ([]Le
 	for rows.Next() {
 		var snapshot LendingSnapshotRecord
 		var oldPriority sql.NullInt64
-		var written int
 		if err := rows.Scan(&snapshot.BatchID, &snapshot.AuthIndex, &snapshot.Name,
-			&snapshot.DisplayName, &oldPriority, &snapshot.NewPriority, &written); err != nil {
+			&snapshot.DisplayName, &oldPriority, &snapshot.NewPriority, &snapshot.WriteState); err != nil {
 			return nil, fmt.Errorf("scan lending snapshot: %w", err)
 		}
 		if oldPriority.Valid {
 			value := int(oldPriority.Int64)
 			snapshot.OldPriority = &value
 		}
-		snapshot.Written = written != 0
 		result = append(result, snapshot)
 	}
 	if err := rows.Err(); err != nil {
@@ -261,14 +259,14 @@ func (r *Repository) LendingSnapshots(ctx context.Context, batchID string) ([]Le
 	return result, nil
 }
 
-func (r *Repository) MarkLendingSnapshotWritten(ctx context.Context, batchID, authIndex string) error {
+func (r *Repository) SetLendingSnapshotWriteState(ctx context.Context, batchID, authIndex, state string) error {
 	if r == nil || r.SQL() == nil {
 		return errors.New("repository is not initialized")
 	}
 	if _, err := r.SQL().ExecContext(ctx, `
-		UPDATE quota_lending_write_snapshots SET written = 1
-		WHERE batch_id = ? AND auth_index = ?`, batchID, authIndex); err != nil {
-		return fmt.Errorf("mark lending snapshot written: %w", err)
+		UPDATE quota_lending_write_snapshots SET write_state = ?
+		WHERE batch_id = ? AND auth_index = ?`, state, batchID, authIndex); err != nil {
+		return fmt.Errorf("set lending snapshot state: %w", err)
 	}
 	return nil
 }
@@ -359,6 +357,48 @@ func (r *Repository) BeginLendingAdjustment(ctx context.Context, adjustment Lend
 	return id, nil
 }
 
+// RecordLendingSettlement appends one already-settled row: a retry that found
+// the target in place did not write, so there is no attempt row and no PATCH,
+// but the record must still say the card is effective. It is written in the
+// same transaction as its one success audit event.
+func (r *Repository) RecordLendingSettlement(ctx context.Context, adjustment LendingAdjustmentRecord, meta LendingAuditMeta) error {
+	if r == nil || r.SQL() == nil {
+		return errors.New("repository is not initialized")
+	}
+	tx, err := r.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin lending settlement: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO quota_lending_adjustments (batch_id, occurred_at_ms, completed_at_ms, source,
+			action, pool_id, provider, auth_index, name, display_name, old_priority,
+			new_priority, reason, result, error_code)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'success', '')`,
+		adjustment.BatchID, adjustment.OccurredAtMS, adjustment.OccurredAtMS, adjustment.Source,
+		adjustment.Action, adjustment.PoolID, adjustment.Provider, adjustment.AuthIndex,
+		adjustment.Name, adjustment.DisplayName, nullableInt(adjustment.OldPriority),
+		adjustment.NewPriority, adjustment.Reason,
+	); err != nil {
+		return fmt.Errorf("insert lending settlement: %w", err)
+	}
+	if _, err := insertAuditEvent(ctx, tx, AuditEvent{
+		OccurredAtMS:  adjustment.OccurredAtMS,
+		Action:        lendingAuditAction(adjustment.Action),
+		TargetType:    "auth_file",
+		TargetID:      adjustment.Name,
+		Result:        "success",
+		RequestID:     meta.RequestID,
+		SourceSummary: meta.SourceSummary,
+		Details:       lendingAdjustmentDetails(adjustment, meta),
+	}); err != nil {
+		return fmt.Errorf("record lending settlement audit: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit lending settlement: %w", err)
+	}
+	return nil
+}
 func (r *Repository) CompleteLendingAdjustment(ctx context.Context, id int64, result, errorCode string, meta LendingAuditMeta, completedAtMS int64) error {
 	if r == nil || r.SQL() == nil {
 		return errors.New("repository is not initialized")
@@ -436,8 +476,20 @@ func (r *Repository) LatestRevertableLendingBatch(ctx context.Context, poolID st
 	}
 	batch, err := scanLendingBatch(r.SQL().QueryRowContext(ctx, `SELECT `+lendingBatchColumns+`
 		FROM quota_lending_write_batches
-		WHERE pool_id = ? AND action = 'write' AND source = 'manual'
-			AND applied_count > 0 AND revert_expires_at_ms > ?
+		-- A batch is revertible whether an operator or the managed loop wrote it:
+		-- the console offers the newest one, and the response says which source.
+		WHERE pool_id = ? AND action = 'write'
+			AND revert_expires_at_ms > ?
+			-- A card that was written or may have been written is revertible even when
+			-- the batch never completed: applied_count is only set by CompleteBatch, so
+			-- an interrupted batch would otherwise lose its revert entry point.
+			AND EXISTS (SELECT 1 FROM quota_lending_write_snapshots AS written
+				WHERE written.batch_id = quota_lending_write_batches.id
+					AND written.write_state IN ('written', 'uncertain'))
+			AND NOT EXISTS (
+				SELECT 1 FROM quota_lending_write_batches AS reverted
+				WHERE reverted.action = 'revert' AND reverted.revert_of_batch_id = quota_lending_write_batches.id
+					AND reverted.result = 'success')
 		ORDER BY created_at_ms DESC, id DESC LIMIT 1`, poolID, nowMS))
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil
@@ -549,15 +601,15 @@ func (r *Repository) LendingAdjustments(ctx context.Context, query LendingAdjust
 func parseLendingCursor(cursor string) (int64, int64, error) {
 	parts := strings.SplitN(strings.TrimSpace(cursor), ":", 2)
 	if len(parts) != 2 {
-		return 0, 0, errors.New("invalid lending cursor")
+		return 0, 0, ErrInvalidCursor
 	}
 	occurred, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil {
-		return 0, 0, errors.New("invalid lending cursor")
+		return 0, 0, ErrInvalidCursor
 	}
 	id, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil {
-		return 0, 0, errors.New("invalid lending cursor")
+		return 0, 0, ErrInvalidCursor
 	}
 	return occurred, id, nil
 }
@@ -612,6 +664,8 @@ func (r *Repository) LastLendingAdjustmentAt(ctx context.Context, poolID string)
 	}
 	var value sql.NullInt64
 	err := r.SQL().QueryRowContext(ctx, `
+		-- Any successful card write counts, manual or automatic, write or revert:
+		-- the managed loop paces itself from the last time the pool actually moved.
 		SELECT MAX(occurred_at_ms) FROM quota_lending_adjustments
 		WHERE pool_id = ? AND result = 'success'`, poolID).Scan(&value)
 	if err != nil {
@@ -641,6 +695,9 @@ func (r *Repository) LendingAdjustmentCounts(ctx context.Context, authIndexes []
 	rows, err := r.SQL().QueryContext(ctx, `
 		SELECT auth_index, COUNT(1) FROM quota_lending_adjustments
 		WHERE occurred_at_ms >= ? AND action = 'write' AND result = 'success'
+			-- The daily per-card limit only counts automatic writes; an operator's
+			-- manual write must not spend the managed loop's budget.
+			AND source = 'auto'
 			AND auth_index IN (`+strings.Join(placeholders, ",")+`)
 		GROUP BY auth_index`, args...)
 	if err != nil {
@@ -661,29 +718,52 @@ func (r *Repository) LendingAdjustmentCounts(ctx context.Context, authIndexes []
 	return result, nil
 }
 
-func (r *Repository) DeleteLendingBatchesBefore(ctx context.Context, beforeMS int64) (int64, error) {
+// RunningLendingBatches lists batches a previous process never finished. The
+// engine closes them on startup so their cards can still be reverted.
+func (r *Repository) RunningLendingBatches(ctx context.Context) ([]LendingBatchRecord, error) {
 	if r == nil || r.SQL() == nil {
-		return 0, errors.New("repository is not initialized")
+		return nil, errors.New("repository is not initialized")
 	}
-	tx, err := r.SQL().BeginTx(ctx, nil)
+	rows, err := r.SQL().QueryContext(ctx, `SELECT `+lendingBatchColumns+`
+		FROM quota_lending_write_batches WHERE result = 'running'
+		ORDER BY created_at_ms, id`)
 	if err != nil {
-		return 0, fmt.Errorf("begin lending prune: %w", err)
+		return nil, fmt.Errorf("read running lending batches: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM quota_lending_write_snapshots
-		WHERE batch_id IN (SELECT id FROM quota_lending_write_batches WHERE created_at_ms < ?)`,
-		beforeMS); err != nil {
-		return 0, fmt.Errorf("prune lending snapshots: %w", err)
+	defer rows.Close()
+	batches := []LendingBatchRecord{}
+	for rows.Next() {
+		var batch LendingBatchRecord
+		var completed sql.NullInt64
+		if err := rows.Scan(
+			&batch.ID, &batch.PoolID, &batch.Provider, &batch.PlanType, &batch.Source,
+			&batch.Action, &batch.Reason, &batch.Result, &batch.ReasonCode, &batch.RevertOfBatchID,
+			&batch.RequestedCount, &batch.AppliedCount, &batch.FailedCount, &batch.SkippedCount,
+			&batch.NotAttemptedCount, &batch.CreatedAtMS, &completed, &batch.RevertExpiresAtMS,
+		); err != nil {
+			return nil, fmt.Errorf("scan running lending batch: %w", err)
+		}
+		if completed.Valid {
+			value := completed.Int64
+			batch.CompletedAtMS = &value
+		}
+		batches = append(batches, batch)
 	}
-	result, err := tx.ExecContext(ctx, `
-		DELETE FROM quota_lending_write_batches WHERE created_at_ms < ?`, beforeMS)
-	if err != nil {
-		return 0, fmt.Errorf("prune lending batches: %w", err)
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate running lending batches: %w", err)
 	}
-	affected, _ := result.RowsAffected()
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit lending prune: %w", err)
+	return batches, nil
+}
+
+// InterruptLendingAdjustments closes attempt rows left by an interrupted batch.
+func (r *Repository) InterruptLendingAdjustments(ctx context.Context, batchID string, completedAtMS int64, errorCode string) error {
+	if r == nil || r.SQL() == nil {
+		return errors.New("repository is not initialized")
 	}
-	return affected, nil
+	if _, err := r.SQL().ExecContext(ctx, `
+		UPDATE quota_lending_adjustments SET result = 'failure', error_code = ?, completed_at_ms = ?
+		WHERE batch_id = ? AND result = 'attempt'`, errorCode, completedAtMS, batchID); err != nil {
+		return fmt.Errorf("interrupt lending adjustments: %w", err)
+	}
+	return nil
 }

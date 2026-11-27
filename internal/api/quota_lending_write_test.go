@@ -25,6 +25,12 @@ type lendingWriteFixture struct {
 	mu         sync.Mutex
 	priorities map[string]int
 	patches    []map[string]any
+	reads      int
+	// blockNextRoster makes one roster read wait, so a second apply can be tried
+	// while the first holds the pool guard.
+	blockNextRoster bool
+	rosterEntered   chan struct{}
+	rosterRelease   chan struct{}
 }
 
 func startLendingWriteFixture(t *testing.T, enabled bool) *lendingWriteFixture {
@@ -55,6 +61,19 @@ func (f *lendingWriteFixture) serve(writer http.ResponseWriter, request *http.Re
 	switch {
 	case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
 		f.mu.Lock()
+		f.reads++
+		blocked := f.blockNextRoster
+		entered := f.rosterEntered
+		release := f.rosterRelease
+		if blocked {
+			f.blockNextRoster = false
+		}
+		f.mu.Unlock()
+		if blocked {
+			close(entered)
+			<-release
+		}
+		f.mu.Lock()
 		first := f.priorities["codex-a.json"]
 		second := f.priorities["codex-b.json"]
 		f.mu.Unlock()
@@ -82,6 +101,12 @@ func (f *lendingWriteFixture) serve(writer http.ResponseWriter, request *http.Re
 	default:
 		writer.WriteHeader(http.StatusNotFound)
 	}
+}
+
+func (f *lendingWriteFixture) rosterReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reads
 }
 
 func (f *lendingWriteFixture) patchBodies() []map[string]any {
@@ -211,5 +236,66 @@ func TestLendingApplyRejectsUnlistedFields(t *testing.T) {
 	}
 	if len(fixture.patchBodies()) != 0 {
 		t.Fatal("a rejected request must not reach CPA")
+	}
+}
+
+func TestLendingApplyRejectsUnknownCardField(t *testing.T) {
+	fixture := startLendingWriteFixture(t, true)
+	response, payload := fixture.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply",
+		`{"pool_id":"codex:pro","cards":[{"auth_index":"codex-b","name":"codex-b.json","current_priority":0,"target_priority":-10,"weight":1}]}`)
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), `"code":"invalid_request"`) {
+		t.Fatalf("status = %d body = %s, want 400 invalid_request for an unknown card field", response.StatusCode, payload)
+	}
+	if len(fixture.patchBodies()) != 0 {
+		t.Fatal("a rejected card must not reach CPA")
+	}
+}
+
+func TestLendingDisabledAnswersBeforeReadingTheBody(t *testing.T) {
+	fixture := startLendingWriteFixture(t, false)
+	response, payload := fixture.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply", `{"pool_id":`)
+	if response.StatusCode != http.StatusConflict || !strings.Contains(string(payload), `"code":"lending_disabled"`) {
+		t.Fatalf("status = %d body = %s, a closed switch must answer 409 before decoding", response.StatusCode, payload)
+	}
+}
+
+func TestLendingAdjustmentsRejectsBadCursor(t *testing.T) {
+	fixture := startLendingWriteFixture(t, true)
+	response, payload := fixture.do(t, http.MethodGet, "/omc/api/v1/management/quota/lending/adjustments?cursor=not-a-cursor", "")
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), `"code":"invalid_request"`) {
+		t.Fatalf("status = %d body = %s, want 400 invalid_request", response.StatusCode, payload)
+	}
+}
+
+func TestLendingRetryReportsAlreadyEffectiveCard(t *testing.T) {
+	fixture := startLendingWriteFixture(t, true)
+	body := fixture.applyBody(t)
+	response, payload := fixture.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply", body)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("first apply status = %d: %s", response.StatusCode, payload)
+	}
+	var first lendingApplyResultDTO
+	if err := json.Unmarshal(payload, &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.Counts.Applied != 1 || len(fixture.patchBodies()) != 1 {
+		t.Fatalf("first apply = %+v patches = %d, want one write", first, len(fixture.patchBodies()))
+	}
+
+	// The same confirmation sheet sent again: the number is already in place, so
+	// the retry reports already_applied instead of skipping it as a concurrent edit.
+	response, payload = fixture.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply", body)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("retry status = %d: %s", response.StatusCode, payload)
+	}
+	var retry lendingApplyResultDTO
+	if err := json.Unmarshal(payload, &retry); err != nil {
+		t.Fatal(err)
+	}
+	if retry.Result != "success" || retry.Counts.Applied != 1 || retry.Cards[0].Status != "already_applied" {
+		t.Fatalf("retry = %+v, want success with already_applied", retry)
+	}
+	if len(fixture.patchBodies()) != 1 {
+		t.Fatalf("patches = %d, a retry that is already effective must not write again", len(fixture.patchBodies()))
 	}
 }
