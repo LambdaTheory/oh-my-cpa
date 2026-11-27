@@ -47,8 +47,8 @@ func TestRepoKeyIdentityMigration068From067PreservesOldRegistration(t *testing.T
 	if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*), MAX(version) FROM schema_migrations`).Scan(&ledgerCount, &maxVersion); err != nil {
 		t.Fatal(err)
 	}
-	if ledgerCount != 63 || maxVersion != 68 {
-		t.Fatalf("post-upgrade ledger count/max = %d/%d, want 63/68", ledgerCount, maxVersion)
+	if versions := embeddedMigrationVersions(t); ledgerCount != len(versions) || maxVersion != versions[len(versions)-1] {
+		t.Fatalf("post-upgrade ledger count/max = %d/%d, want %d/%d", ledgerCount, maxVersion, len(versions), versions[len(versions)-1])
 	}
 	repo := New(db)
 	binding, err := repo.GetActiveRepoKeyBinding(ctx, "default", "legacy-org/existing-repo")

@@ -89,6 +89,12 @@ var TABLE_LIFECYCLES = map[string]TableLifecycle{
 			{Policy: LifecycleUsageDetail, Expired: `status = '` + InboxDiscarded + `' AND popped_at < ?`},
 		}},
 
+	"quota_lending_managed_providers": {Kind: LifecyclePermanent, Reason: "the operator's hosting decision and the state each provider stopped in; removed only by exit"},
+	"quota_lending_managed_pools":     {Kind: LifecycleReplaced, Reason: "one row per pool, rewritten by the last automatic adjustment"},
+	"quota_lending_managed_proposals": {Kind: LifecycleOwnerBounded, Reason: "one pending confirmation per pool, deleted when it is written, paused or exited"},
+	"quota_lending_daily_counts":      {Kind: LifecyclePermanent, Reason: "one row per card per calendar day, the evidence behind the per-card cap"},
+	"quota_lending_settings":          {Kind: LifecycleReplaced, Reason: "the single settings row, rewritten in place"},
+	"quota_lending_priority_baseline": {Kind: LifecycleReplaced, Reason: "one row per credential, overwritten by the last successful write"},
 	"quota_observations": {Kind: LifecycleRolling, Reason: "passive quota windows, read as history beside request records",
 		Rules: []LifecycleRule{{Policy: LifecycleQuotaObservations, Expired: `observed_at_ms < ?`}}},
 	"usage_facts_15m":         {Kind: LifecyclePermanent, Reason: "the dashboard's history; about one row per active dimension tuple per quarter hour"},
