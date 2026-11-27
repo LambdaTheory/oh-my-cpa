@@ -4498,7 +4498,6 @@ export const ZH_HANT: Readonly<Record<string, string>> = {
   "quota.lending.apply.result.retry_this": "重試這張",
   "quota.lending.apply.result.retry_done_one": "這一張已生效，後面 1 張還沒寫",
   "quota.lending.apply.result.retry_done_other": "這一張已生效，後面 {n} 張還沒寫",
-  "quota.lending.apply.result.retry_done_last": "這一張已生效",
   "quota.lending.apply.result.retry": "重試",
   "quota.lending.apply.result.revert": "撤回這次",
   "quota.lending.apply.result.revert_written": "撤回已寫的",

@@ -4498,7 +4498,6 @@ export const MS: Readonly<Record<string, string>> = {
   "quota.lending.apply.result.retry_this": "Cuba semula yang ini",
   "quota.lending.apply.result.retry_done_one": "Yang ini berkuat kuasa; satu lagi selepasnya tidak ditulis",
   "quota.lending.apply.result.retry_done_other": "Yang ini berkuat kuasa; {n} lagi selepasnya tidak ditulis",
-  "quota.lending.apply.result.retry_done_last": "Yang ini berkuat kuasa",
   "quota.lending.apply.result.retry": "Cuba semula",
   "quota.lending.apply.result.revert": "Batalkan ini",
   "quota.lending.apply.result.revert_written": "Batalkan yang telah ditulis",

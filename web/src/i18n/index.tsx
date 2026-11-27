@@ -3744,7 +3744,6 @@ const DICT: Record<string, [string, string]> = {
   'quota.lending.apply.result.retry_this': ['重试这张', 'Retry this one'],
   'quota.lending.apply.result.retry_done_one': ['这一张已生效，后面 1 张还没写', 'This one is in effect; the remaining one was not written'],
   'quota.lending.apply.result.retry_done_other': ['这一张已生效，后面 {n} 张还没写', 'This one is in effect; the remaining {n} were not written'],
-  'quota.lending.apply.result.retry_done_last': ['这一张已生效', 'This one is in effect'],
   'quota.lending.apply.result.retry': ['重试', 'Retry'],
   'quota.lending.apply.result.revert': ['撤回这次', 'Undo this'],
   'quota.lending.apply.result.revert_written': ['撤回已写的', 'Undo what was written'],
