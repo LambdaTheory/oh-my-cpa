@@ -41,6 +41,13 @@ const STATE_TONES: Record<'running' | 'idle' | 'paused' | 'failed', TagTone> = {
   failed: 'danger',
 };
 
+/**
+ * While running, these reasons answer "why is this round not adjusting?" and belong beside the
+ * next-earliest bound (PRD v1.0.3, AC-40). `joined`/`adjusted` only name how the state was reached,
+ * so repeating them every round would be noise.
+ */
+const RUNNING_REASON_CODES = new Set(['awaiting_next_reading', 'pool_interval', 'write_busy']);
+
 type ManagedAction = 'pause' | 'resume' | 'exit';
 
 const ACTION_SUCCESS_KEYS: Record<ManagedAction, string> = {
@@ -109,7 +116,7 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
   const isBusy = mutation.isPending;
   const last = status?.last_adjustment;
   const reasonCode = status?.reason_code ?? pool.managed_reason_code;
-  const reasonText = isHaltedState(state)
+  const reasonText = isHaltedState(state) || (state === 'running' && RUNNING_REASON_CODES.has(reasonCode ?? ''))
     ? managedReasonText(reasonCode, status?.reason, status?.reason_values, writeEnabled, t)
     : undefined;
   // The newest reading is the bar's answer to "what did it last change". Before the first
@@ -141,7 +148,12 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
                   {t('quota.lending.managed.next_earliest', { time: formatShortDateTime(status.next_earliest_ms) })}
                 </span>
               )}
-              {reasonText && <span data-lending-managed-reason={reasonCode}>{reasonText}</span>}
+              {reasonText && (
+                <span data-lending-managed-reason={reasonCode}>
+                  {state === 'running' && (lastText || status?.next_earliest_ms != null) ? ' · ' : null}
+                  {reasonText}
+                </span>
+              )}
             </>
           )}
         </span>

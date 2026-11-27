@@ -69,10 +69,24 @@ const MANAGED_ERROR_KEYS: Record<string, string> = {
 const UNCERTAIN_WRITE_ERROR_CODES = new Set([
   'unknown',
   'uncertain',
+  'batch_timeout',
+  'interrupted',
   'timeout',
   'readback_unreadable',
   'read_failed',
 ]);
+
+/**
+ * Definite failures where nothing reached CPA: the connector could not be reached, or the record
+ * that must precede a write could not be saved. Both say "no card was changed", which a refaced
+ * per-card sentence would wrongly narrow to one card.
+ */
+const NO_WRITE_ERROR_COPY: Record<string, string> = {
+  gateway_unavailable: 'quota.lending.managed.reason.gateway_unavailable',
+  record_unavailable: 'quota.lending.managed.reason.record_unavailable',
+  record_failed: 'quota.lending.managed.reason.record_unavailable',
+  needs_review: 'quota.lending.managed.reason.needs_review',
+};
 
 export function managedErrorText(code: string, t: TFunc): string | null {
   const key = MANAGED_ERROR_KEYS[code];
@@ -131,10 +145,17 @@ export function managedReasonText(
       count: values.daily_count,
     });
   }
-  if (reasonCode === 'write_failed' && values?.card_name != null) {
-    return UNCERTAIN_WRITE_ERROR_CODES.has(values.error_code ?? '')
-      ? t('quota.lending.managed.reason.write_failed_uncertain', { name: values.card_name })
-      : t('quota.lending.managed.reason.write_failed_card', { name: values.card_name });
+  if (reasonCode === 'needs_review') {
+    return t('quota.lending.managed.reason.needs_review');
+  }
+  if (reasonCode === 'write_failed') {
+    const noWrite = NO_WRITE_ERROR_COPY[values?.error_code ?? ''];
+    if (noWrite) return t(noWrite);
+    if (values?.card_name != null) {
+      return UNCERTAIN_WRITE_ERROR_CODES.has(values.error_code ?? '')
+        ? t('quota.lending.managed.reason.write_failed_uncertain', { name: values.card_name })
+        : t('quota.lending.managed.reason.write_failed_card', { name: values.card_name });
+    }
   }
   const key = reasonCode ? MANAGED_REASON_KEYS[reasonCode] : undefined;
   if (key) {

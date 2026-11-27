@@ -188,6 +188,36 @@ test('a reason code is named in words, with reason_values carrying the numbers',
     'quota.lending.managed.reason.write_failed_uncertain(name=codex-a.json)',
     'an unreadable outcome is not worded as a failed write',
   );
+  for (const errorCode of ['uncertain', 'batch_timeout', 'interrupted']) {
+    assert.equal(
+      managedReasonText('write_failed', '', { card_name: 'codex-a.json', error_code: errorCode }, true, t),
+      'quota.lending.managed.reason.write_failed_uncertain(name=codex-a.json)',
+      `${errorCode} is an unreadable outcome, not a definite failure`,
+    );
+  }
+  assert.equal(
+    managedReasonText('write_failed', '', { card_name: 'codex-a.json', error_code: 'refused' }, true, t),
+    'quota.lending.managed.reason.write_failed_card(name=codex-a.json)',
+  );
+  assert.equal(
+    managedReasonText('write_failed', '', { error_code: 'gateway_unavailable' }, true, t),
+    'quota.lending.managed.reason.gateway_unavailable',
+    'a connector outage says no card was changed, not one card failed',
+  );
+  for (const errorCode of ['record_unavailable', 'record_failed']) {
+    assert.equal(
+      managedReasonText('write_failed', '', { error_code: errorCode }, true, t),
+      'quota.lending.managed.reason.record_unavailable',
+    );
+  }
+  assert.equal(
+    managedReasonText('write_failed', '', { error_code: 'needs_review' }, true, t),
+    'quota.lending.managed.reason.needs_review',
+  );
+  assert.equal(
+    managedReasonText('needs_review', '', undefined, true, t),
+    'quota.lending.managed.reason.needs_review',
+  );
   assert.equal(managedReasonText('write_failed', '', undefined, true, t), 'quota.lending.managed.reason.write_failed');
   assert.equal(managedReasonText('a_new_code', 'backend sentence', undefined, true, t), 'backend sentence');
   assert.equal(managedReasonText(undefined, undefined, undefined, true, t), undefined);
