@@ -44,7 +44,7 @@ button.primary { background: var(--brand); color: var(--brand-text); border-colo
 button.on { background: var(--orange-soft); border-color: var(--orange); }
 button:focus-visible, a:focus-visible, textarea:focus-visible, summary:focus-visible, .opt:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 header.top { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
-.bar { max-width: 1240px; margin: 0 auto; padding: var(--sp-8) var(--sp-16); display: flex; gap: var(--sp-8) var(--sp-12); align-items: center; flex-wrap: wrap; }
+.bar { max-width: 1360px; margin: 0 auto; padding: var(--sp-8) var(--sp-16); display: flex; gap: var(--sp-8) var(--sp-12); align-items: center; flex-wrap: wrap; }
 .ttl { font-size: var(--fs-16); font-weight: 600; flex: 1 1 240px; min-width: 0; }
 .prog { display: flex; align-items: center; gap: var(--sp-8); color: var(--muted); font-size: var(--fs-13); flex: 1 1 320px; flex-wrap: wrap; }
 .track { flex: 0 0 64px; height: 6px; background: var(--panel-2); border-radius: var(--r-pill); overflow: hidden; border: 1px solid var(--line); }
@@ -54,7 +54,7 @@ header.top { position: sticky; top: 0; z-index: 10; background: var(--bg); borde
 .chip { display: inline-flex; gap: var(--sp-4); align-items: center; padding: 0 var(--sp-8); border-radius: var(--r-pill); border: 1px dashed var(--faint); background: var(--panel); color: var(--muted); font-size: var(--fs-12); line-height: 1.9; text-decoration: none; }
 .chip.set { border-style: solid; border-color: var(--brand); color: var(--brand); background: var(--brand-soft); font-weight: 600; }
 .chip.diff { border-style: solid; border-color: var(--orange); color: var(--orange); background: var(--orange-soft); font-weight: 600; }
-.layout { max-width: 1240px; margin: 0 auto; padding: var(--sp-16); display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-24); }
+.layout { max-width: 1360px; margin: 0 auto; padding: var(--sp-16); display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-24); }
 .layout > * { min-width: 0; }
 nav { position: sticky; top: 96px; align-self: start; font-size: var(--fs-13); max-height: calc(100vh - 112px); overflow: auto; }
 nav a { display: flex; gap: var(--sp-8); align-items: baseline; padding: var(--sp-4) var(--sp-8); border-radius: var(--r-sm); color: var(--text); text-decoration: none; }
@@ -239,6 +239,64 @@ details { margin-top: var(--sp-12); } summary { cursor: pointer; font-weight: 60
 .dq-ctl .state { color: var(--muted); font-size: var(--fs-13); }
 .scr.q { border-color: var(--orange); }
 .scr.q.is-set { border-color: var(--brand); }
+/* ===== 这一版新增：按钮、托管状态条、确认单、写入结果、流程条 ===== */
+.mb { display: inline-flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-12); border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: var(--fs-13); font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.mb.pri { background: var(--blue); border-color: var(--blue); color: var(--panel); }
+.mb.out { border-color: var(--blue); color: var(--blue); background: transparent; }
+.mb.warn { border-color: var(--orange); color: var(--orange); background: var(--orange-soft); }
+.mb.bad { border-color: var(--red); color: var(--red); background: var(--red-soft); }
+.mb.dis { color: var(--faint); background: var(--panel-2); border-style: dashed; font-weight: 400; }
+.mb.sm { padding: 0 var(--sp-8); font-size: var(--fs-13); font-weight: 400; }
+.pl-act { margin-left: auto; display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.pl-h .tinyk { color: var(--muted); font-size: var(--fs-13); }
+.mg { display: flex; gap: var(--sp-4) var(--sp-12); align-items: center; flex-wrap: wrap; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--blue); background: var(--blue-soft); border-radius: var(--r-sm); margin: 0 0 var(--sp-8); font-size: var(--fs-13); }
+.mg .st { display: inline-flex; gap: var(--sp-8); align-items: center; font-weight: 600; font-size: var(--fs-14); white-space: nowrap; }
+.mg .st::before { content: ""; width: 8px; height: 8px; border-radius: var(--r-pill); background: var(--blue); flex: none; }
+.mg .meta { color: var(--muted); min-width: 0; flex: 1 1 200px; }
+.mg .meta b { color: var(--text); font-weight: 600; }
+.mg .acts { margin-left: auto; display: flex; gap: var(--sp-8); flex-wrap: wrap; align-items: center; }
+.mg.ok { border-color: var(--brand); background: var(--brand-soft); } .mg.ok .st::before { background: var(--brand); }
+.mg.pause { border-color: var(--orange); background: var(--orange-soft); } .mg.pause .st::before { background: var(--orange); }
+.mg.err { border-color: var(--red); background: var(--red-soft); } .mg.err .st::before { background: var(--red); }
+.mg.idle { border-color: var(--line); background: var(--panel-2); } .mg.idle .st::before { background: var(--faint); }
+.undo { display: flex; gap: var(--sp-8) var(--sp-12); align-items: center; flex-wrap: wrap; padding: var(--sp-8) var(--sp-12); border: 1px dashed var(--brand); background: var(--brand-soft); border-radius: var(--r-sm); margin: 0 0 var(--sp-8); font-size: var(--fs-13); }
+.undo b { font-size: var(--fs-14); }
+.dim { background: var(--gray-soft); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-16); container-type: inline-size; }
+.sheet { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow); max-width: 560px; margin: 0 auto; overflow: hidden; }
+.sheet-h { padding: var(--sp-12) var(--sp-16); border-bottom: 1px solid var(--line); font-size: var(--fs-16); font-weight: 600; display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; }
+.sheet-b { padding: var(--sp-12) var(--sp-16); display: grid; gap: var(--sp-8); font-size: var(--fs-14); }
+.sheet-b p { margin: 0; }
+.sheet-f { padding: var(--sp-12) var(--sp-16); border-top: 1px solid var(--line); display: flex; gap: var(--sp-8); justify-content: flex-end; flex-wrap: wrap; background: var(--panel-2); }
+.sheet .hint { font-size: var(--fs-13); }
+.wr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--sp-4) var(--sp-12); align-items: center; padding: var(--sp-8) 0; border-top: 1px solid var(--panel-2); }
+.wr:first-child { border-top: 0; }
+.wr > b { font-size: var(--fs-14); }
+.wr .mv { display: inline-flex; gap: var(--sp-8); align-items: baseline; color: var(--muted); font-size: var(--fs-13); }
+.wr .mv b { font-size: var(--fs-20); color: var(--text); line-height: 1.2; }
+.wr .why { grid-column: 1 / -1; color: var(--muted); font-size: var(--fs-13); }
+.wr.fail { background: var(--red-soft); border-radius: var(--r-sm); padding-left: var(--sp-8); padding-right: var(--sp-8); }
+.prog2 { height: 8px; border-radius: var(--r-pill); background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; }
+.prog2 i { display: block; height: 100%; background: var(--blue); }
+.fl { display: flex; align-items: stretch; gap: var(--sp-8); flex-wrap: wrap; margin-top: var(--sp-8); }
+.fl-t { flex: 0 0 100%; font-size: var(--fs-13); color: var(--muted); margin-top: var(--sp-8); }
+.fl-t b { color: var(--text); font-size: var(--fs-14); margin-right: var(--sp-8); }
+.fl-s { flex: 1 1 110px; min-width: 0; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); padding: var(--sp-8) var(--sp-12); font-size: var(--fs-13); color: var(--muted); }
+.fl-s b { display: block; font-size: var(--fs-14); color: var(--text); }
+.fl-s.on { border-color: var(--blue); background: var(--blue-soft); }
+.fl-s.ok { border-color: var(--brand); background: var(--brand-soft); }
+.fl-a { align-self: center; color: var(--faint); }
+.todo { text-decoration: none; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-16); align-items: start; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-16); align-items: start; }
+.cell { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-8); }
+.cell > .cap { font-size: var(--fs-13); color: var(--muted); }
+.cell > .cap b { color: var(--text); font-size: var(--fs-14); margin-right: var(--sp-4); }
+@media (max-width: 960px) { .grid2, .grid3 { grid-template-columns: minmax(0, 1fr); } }
+.img { border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; background: #ffffff; }
+.img img { display: block; width: 100%; height: auto; }
+.shot img, .img img { cursor: zoom-in; }
+dialog#lb { width: min(1400px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: var(--sp-8); overflow: auto; }
+dialog#lb img { display: block; max-width: 100%; height: auto; margin: 0 auto; background: #ffffff; cursor: zoom-out; }
 /*@@CSS-NEXT@@*/
 @media (max-width: 860px) {
   header.top { position: static; }
@@ -259,9 +317,88 @@ details { margin-top: var(--sp-12); } summary { cursor: pointer; font-weight: 60
 <div class="layout">
   <nav id="nav" aria-label="目录"></nav>
   <main id="main">
+<section class="scr" id="s0" data-k="s0" data-title="先说结论：加两个按钮，删掉小字">
+  <p class="kicker">大白话版 · 额度拆借页二期设计</p>
+  <div class="scr-h"><h1>额度拆借页：加两个按钮，删掉小字</h1></div>
+  <p class="lead">老板 11/27 说：「能不能稍微设计一下，给一个按照这个推荐一键配置优先级的按钮？再加一个加入托管的按钮，代表该供应商的凭证，OMC 接管优先级的调节」。这一版把它画出来：按钮放哪、点了怎么变、怎么保证安全，最后有六件事请老板点选。</p>
+  <div class="grid3" style="margin-bottom:16px;align-items:stretch">
+    <div class="eg" style="margin:0;border-color:var(--line);background:var(--panel-2)"><b class="k" style="color:var(--muted)">现在已上线</b><p>每张卡一行「现在是几 → 建议设成几」，要改的旁边有「去设置」。页面只给建议，不写网关。</p></div>
+    <div class="eg" style="margin:0"><b class="k">这次要加</b><p>① 一点，把要改的卡写好，可撤回。② 加入托管，OMC 自己调，随时退出。</p></div>
+    <div class="eg" style="margin:0;border-color:var(--orange);background:var(--orange-soft)"><b class="k" style="color:var(--orange)">请老板定</b><p>六件事：按钮管多大、托管单位、什么时候调、手动改了怎么办、保护线、留痕通知。</p></div>
+  </div>
+  <div class="pair">
+    <div class="tile">
+      <div class="tile-h"><span class="pill bad">改前</span><b>现在线上的样子</b></div>
+      <div class="shot"><img data-src="before/01b-live-codex-780-boxed.png" width="1560" height="884" alt="现版额度拆借页：页头有标签和副标题，每张卡「现在 0」下面有「默认」；红框是要删的小字"></div>
+      <p class="hint">红框是这次删掉的小字（共八处，第 1 屏看全）。</p>
+    </div>
+    <div class="tile after">
+      <div class="tile-h"><span class="pill brand">改后</span><b>小字没了，多两个按钮</b></div>
+      <div class="mock"><div class="mock-body">
+        <div class="pg-h"><span class="pg-t">额度拆借建议</span></div>
+        <div class="pl">
+          <div class="pl-h-s" data-name="codex · Pro 200" data-kind="每周额度" data-v="change" data-n="1" data-b1="1" data-b2="join" data-c1="1" data-c2="2"></div>
+          <p class="say">把卡 B 设成 −10；卡 A 不用动</p>
+          <div class="pr-s" data-name="卡 A" data-pct="88" data-t="11/27 16:24 回满（4天7小时后）" data-now="0" data-nowtag="假设" data-sug="0" data-act="keep"></div>
+          <div class="pr-s" data-name="卡 B" data-pct="40" data-t="11/25 11:26 回满（2天2小时后）" data-now="0" data-nowtag="假设" data-sug="−10" data-act="change" data-go="1"></div>
+          <details class="fold"><summary>看依据</summary><div class="wb">卡 A 11/27 16:24 回满，比卡 B（11/25 11:26）晚，所以卡 A 排前面。</div></details>
+        </div>
+      </div></div>
+      <ul class="leg"><li><i class="cn">1</i><span>按推荐配置：一点，把要改的卡写好</span></li><li><i class="cn">2</i><span>加入托管：OMC 自己调</span></li></ul>
+    </div>
+  </div>
+  <div class="fl-t"><b>按钮一 · 按推荐配置</b>每一步都能停；写之前先看清单，写之后可以撤回。</div>
+  <div class="fl" aria-label="按钮一的步骤">
+    <div class="fl-s on"><b>1 看清单</b>卡 B：0 → −10</div><span class="fl-a" aria-hidden="true">→</span>
+    <div class="fl-s on"><b>2 点确认</b>点了才写</div><span class="fl-a" aria-hidden="true">→</span>
+    <div class="fl-s on"><b>3 写入并核对</b>逐张写，写完读回来看</div><span class="fl-a" aria-hidden="true">→</span>
+    <div class="fl-s ok"><b>4 可撤回</b>原值已存，一点恢复</div>
+  </div>
+  <div class="fl-t"><b>按钮二 · 加入托管</b>加入后 OMC 才会自己动；随时可以暂停、退出。</div>
+  <div class="fl" aria-label="按钮二的步骤">
+    <div class="fl-s on"><b>1 看说明</b>OMC 会做什么，怎么退出</div><span class="fl-a" aria-hidden="true">→</span>
+    <div class="fl-s on"><b>2 点加入</b>现在要改的先配好</div><span class="fl-a" aria-hidden="true">→</span>
+    <div class="fl-s on"><b>3 OMC 自己调</b>建议变了才动，留记录</div><span class="fl-a" aria-hidden="true">→</span>
+    <div class="fl-s ok"><b>4 随时退出</b>已设的数字保持不变</div>
+  </div>
+  <p class="hint" style="margin-top:12px">例子里的数字：卡 A、卡 B 取老板 11/23 09:00 的读数（卡 B 在 11/25 11:26 已回满，今天线上的数字不同）；「现在」的优先级是假设，都按 0。其余数字标「示意」。</p>
+  <div class="dsum" id="decsum"></div>
+  <div class="howto"><b>怎么看这一页</b>　往下每屏一图一例，文字只做图注。看完点标题旁的「没问题 / 有疑问 / 要改」；六件事（D1～D6）每件都画了选项，直接点选，页首随时汇总；没点选的按推荐定稿。点右上角「导出评审」把意见和选择一起导出。</div>
+</section>
+<section class="scr" id="s1" data-k="s1" data-title="1 · 八处补充小字，全删">
+  <div class="scr-h"><span class="no">1</span><h2>八处补充小字，全删</h2></div>
+  <p class="lead">老板说「补充描述的小字很多余」。八处都删，红圈是删的地方；点图可放大。</p>
+  <div class="fig" style="margin-top:0">
+    <div class="img"><img data-src="before/02-live-commandcode-marked.png" width="1800" height="914" alt="改前：页头标签、页头副标题、「另有 2 张不动」、每张卡「现在 0」下面的「默认」，各有红圈编号 1、2、4、7"></div>
+    <figcaption>改前（老板贴图里的 commandcode 场景，示意数据）。<br><b>①</b> 页头标签：新边界下这句不再成立　<b>②</b> 页头副标题：读数时间和「越大越先用」在「看依据」里　<b>④</b> 「另有 N 张不动」：下面就是折叠行「不动 N 张」　<b>⑦</b> 「默认」：没设和设成 0 一样</figcaption>
+  </div>
+  <div class="grid2">
+    <div class="cell"><div class="img"><img data-src="before/03-live-noadvice-marked.png" width="1280" height="148" alt="暂无建议行里的「3 张都不动」，红圈 3"></div><div class="cap"><b>③</b>「N 张都不动」：后面的原因标签加起来就是 N（老板线上现在就是这个样子）</div></div>
+    <div class="cell"><div class="img"><img data-src="before/04-live-balanced-marked.png" width="1280" height="196" alt="「差不多」时一句话后的小字，红圈 5"></div><div class="cap"><b>⑤</b>「回满时间差不到 1 天……」：规则在「看依据」里（两张差不多，示意）</div></div>
+    <div class="cell"><div class="img"><img data-src="before/05-live-empty-marked.png" width="1400" height="358" alt="空状态下方的整句「只提示，不改路由……」，红圈 6"></div><div class="cap"><b>⑥</b>空状态、读取失败页下方的整句：直接删（示意）</div></div>
+    <div class="cell"><div class="img"><img data-src="before/09-live-drawer-block-marked.png" width="1440" height="664" alt="凭证详情里拆借块标题旁的标签，红圈 8"></div><div class="cap"><b>⑧</b>凭证详情里的同一个标签：这个位置改放托管状态（第 11 屏）</div></div>
+  </div>
+  <p class="hint">留着的：池名、额度类型、「参考」、「N 张要改」、一句话、每张卡一行、四个折叠行。</p>
+  <div class="fig">
+    <div class="mock"><div class="mock-body">
+      <div class="pg-h"><span class="pg-t">额度拆借建议</span></div>
+      <div class="pl">
+        <div class="pl-h-s" data-name="commandcode · GOAT" data-kind="每月额度" data-demo="示意" data-v="change" data-n="1" data-b1="1" data-b2="join"></div>
+        <p class="say">把卡 1 设成 −10；卡 4 不用动</p>
+        <div class="pr-s" data-name="卡 4" data-pct="50" data-t="12/18 15:02 回满（20天23小时后）" data-now="0" data-nowtag="假设" data-sug="0" data-act="keep"></div>
+        <div class="pr-s" data-name="卡 1" data-pct="70" data-t="12/15 15:02 回满（17天23小时后）" data-now="0" data-nowtag="假设" data-sug="−10" data-act="change" data-go="1"></div>
+        <details class="fold" open><summary>看依据</summary><div class="wb">卡 4 12/18 回满，比卡 1（12/15）晚，所以卡 4 排前面。<br>页面只会改凭证的优先级这一个数，而且只在点「按推荐配置」或加入托管之后才改；权重、调度策略、启停和别的设置都不碰。</div></details>
+        <details class="fold"><summary>不动 2 张<span class="pill ghost">余量低于 10% 1</span><span class="pill ghost">额度类型不同 1</span></summary></details>
+      </div>
+    </div></div>
+    <figcaption>改后（同一页）：页头只剩标题；每张卡「现在」下面没有「默认」；「看依据」里原来那句改成新边界的说法。</figcaption>
+  </div>
+  <div class="eg"><b class="k">例</b>主屏一眼读到的只有：<b>卡 1 要设成 −10</b>，以及两个按钮。</div>
+</section>
 <!--@@BODY-NEXT@@-->
   </main>
 </div>
+<dialog id="lb" aria-label="放大查看"><img alt=""></dialog>
 <dialog id="dlg">
   <h3>导出评审（Markdown）</h3>
   <textarea class="out" id="out" readonly></textarea>
@@ -442,15 +579,30 @@ function stampPrio() {
     const tag = act === "change" ? '<span class="pill warn">要改</span>' : act === "keep" ? '<span class="pill gray">不用改</span>' : '<span class="pill ghost">不动</span>';
     const bar = d.pct ? `<span class="pr-bar"><span class="meter${+d.pct < 50 ? " low" : ""}"><i style="width:${+d.pct}%"></i></span><b>${esc(d.pct)}%</b></span>` : "";
     el.innerHTML = `<span class="pr-id"><b>${d.cn4 ? `<i class="cn g">${esc(d.cn4)}</i>` : ""}${esc(d.name)}</b>${bar}${d.t ? `<small>${esc(d.t)}</small>` : ""}</span>` +
-      `<span class="pr-mv"><span class="pr-now"><small>现在</small><b>${esc(d.now ?? "—")}</b>${d.nowtag ? `<small>${esc(d.nowtag)}</small>` : ""}</span>` +
+      `<span class="pr-mv"><span class="pr-now"><small>现在</small><b>${esc(d.now ?? "—")}</b>${d.nowtag ? `<span class="todo">${esc(d.nowtag)}</span>` : ""}</span>` +
       `<span class="pr-ar" aria-hidden="true">→</span>` +
       `<span class="pr-sug"><small>建议设成</small><b>${esc(d.sug ?? "—")}</b></span>` +
       `<span class="pr-go">${tag}${d.cn5 ? `<i class="cn g">${esc(d.cn5)}</i>` : ""}${d.go ? '<span class="go">去设置</span>' : ""}</span></span>`;
   });
 }
 stampPrio();
+// 池标题行：用 data- 属性写一行，统一画成「池名 · 额度类型 …… 右侧：N 张要改 / 都不用改 / 暂无建议 + 两个按钮」
+function stampPool() {
+  document.querySelectorAll(".pl-h-s").forEach(el => {
+    const d = el.dataset; el.classList.add("pl-h");
+    const verdict = { change: `<span class="pill warn">${esc(d.n || "1")} 张要改</span>`, keep: '<span class="pill gray">都不用改</span>', none: '<span class="pill ghost">暂无建议</span>' }[d.v] || "";
+    const b1 = { 1: '<span class="mb pri">按推荐配置</span>', dis: '<span class="mb dis">按推荐配置</span>' }[d.b1] || "";
+    const b2 = { join: '<span class="mb out">加入托管</span>', on: '<span class="pill brand">托管中</span>', pause: '<span class="pill warn">已暂停</span>', err: '<span class="pill bad">托管出错</span>' }[d.b2] || "";
+    el.innerHTML = `<span class="pl-name">${esc(d.name)}</span>${d.kind ? `<span class="pill ghost">${esc(d.kind)}</span>` : ""}${d.demo ? `<span class="todo">${esc(d.demo)}</span>` : ""}` +
+      `<span class="pl-act">${verdict}${d.c1 ? `<i class="cn">${esc(d.c1)}</i>` : ""}${b1}${d.c2 ? `<i class="cn">${esc(d.c2)}</i>` : ""}${b2}</span>`;
+  });
+}
+stampPool();
 const IMGS = {};
 document.querySelectorAll("img[data-src]").forEach(i => { i.src = IMGS[i.dataset.src] || i.dataset.src; });
+// 点图放大：缩略图点一下看大图，再点一下关闭
+const lb = $("lb");
+document.addEventListener("click", e => { const im = e.target.closest(".shot img, .img img"); if (im && im.src) { lb.querySelector("img").src = im.src; lb.querySelector("img").alt = im.alt; lb.showModal(); } else if (e.target.closest("#lb")) lb.close(); });
 /*@@JS-NEXT@@*/
 </script>
 </body>
