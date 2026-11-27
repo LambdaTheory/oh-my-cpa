@@ -767,6 +767,7 @@ func (h *Handler) getCredentialQuotaDetail(writer http.ResponseWriter, request *
 	if lendingComplete {
 		projection := quota.ProjectLendingAdvice(lendingCardInputs(items, files), nowMS)
 		projected := projectLendingDetail(projection.DetailFor(authIndex))
+		h.applyManagedDetail(ctx, &projected, projection)
 		lending = &projected
 	}
 
@@ -1036,7 +1037,9 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 	}
 	var lending *lendingOverviewDTO
 	if lendingComplete {
-		projected := projectLendingOverview(quota.ProjectLendingAdvice(lendingCardInputs(items, files), nowMS))
+		result := quota.ProjectLendingAdvice(lendingCardInputs(items, files), nowMS)
+		projected := projectLendingOverview(result)
+		h.applyManagedOverview(ctx, &projected, result)
 		lending = &projected
 	}
 

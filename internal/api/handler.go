@@ -30,6 +30,7 @@ import (
 	appcrypto "github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/fontasset"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/managed"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/ollama"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/reauth"
@@ -129,6 +130,9 @@ type Handler struct {
 	// does not wire it serves no Feishu endpoint.
 	feishu *FeishuAPI
 	reauth *reauth.Service
+	// managed runs the quota-lending managed hosting loop and its console routes.
+	// Nil in a demo and in handler tests that do not wire it.
+	managed *managed.Service
 }
 
 // SetAutomation installs the account auto-management service the HTTP routes and
@@ -151,6 +155,13 @@ func (h *Handler) SetOllamaService(service *ollama.Collector) {
 // started and stopped by the application, and reloaded by the settings route.
 func (h *Handler) SetFeishuAPI(api *FeishuAPI) {
 	h.feishu = api
+}
+
+// SetManaged installs the quota-lending managed-hosting service the HTTP routes and
+// the background pass share. Nil leaves the read routes answering an empty state and
+// the write routes unavailable.
+func (h *Handler) SetManaged(service *managed.Service) {
+	h.managed = service
 }
 
 // now is the handler's view of the clock.
@@ -415,6 +426,16 @@ func (h *Handler) routes() chi.Router {
 				v1.Get("/management/quota/warmup/credentials/{authIndex}", h.getWarmupCredential)
 				v1.Put("/management/quota/warmup/credentials/{authIndex}", h.putWarmupCredential)
 				v1.Post("/management/quota/warmup/credentials/{authIndex}/run", h.postWarmupRun)
+				// Quota-lending managed hosting. Registered before the {authIndex}
+				// detail route so "lending" is not read as a credential index.
+				v1.Get("/management/quota/lending/managed", h.getManagedLending)
+				v1.Get("/management/quota/lending/settings", h.getLendingSettings)
+				v1.Put("/management/quota/lending/settings", h.putLendingSettings)
+				v1.Post("/management/quota/lending/managed/pause-all", h.postManagedLendingPauseAll)
+				v1.Post("/management/quota/lending/managed/providers/{provider}", h.postManagedLendingJoin)
+				v1.Delete("/management/quota/lending/managed/providers/{provider}", h.deleteManagedLendingProvider)
+				v1.Post("/management/quota/lending/managed/providers/{provider}/pause", h.postManagedLendingPause)
+				v1.Post("/management/quota/lending/managed/providers/{provider}/resume", h.postManagedLendingResume)
 				v1.Get("/management/quota/{authIndex}", h.getCredentialQuotaDetail)
 				// Account-level auto-management: the adopted roster, the resolved
 				// master switch, and the per-account switches, one-time batch
