@@ -108,7 +108,7 @@ export function createLendingWriteProbe(options = {}) {
             old_priority: first.current_priority,
             target_priority: first.target_priority,
             new_priority: null,
-            error_code: 'readback_unknown',
+            error_code: 'unknown',
             message: '',
           },
           ...rest.map((entry) => ({

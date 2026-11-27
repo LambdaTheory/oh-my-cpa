@@ -188,11 +188,11 @@ test('a reason code is named in words, with reason_values carrying the numbers',
     'quota.lending.managed.reason.write_failed_uncertain(name=codex-a.json)',
     'an unreadable outcome is not worded as a failed write',
   );
-  for (const errorCode of ['uncertain', 'batch_timeout', 'interrupted']) {
+  for (const alias of ['uncertain', 'batch_timeout', 'interrupted', 'timeout']) {
     assert.equal(
-      managedReasonText('write_failed', '', { card_name: 'codex-a.json', error_code: errorCode }, true, t),
-      'quota.lending.managed.reason.write_failed_uncertain(name=codex-a.json)',
-      `${errorCode} is an unreadable outcome, not a definite failure`,
+      managedReasonText('write_failed', 'the backend sentence', { card_name: 'codex-a.json', error_code: alias }, true, t),
+      'the backend sentence',
+      `${alias} is not in the closed set and must not be classified as uncertain`,
     );
   }
   assert.equal(
@@ -205,12 +205,15 @@ test('a reason code is named in words, with reason_values carrying the numbers',
     'quota.lending.managed.reason.gateway_unavailable',
     'a connector outage says no card was changed, not one card failed',
   );
-  for (const errorCode of ['record_unavailable', 'record_failed']) {
-    assert.equal(
-      managedReasonText('write_failed', '', { error_code: errorCode }, true, t),
-      'quota.lending.managed.reason.record_unavailable',
-    );
-  }
+  assert.equal(
+    managedReasonText('write_failed', '', { error_code: 'record_unavailable' }, true, t),
+    'quota.lending.managed.reason.record_unavailable',
+  );
+  assert.equal(
+    managedReasonText('write_failed', 'the record could not be saved', { error_code: 'record_failed' }, true, t),
+    'the record could not be saved',
+    'record_failed is not in the closed set; the backend sentence wins',
+  );
   assert.equal(
     managedReasonText('write_failed', '', { error_code: 'needs_review' }, true, t),
     'quota.lending.managed.reason.needs_review',
@@ -218,6 +221,21 @@ test('a reason code is named in words, with reason_values carrying the numbers',
   assert.equal(
     managedReasonText('needs_review', '', undefined, true, t),
     'quota.lending.managed.reason.needs_review',
+  );
+  assert.equal(
+    managedReasonText('write_failed', 'the engine hit an internal error', { error_code: 'internal_error' }, true, t),
+    'the engine hit an internal error',
+    'internal_error states the backend sentence rather than inventing a class',
+  );
+  assert.equal(
+    managedReasonText('write_failed', 'the engine rejected the write', { card_name: 'codex-a.json', error_code: 'cpa_rejected' }, true, t),
+    'the engine rejected the write',
+    'an unrecognized code falls back to reason, not to a card sentence',
+  );
+  assert.equal(
+    managedReasonText('write_failed', '', { error_code: 'internal_error' }, true, t),
+    'quota.lending.managed.reason.write_failed',
+    'an unrecognized code without a reason still says something',
   );
   assert.equal(managedReasonText('write_failed', '', undefined, true, t), 'quota.lending.managed.reason.write_failed');
   assert.equal(managedReasonText('a_new_code', 'backend sentence', undefined, true, t), 'backend sentence');

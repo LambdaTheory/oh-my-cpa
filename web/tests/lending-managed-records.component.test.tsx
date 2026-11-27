@@ -95,7 +95,7 @@ describe('the managed adjustment records', () => {
 
   it('lists writes only and says an uncertain attempt is uncertain', async () => {
     fetchMock.mockResolvedValue(page([
-      item({ id: 1, result: 'uncertain', new_priority: null, error_code: 'timeout' }),
+      item({ id: 1, result: 'uncertain', new_priority: null, error_code: 'unknown' }),
       item({ id: 2, action: 'revert' }),
       item({ id: 3, result: 'failure' }),
     ]));

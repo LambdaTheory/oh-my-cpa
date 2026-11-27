@@ -62,19 +62,14 @@ const MANAGED_ERROR_KEYS: Record<string, string> = {
 };
 
 /**
- * Error codes where the write's outcome could not be read back: whether the number landed is
- * unknown. Every other failure is definite (CPA refused, or the read showed the old number), and
- * the two classes must not share a sentence (PRD Q-21).
+ * The managed loop normalizes every failure into this closed set before writing it to
+ * `reason_values.error_code` (contract, error codes). The engine's own `cpa_rejected` and
+ * `write_unknown` stop at the engine and never reach the status bar, so this console does not
+ * classify them; an unknown value falls back to the backend's own `reason` sentence.
  */
-const UNCERTAIN_WRITE_ERROR_CODES = new Set([
-  'unknown',
-  'uncertain',
-  'batch_timeout',
-  'interrupted',
-  'timeout',
-  'readback_unreadable',
-  'read_failed',
-]);
+const UNKNOWN_WRITE_ERROR_CODE = 'unknown';
+const REFUSED_WRITE_ERROR_CODE = 'refused';
+const READBACK_MISMATCH_ERROR_CODE = 'readback_mismatch';
 
 /**
  * Definite failures where nothing reached CPA: the connector could not be reached, or the record
@@ -84,16 +79,8 @@ const UNCERTAIN_WRITE_ERROR_CODES = new Set([
 const NO_WRITE_ERROR_COPY: Record<string, string> = {
   gateway_unavailable: 'quota.lending.managed.reason.gateway_unavailable',
   record_unavailable: 'quota.lending.managed.reason.record_unavailable',
-  record_failed: 'quota.lending.managed.reason.record_unavailable',
   needs_review: 'quota.lending.managed.reason.needs_review',
 };
-
-/**
- * CPA said no, so nothing was written by it. `readback_mismatch` is the other definite class: the
- * PATCH was accepted but the number still reads old (Q-28). They must not share a sentence, and
- * neither carries the automatic retry note that belongs only to an unreadable outcome.
- */
-const REFUSED_WRITE_ERROR_CODES = new Set(['refused']);
 
 export function managedErrorText(code: string, t: TFunc): string | null {
   const key = MANAGED_ERROR_KEYS[code];
@@ -156,16 +143,23 @@ export function managedReasonText(
     return t('quota.lending.managed.reason.needs_review');
   }
   if (reasonCode === 'write_failed') {
-    const noWrite = NO_WRITE_ERROR_COPY[values?.error_code ?? ''];
+    const code = values?.error_code ?? '';
+    const noWrite = NO_WRITE_ERROR_COPY[code];
     if (noWrite) return t(noWrite);
     if (values?.card_name != null) {
-      if (UNCERTAIN_WRITE_ERROR_CODES.has(values.error_code ?? '')) {
+      if (code === UNKNOWN_WRITE_ERROR_CODE) {
         return t('quota.lending.managed.reason.write_failed_uncertain', { name: values.card_name });
       }
-      return REFUSED_WRITE_ERROR_CODES.has(values.error_code ?? '')
-        ? t('quota.lending.managed.reason.write_failed_refused', { name: values.card_name })
-        : t('quota.lending.managed.reason.write_failed_card', { name: values.card_name });
+      if (code === REFUSED_WRITE_ERROR_CODE) {
+        return t('quota.lending.managed.reason.write_failed_refused', { name: values.card_name });
+      }
+      if (code === READBACK_MISMATCH_ERROR_CODE) {
+        return t('quota.lending.managed.reason.write_failed_card', { name: values.card_name });
+      }
     }
+    // `internal_error` and any value this console does not know are the backend's sentence to
+    // state; an empty code keeps the generic one. Neither is forced into a class by guess.
+    return reason || t('quota.lending.managed.reason.write_failed');
   }
   const key = reasonCode ? MANAGED_REASON_KEYS[reasonCode] : undefined;
   if (key) {

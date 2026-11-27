@@ -222,6 +222,19 @@ describe('the managed status bar', () => {
     expect(container.textContent).not.toContain('已自动再试');
   });
 
+  it('states the backend sentence for a code outside the closed set', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'failed',
+      reason_code: 'write_failed',
+      reason: 'the engine rejected the write before CPA saw it',
+      reason_values: { card_name: 'codex-a.json', error_code: 'cpa_rejected' },
+    })] });
+    const { container } = renderBar(pool({ managed_state: 'failed', managed_reason_code: 'write_failed' }));
+    expect(await screen.findByText('the engine rejected the write before CPA saw it')).toBeTruthy();
+    expect(container.textContent).not.toContain('没写进去');
+    expect(container.textContent).not.toContain('结果不确定');
+  });
+
   it('says a connector outage changed no card, and a record failure likewise', async () => {
     managedMock.mockResolvedValue({ providers: [status({
       state: 'failed',
@@ -235,7 +248,7 @@ describe('the managed status bar', () => {
     managedMock.mockResolvedValue({ providers: [status({
       state: 'failed',
       reason_code: 'write_failed',
-      reason_values: { error_code: 'record_failed' },
+      reason_values: { error_code: 'record_unavailable' },
     })] });
     const second = renderBar(pool({ managed_state: 'failed', managed_reason_code: 'write_failed' }));
     expect(await screen.findByText('记录写不进，没有改动任何卡')).toBeTruthy();
