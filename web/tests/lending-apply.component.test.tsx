@@ -528,7 +528,7 @@ describe('undo a batch', () => {
     expect(unknownRow.textContent).not.toContain('Not written');
     const footer = within(document.querySelector('.ant-modal-footer') as HTMLElement);
     expect(footer.getByRole('button', { name: 'Leave it' })).toBeTruthy();
-    expect(footer.getByRole('button', { name: 'Retry the failed one' })).toBeTruthy();
+    expect(footer.getByRole('button', { name: 'Retry this one' })).toBeTruthy();
     expect(footer.queryByRole('button', { name: 'Undo what was written' })).toBeNull();
     expectNoPlaceholders();
   });

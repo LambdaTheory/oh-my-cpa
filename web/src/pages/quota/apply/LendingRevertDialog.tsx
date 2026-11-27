@@ -134,7 +134,9 @@ export function LendingRevertDialog({ batchId, open, onClose, onReverted }: Lend
         <Button key="leave" onClick={onClose}>{t('quota.lending.apply.result.leave')}</Button>,
         batchId ? (
           <Button key="retry" type="primary" onClick={() => { void loadPreview(batchId); }}>
-            {t('quota.lending.apply.result.retry_one')}
+            {t(response && hasUnknownCard(response)
+              ? 'quota.lending.apply.result.retry_this'
+              : 'quota.lending.apply.result.retry_one')}
           </Button>
         ) : null,
       ];
