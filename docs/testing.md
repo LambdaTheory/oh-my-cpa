@@ -548,12 +548,16 @@ of the fixed threshold from save payloads.
 Managed-lending notification claims live in
 `internal/feishu/lending_notify_test.go`: one card per adjustment with every card
 move and the next earliest, one alert per pause episode and a new one after resume,
-the failure card's retry and console lines, quiet-hour hold and per-provider
-time-ordered merge, the 22:59/23:00/07:59/08:00 boundaries, both notification
-levels and a level change taking effect on the next event, unmanaged silence, and a
-failed send staying pending for the ordinary retry. The SQLite round trip of the
-stored lending payload is owned by `internal/api/feishu_lending_store_test.go`.
-These suites inject a fake clock and sender and never reach Feishu.
+the failure card's definite and uncertain outcome copies plus its retry and console
+lines, the restart and daily-limit pause copy, quiet-hour hold and per-provider
+time-ordered merge, the 22:59/23:00/07:59/08:00 boundaries, the console's effective
+time zone deciding that window, both notification levels and a level change taking
+effect on the next event, one copy per pause and failure code, a drop while Feishu
+is not ready (never replayed), and a failed send staying pending for the ordinary
+retry. The managed-only rule belongs to the emitter and the event shape has no flag
+for it, so no receiver test claims it. The SQLite round trip of the stored lending
+payload is owned by `internal/api/feishu_lending_store_test.go`. These suites inject
+a fake clock and sender and never reach Feishu.
 
 
 Discovery is automatic wherever it can be, so a test cannot be written and then never

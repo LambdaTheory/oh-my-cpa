@@ -77,7 +77,7 @@ func waitFor(t *testing.T, what string, condition func() bool) {
 func TestLendingAdjustmentMergesEveryCardIntoOneMessage(t *testing.T) {
 	env := newTestEnv(t, Report{}, false)
 	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
-	*env.clock = now
+	env.setClock(now)
 	next := now.Add(90 * time.Minute).UnixMilli()
 	err := env.service.Notify(context.Background(), lending.NotifyEvent{
 		ID: "adjust-1", Kind: lending.NotifyAdjusted, Provider: "codex", PoolLabels: []string{"codex · Plus"},
@@ -104,7 +104,7 @@ func TestLendingAdjustmentMergesEveryCardIntoOneMessage(t *testing.T) {
 func TestLendingPauseAlertsOncePerEpisodeAndAgainAfterItEnds(t *testing.T) {
 	env := newTestEnv(t, Report{}, false)
 	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
-	*env.clock = now
+	env.setClock(now)
 	pause := lending.NotifyEvent{ID: "pause-1", Kind: lending.NotifyPaused, Provider: "claude",
 		OccurredAtMS: now.UnixMilli(), Source: lending.SourceAuto, ReasonCode: "operator_paused"}
 	if err := env.service.Notify(context.Background(), pause); err != nil {
@@ -133,7 +133,7 @@ func TestLendingPauseAlertsOncePerEpisodeAndAgainAfterItEnds(t *testing.T) {
 	}
 	// After the episode has ended (here: beyond the guard window), a new pause is new.
 	later := now.Add(11 * time.Minute)
-	*env.clock = later
+	env.setClock(later)
 	pause.ID = "pause-2"
 	pause.OccurredAtMS = later.UnixMilli()
 	if err := env.service.Notify(context.Background(), pause); err != nil {
@@ -150,7 +150,7 @@ func TestLendingPauseAlertsOncePerEpisodeAndAgainAfterItEnds(t *testing.T) {
 func TestLendingManualChangePauseNamesTheCardAndItsNumbers(t *testing.T) {
 	env := newTestEnv(t, Report{}, false)
 	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
-	*env.clock = now
+	env.setClock(now)
 	if err := env.service.Notify(context.Background(), lending.NotifyEvent{
 		ID: "pause-manual", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: now.UnixMilli(),
 		Source: lending.SourceAuto, ReasonCode: "manual_priority_change",
@@ -167,7 +167,7 @@ func TestLendingManualChangePauseNamesTheCardAndItsNumbers(t *testing.T) {
 func TestLendingFailureExplainsTheCardTheRetryAndWhereToGo(t *testing.T) {
 	env := newTestEnv(t, Report{}, false)
 	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
-	*env.clock = now
+	env.setClock(now)
 	if err := env.service.Notify(context.Background(), lending.NotifyEvent{
 		ID: "fail-1", Kind: lending.NotifyFailed, Provider: "codex", OccurredAtMS: now.UnixMilli(),
 		Source: lending.SourceAuto, ReasonCode: "write_failed", ErrorCode: "readback_mismatch", Retried: 1,
@@ -178,7 +178,104 @@ func TestLendingFailureExplainsTheCardTheRetryAndWhereToGo(t *testing.T) {
 	if !waitSignal(t, env.sender.signal) {
 		t.Fatal("a failure must be announced")
 	}
-	assertCardContains(t, env.sender.lastCard(), "Codex 出错", "「卡 A」读回来还是旧数字", "已自动再试 1 次", "去控制台处理")
+	assertCardContains(t, env.sender.lastCard(), "Codex 出错",
+		"「卡 A」没写进去，读回来还是旧数字；已自动再试 1 次", "去控制台处理")
+}
+
+// An unreadable result must not be described as a failed write: the write may
+// have landed, so the operator is sent to check the current number instead.
+func TestLendingFailureCopySeparatesUncertainFromDefinite(t *testing.T) {
+	cases := []struct {
+		name       string
+		errorCode  string
+		want       string
+		notWant    string
+		noCardName bool
+	}{
+		{"readback mismatch", "readback_mismatch", "「卡 A」没写进去，读回来还是旧数字；已自动再试 1 次", "没读到现在的数字", false},
+		{"refused", "refused", "「卡 A」没写进去，网关拒绝了写入；已自动再试 1 次", "没读到现在的数字", false},
+		{"record failed", "record_failed", "「卡 A」记录写不进；已自动再试 1 次", "没写进去", false},
+		{"unknown", "unknown", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
+		{"uncertain", "uncertain", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
+		{"interrupted", "interrupted", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
+		{"batch timeout", "batch_timeout", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false},
+		{"needs review", "needs_review", "这批的记录没存全，请到卡详情核对现在的数字；已自动再试 1 次", "没写进去", true},
+		{"snapshot not recorded", "snapshot_not_recorded", "这批的记录没存全，请到卡详情核对现在的数字；已自动再试 1 次", "没写进去", true},
+		// A code the receiver has not been taught must stay neutral: only the
+		// contract's listed failures may claim the write did not land.
+		{"unrecognized code", "brand_new_code", "「卡 A」没成，请到卡详情核对；已自动再试 1 次", "没写进去", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newTestEnv(t, Report{}, false)
+			now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+			env.setClock(now)
+			if err := env.service.Notify(context.Background(), lending.NotifyEvent{
+				ID: "fail-" + tc.name, Kind: lending.NotifyFailed, Provider: "codex", OccurredAtMS: now.UnixMilli(),
+				Source: lending.SourceAuto, ReasonCode: "write_failed", ErrorCode: tc.errorCode, Retried: 1,
+				Cards: []lending.NotifyCard{{Name: "卡 A", OldPriority: intPtr(10), NewPriority: intPtr(4)}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !waitSignal(t, env.sender.signal) {
+				t.Fatal("a failure must be announced")
+			}
+			text := assertCardContains(t, env.sender.lastCard(), "Codex 出错", tc.want, "去控制台处理")
+			if strings.Contains(text, tc.notWant) {
+				t.Fatalf("card text %q must not contain %q", text, tc.notWant)
+			}
+			if tc.noCardName && strings.Contains(text, "「卡 A」") {
+				t.Fatalf("a batch-wide sentence must not name one card: %q", text)
+			}
+		})
+	}
+}
+
+func TestLendingPauseCopyForRestartAndDailyLimit(t *testing.T) {
+	t.Run("restart unverified", func(t *testing.T) {
+		env := newTestEnv(t, Report{}, false)
+		now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+		env.setClock(now)
+		if err := env.service.Notify(context.Background(), lending.NotifyEvent{
+			ID: "pause-restart", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: now.UnixMilli(),
+			Source: lending.SourceAuto, ReasonCode: "restart_unverified",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !waitSignal(t, env.sender.signal) {
+			t.Fatal("expected a pause message")
+		}
+		assertCardContains(t, env.sender.lastCard(), "Codex 已暂停",
+			"上次写到一半，请到卡详情核对后再继续", "继续托管")
+	})
+
+	t.Run("daily limit names the card", func(t *testing.T) {
+		env := newTestEnv(t, Report{}, false)
+		now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+		env.setClock(now)
+		pause := lending.NotifyEvent{
+			ID: "pause-daily", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: now.UnixMilli(),
+			Source: lending.SourceAuto, ReasonCode: "daily_limit",
+			Cards: []lending.NotifyCard{{Name: "卡 A"}},
+		}
+		if err := env.service.Notify(context.Background(), pause); err != nil {
+			t.Fatal(err)
+		}
+		if !waitSignal(t, env.sender.signal) {
+			t.Fatal("expected a pause message")
+		}
+		assertCardContains(t, env.sender.lastCard(), "Codex 已暂停", "「卡 A」今天已被调节 3 次，到了上限")
+
+		// The same reason does not announce again while the episode lasts, even
+		// with a fresh event id.
+		pause.ID = "pause-daily-again"
+		if err := env.service.Notify(context.Background(), pause); err != nil {
+			t.Fatal(err)
+		}
+		if waitSignal(t, env.sender.signal) {
+			t.Fatal("the same daily-limit reason must not send twice")
+		}
+	})
 }
 
 func TestLendingQuietHoursHoldAndMergeAdjustmentsPerProvider(t *testing.T) {
@@ -186,7 +283,7 @@ func TestLendingQuietHoursHoldAndMergeAdjustmentsPerProvider(t *testing.T) {
 	service := env.service
 	adjust := func(id string, at time.Time, provider, name string, from, to int) {
 		t.Helper()
-		*env.clock = at
+		env.setClock(at)
 		if err := service.Notify(context.Background(), lending.NotifyEvent{
 			ID: id, Kind: lending.NotifyAdjusted, Provider: provider, OccurredAtMS: at.UnixMilli(),
 			Source: lending.SourceAuto, ReasonCode: "advice_changed",
@@ -199,7 +296,7 @@ func TestLendingQuietHoursHoldAndMergeAdjustmentsPerProvider(t *testing.T) {
 	adjust("codex-a", time.Date(2026, 11, 27, 23, 30, 0, 0, time.UTC), "codex", "卡 A", 3, 5)
 	adjust("codex-b", time.Date(2026, 11, 28, 2, 30, 0, 0, time.UTC), "codex", "卡 B", 5, 3)
 	pausedAt := time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC)
-	*env.clock = pausedAt
+	env.setClock(pausedAt)
 	if err := service.Notify(context.Background(), lending.NotifyEvent{
 		ID: "codex-pause", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: pausedAt.UnixMilli(),
 		Source: lending.SourceAuto, ReasonCode: "daily_limit",
@@ -215,7 +312,7 @@ func TestLendingQuietHoursHoldAndMergeAdjustmentsPerProvider(t *testing.T) {
 		t.Fatalf("expected four queued lending events, got %+v", state.Outbox)
 	}
 
-	*env.clock = time.Date(2026, 11, 28, 8, 0, 0, 0, time.UTC)
+	env.setClock(time.Date(2026, 11, 28, 8, 0, 0, 0, time.UTC))
 	service.tick(context.Background())
 	if sends, _ := env.sender.counts(); sends != 3 {
 		t.Fatalf("the quiet end must send the merged codex card, the pause and claude, got %d", sends)
@@ -229,7 +326,7 @@ func TestLendingQuietHoursHoldAndMergeAdjustmentsPerProvider(t *testing.T) {
 	}
 	findCardText(t, env, "Claude 已调节 1 张卡")
 	findCardText(t, env, "Codex 已暂停")
-	findCardText(t, env, "原因：到了每日上限")
+	findCardText(t, env, "原因：今天已被调节 3 次，到了上限")
 	state, _ = env.store.Load(context.Background())
 	if queued := countState(state.Outbox, NotifyQueued); queued != 0 {
 		t.Fatalf("queued events should be promoted, got %+v", state.Outbox)
@@ -250,12 +347,13 @@ func TestLendingQuietBoundaries(t *testing.T) {
 		{"before quiet", base.Add(22*time.Hour + 59*time.Minute), true},
 		{"quiet starts", base.Add(23 * time.Hour), false},
 		{"still quiet after midnight", base.Add(25*time.Hour + 59*time.Minute), false},
+		{"still quiet before the end", base.Add(31*time.Hour + 59*time.Minute), false},
 		{"quiet ends", base.Add(32 * time.Hour), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newTestEnv(t, Report{}, false)
-			*env.clock = tc.at
+			env.setClock(tc.at)
 			if err := env.service.Notify(context.Background(), lending.NotifyEvent{
 				ID: "boundary", Kind: lending.NotifyAdjusted, Provider: "codex", OccurredAtMS: tc.at.UnixMilli(),
 				Source: lending.SourceAuto, ReasonCode: "advice_changed",
@@ -285,7 +383,7 @@ func TestLendingQuietBoundaries(t *testing.T) {
 func TestLendingLevelOnlyFiltersAdjustments(t *testing.T) {
 	env := newTestEnv(t, Report{}, false)
 	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
-	*env.clock = now
+	env.setClock(now)
 	level := lending.NotifyLevelPauseFailure
 	env.service.SetNotifyLevel(func(context.Context) (lending.NotifyLevel, error) { return level, nil })
 
@@ -316,7 +414,7 @@ func TestLendingLevelOnlyFiltersAdjustments(t *testing.T) {
 
 	level = lending.NotifyLevelAll
 	later := now.Add(time.Minute)
-	*env.clock = later
+	env.setClock(later)
 	adjustment.ID, adjustment.OccurredAtMS = "adjust-level-2", later.UnixMilli()
 	if err := env.service.Notify(context.Background(), adjustment); err != nil {
 		t.Fatal(err)
@@ -332,7 +430,7 @@ func TestLendingLevelOnlyFiltersAdjustments(t *testing.T) {
 func TestLendingLevelReadFailureFallsBackToTheDefault(t *testing.T) {
 	env := newTestEnv(t, Report{}, false)
 	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
-	*env.clock = now
+	env.setClock(now)
 	env.service.SetNotifyLevel(func(context.Context) (lending.NotifyLevel, error) {
 		return "", errors.New("settings unavailable")
 	})
@@ -351,7 +449,7 @@ func TestLendingLevelReadFailureFallsBackToTheDefault(t *testing.T) {
 func TestLendingSendFailureKeepsTheAdjustmentAndRetries(t *testing.T) {
 	env := newTestEnv(t, Report{}, false)
 	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
-	*env.clock = now
+	env.setClock(now)
 	// The sender is asked twice: the full card and its simplified fallback.
 	env.sender.failSends = 2
 	if err := env.service.Notify(context.Background(), lending.NotifyEvent{
@@ -370,9 +468,152 @@ func TestLendingSendFailureKeepsTheAdjustmentAndRetries(t *testing.T) {
 		t.Fatalf("a failed send must stay pending with its error: %+v", state.Outbox)
 	}
 
-	*env.clock = now.Add(2 * time.Minute)
+	env.setClock(now.Add(2 * time.Minute))
 	env.service.tick(context.Background())
 	if sends, _ := env.sender.counts(); sends != 1 {
 		t.Fatalf("the next evaluation should retry and deliver, got %d", sends)
+	}
+}
+
+// The quiet window follows the console's effective time zone, not the bot's
+// display zone: 00:30 UTC is 08:30 in UTC+8, so the message goes out there while
+// a UTC-only bot would still be holding it.
+func TestLendingQuietWindowUsesTheConsoleTimeZone(t *testing.T) {
+	at := time.Date(2026, 11, 27, 0, 30, 0, 0, time.UTC)
+	event := lending.NotifyEvent{
+		ID: "zone-adjusted", Kind: lending.NotifyAdjusted, Provider: "codex", OccurredAtMS: at.UnixMilli(),
+		Source: lending.SourceAuto, ReasonCode: "advice_changed",
+		Cards: []lending.NotifyCard{{Name: "卡 A", OldPriority: intPtr(3), NewPriority: intPtr(5)}},
+	}
+
+	t.Run("console zone is outside quiet hours", func(t *testing.T) {
+		env := newTestEnv(t, Report{}, false)
+		env.setClock(at)
+		env.service.lendingLocation = func() *time.Location { return time.FixedZone("console", 8*60*60) }
+		if err := env.service.Notify(context.Background(), event); err != nil {
+			t.Fatal(err)
+		}
+		if !waitSignal(t, env.sender.signal) {
+			t.Fatal("08:30 console time must send immediately")
+		}
+	})
+
+	t.Run("fallback zone still holds", func(t *testing.T) {
+		env := newTestEnv(t, Report{}, false)
+		env.setClock(at)
+		if err := env.service.Notify(context.Background(), event); err != nil {
+			t.Fatal(err)
+		}
+		if waitSignal(t, env.sender.signal) {
+			t.Fatal("00:30 UTC must stay in quiet hours")
+		}
+		state, _ := env.store.Load(context.Background())
+		if queued := countState(state.Outbox, NotifyQueued); queued != 1 {
+			t.Fatalf("queued = %d, want 1", queued)
+		}
+	})
+}
+
+// PM decision: an event produced while Feishu is not configured or not ready is
+// dropped, not queued, and is not replayed after the bot becomes ready.
+func TestLendingNotificationDroppedWhenFeishuIsNotReady(t *testing.T) {
+	env := newTestEnv(t, Report{}, false)
+	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	env.setClock(now)
+	ready := env.service.resolvedNow()
+	env.service.mu.Lock()
+	env.service.resolved = Resolved{}
+	env.service.mu.Unlock()
+
+	err := env.service.Notify(context.Background(), lending.NotifyEvent{
+		ID: "drop-adjusted", Kind: lending.NotifyAdjusted, Provider: "codex", OccurredAtMS: now.UnixMilli(),
+		Source: lending.SourceAuto, ReasonCode: "advice_changed",
+		Cards: []lending.NotifyCard{{Name: "卡 A", OldPriority: intPtr(3), NewPriority: intPtr(5)}},
+	})
+	if err != nil {
+		t.Fatalf("a not-ready bot must not fail the lending loop: %v", err)
+	}
+	state, _ := env.store.Load(context.Background())
+	if len(state.Outbox) != 0 {
+		t.Fatalf("a dropped event must not reach the outbox: %+v", state.Outbox)
+	}
+
+	env.service.mu.Lock()
+	env.service.resolved = ready
+	env.service.mu.Unlock()
+	// A later tick can produce unrelated scheduled cards; the replay claim is
+	// about the outbox, so deliver exactly what is stored.
+	env.service.deliverOutbox(context.Background(), env.service.resolvedNow())
+	if sends, _ := env.sender.counts(); sends != 0 {
+		t.Fatalf("a late configuration must not replay the dropped event, got %d sends", sends)
+	}
+	state, _ = env.store.Load(context.Background())
+	if len(state.Outbox) != 0 {
+		t.Fatalf("the dropped event must stay dropped: %+v", state.Outbox)
+	}
+}
+
+// Every pause reason code has its own sentence; an unrecognized code stays
+// generic instead of borrowing another reason's wording.
+func TestLendingPauseCopyCoversEveryReasonCode(t *testing.T) {
+	cases := []struct{ code, want string }{
+		{"manual_priority_change", "有人改过某张卡"},
+		{"operator_paused", "点了暂停"},
+		{"operator_pause_all", "点了全部暂停"},
+		{"master_switch_off", "总开关已关"},
+		{"write_failed", "写入失败"},
+		{"daily_limit", "今天已被调节 3 次，到了上限"},
+		{"restart_unverified", "上次写到一半，请到卡详情核对后再继续"},
+		{"no_advice", "暂时没有建议"},
+		{"reading_stale", "读数过期"},
+		{"pool_too_small", "能比的卡不够"},
+		{"awaiting_next_reading", "等下一次读数确认"},
+		{"pool_interval", "距上次调节不足 1 小时"},
+		{"write_busy", "别的设置正在保存"},
+		{"not_managed", "没有托管"},
+		{"joined", "刚加入托管"},
+		{"something_new", "已暂停"},
+	}
+	for _, tc := range cases {
+		if got := pauseReason(lending.NotifyEvent{ReasonCode: tc.code}); got != tc.want {
+			t.Errorf("pauseReason(%q) = %q, want %q", tc.code, got, tc.want)
+		}
+	}
+	named := pauseReason(lending.NotifyEvent{ReasonCode: "daily_limit", Cards: []lending.NotifyCard{{Name: "卡 A"}}})
+	if named != "「卡 A」今天已被调节 3 次，到了上限" {
+		t.Errorf("daily limit with a card = %q", named)
+	}
+}
+
+// The failure table is closed: only the contract's definite codes may say the
+// write did not land, and everything else either stays uncertain or neutral.
+func TestLendingFailureCopyCoversTheCodeTable(t *testing.T) {
+	definite := []struct{ code, want string }{
+		{"refused", "没写进去，网关拒绝了写入"},
+		{"readback_mismatch", "没写进去，读回来还是旧数字"},
+		{"record_failed", "记录写不进"},
+		{"not_attempted", "没轮到就停了"},
+		{"applied", "已生效"},
+		{"brand_new_code", "没成，请到卡详情核对"},
+	}
+	for _, tc := range definite {
+		if got := definiteFailureReason(tc.code); got != tc.want {
+			t.Errorf("definiteFailureReason(%q) = %q, want %q", tc.code, got, tc.want)
+		}
+	}
+	for _, code := range []string{"unknown", "uncertain", "interrupted", "batch_timeout"} {
+		if !isUncertainFailure(code) {
+			t.Errorf("isUncertainFailure(%q) = false, want true", code)
+		}
+	}
+	for _, code := range []string{"refused", "readback_mismatch", "record_failed", "not_attempted", "brand_new_code"} {
+		if isUncertainFailure(code) {
+			t.Errorf("isUncertainFailure(%q) = true, want false", code)
+		}
+	}
+	for _, code := range []string{"needs_review", "snapshot_not_recorded"} {
+		if !isIncompleteRecordFailure(code) {
+			t.Errorf("isIncompleteRecordFailure(%q) = false, want true", code)
+		}
 	}
 }

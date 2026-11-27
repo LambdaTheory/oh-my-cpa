@@ -232,6 +232,9 @@ type testEnv struct {
 	source  *fakeReportSource
 	events  *fakeEventSource
 	clock   *time.Time
+	// clockMu guards the shared clock: a background send reads it while a test
+	// moves it forward, which -race correctly flags if the write is unsynchronized.
+	clockMu *sync.Mutex
 	store   *MemoryStore
 }
 
@@ -242,23 +245,35 @@ func newTestEnv(t *testing.T, report Report, has bool) *testEnv {
 	source := &fakeReportSource{report: report, has: has}
 	events := &fakeEventSource{}
 	clock := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
+	clockMu := &sync.Mutex{}
 	store := NewMemoryStore()
 	// The one-time startup summary is suppressed by default so a test can focus on
 	// one behavior; a test that exercises it seeds an un-bootstrapped store instead.
 	_ = store.Save(context.Background(), &State{Bootstrapped: true, ChannelTracks: map[string]ChannelTrack{}})
 
 	service := NewService(Options{
-		Web:           web,
-		Overlay:       overlay,
-		Store:         store,
-		Source:        source,
-		Renderer:      NewPlainReportRenderer(time.UTC),
-		Now:           func() time.Time { return clock },
+		Web:      web,
+		Overlay:  overlay,
+		Store:    store,
+		Source:   source,
+		Renderer: NewPlainReportRenderer(time.UTC),
+		Now: func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return clock
+		},
 		SenderFactory: func(Resolved) Sender { return sender },
 		SourceFactory: func(Resolved) EventSource { return events },
 		EvalInterval:  time.Hour,
 	})
-	return &testEnv{service: service, sender: sender, source: source, events: events, clock: &clock, store: store}
+	return &testEnv{service: service, sender: sender, source: source, events: events, clock: &clock, clockMu: clockMu, store: store}
+}
+
+// setClock moves the shared clock under the same lock Now takes.
+func (e *testEnv) setClock(at time.Time) {
+	e.clockMu.Lock()
+	defer e.clockMu.Unlock()
+	*e.clock = at
 }
 
 func waitSignal(t *testing.T, ch chan struct{}) bool {

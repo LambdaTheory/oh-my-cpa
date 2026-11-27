@@ -268,19 +268,32 @@ not evaluate the quota report and does not change any existing alert, digest,
 ordering or merge rule. It feeds the same outbox, sender and retry path with a
 stored event record.
 
-`(*feishu.Service).Notify` implements `lending.Notifier`. It only enqueues: a
-missing configuration or a rejected send is logged and left in the outbox for the
-ordinary next-evaluation retry, never returned to the lending loop that has
-already written CPA. The emitter sends only for managed providers, so an
-unmanaged provider never reaches storage.
+`(*feishu.Service).Notify` implements `lending.Notifier`. It only enqueues. A
+rejected send is logged and left in the outbox for the ordinary next-evaluation
+retry. An event produced while Feishu is not configured or not ready is logged and
+dropped: it is not queued, and it is not replayed once the bot becomes ready, so a
+late configuration never delivers a stale batch. Neither case is returned to the
+lending loop that has already written CPA. The emitter sends only for managed
+providers, so an unmanaged provider never reaches storage.
 
 One `adjusted` event is one card listing every changed credential (`name old → new`),
 the pool labels, the reason and the next earliest instant. A `paused` event turns
-its reason code into one short sentence; when the cause is `manual_priority_change`
+its reason code into one short sentence: `restart_unverified` says the last write
+stopped half-way and to check the card before resuming, `daily_limit` says the
+card was adjusted three times today, and when the cause is `manual_priority_change`
 and the event carries the card, the message names that credential and both the
-number OMC set and the number read back. A `failed` event names the credential,
-the stable error code, the automatic retry count and where to fix it. Titles are
-short (`托管 · 已调节`, `托管 · 已暂停`, `托管 · 出错`, `托管 · 夜间汇总`), and a
+number OMC set and the number read back.
+
+A `failed` event splits by outcome. `unknown`, `uncertain`, `interrupted` and
+`batch_timeout` mean the current number could not be read; `needs_review` and
+`snapshot_not_recorded` mean at least one card was written but the batch record is
+incomplete. Both send the operator to check the current number and never claim
+the write failed. Only the contract's listed per-card failures (`refused`,
+`readback_mismatch`, `record_failed`, `not_attempted`) name what happened; a code
+the receiver does not recognize stays neutral and asks the operator to check, so
+a new uncertain outcome cannot be reported as "not written". The automatic retry
+count and the console action are on the card either way. Titles are short
+(`托管 · 已调节`, `托管 · 已暂停`, `托管 · 出错`, `托管 · 夜间汇总`), and a
 credential is named by the event's `Name`, the console's primary name.
 
 Idempotence is the outbox identity. The event `ID` is the identity; when it is
