@@ -226,6 +226,46 @@ clears the consumed cycle instant; historical timestamps on completed rows are n
 displayed nor acted on. The loop performs a CPA write, so it never runs in demo mode.
 See ADR 0105.
 
+### Quota lending writes
+
+The quota page can write one number per credential: its routing `priority`. Two buttons use
+the same engine (`internal/lending`): 按推荐配置 writes the page's recommendation once, and
+加入托管 configures a provider before the managed loop takes over (S10). The feature ships
+off: with no deployment override the web switch under OMC settings → 额度拆借 is the only
+way on.
+
+When the master switch is off - the web switch, or an explicit deployment `false` - the
+server refuses every write the feature can start, including a revert, with HTTP 409 and
+`code: lending_disabled`, and refuses it before taking the write lock. Pausing, pause-all,
+leaving management and every read stay available; providers already under management enter
+`paused` with reason `master_switch_off`.
+
+A batch holds the console's one global provider-write permit, so it cannot interleave with
+another whole-list configuration write, and one pool can have only one batch in flight. Each
+card is re-checked against the live roster and the recommendation is recomputed inside that
+window; the request's `target_priority` is only cross-checked, never written. Ineligible
+cards are skipped, writes go from the cheapest target upwards, the value-level record and
+the audit attempt are stored before the PATCH (which carries only `name` and `priority`),
+and a successful PATCH is read back; a mismatch stops the batch. One refused card leaves the
+rest `not_attempted`, and cards already written stay written. A batch is revertible for
+seven days from the values captured before the write; a card changed since the write is
+never overwritten.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OMCPA_LENDING_ENABLED` | unset | Deployment master switch. Unset follows the console's web switch; `true` forces lending on; `false` forces it off and rejects every write including a revert |
+| `OMCPA_LENDING_REVERT_RETENTION` | `168h` | How long a written batch stays revertible (1h-720h) |
+| `OMCPA_LENDING_SNAPSHOT_RETENTION` | `720h` | How long batch headers and snapshots are kept before pruning; adjustments are kept (24h-8760h) |
+| `OMCPA_LENDING_POOL_INTERVAL` | `1h` | Minimum gap between two automatic adjustments of one pool (1m-24h, S10) |
+| `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | Automatic adjustments per credential per day, 0 = unlimited (0-100, S10) |
+| `OMCPA_LENDING_WRITE_RETRY` | `1` | Retries after a failed managed write (0-5, S10) |
+| `OMCPA_LENDING_LOOP_INTERVAL` | `30s` | Managed loop tick (5s-10m, S10) |
+
+The write path owns `quota_lending_write_batches`, `quota_lending_write_snapshots`,
+`quota_lending_adjustments` and `quota_lending_priority_baseline` (migration 069). Batches
+and snapshots are pruned after the snapshot retention; adjustments and the "last set"
+baseline are the long-lived record. Every actual write also records an attempt and an
+outcome in the operation audit.
 ### Ollama monitoring
 
 The Ollama collector stores several accounts and reads each one's quota from the

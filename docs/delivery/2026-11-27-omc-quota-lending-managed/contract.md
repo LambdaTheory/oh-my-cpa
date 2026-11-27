@@ -56,6 +56,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | 409 | `revert_not_allowed` | 撤回批次本身不能再撤回 | 没有 |
 | 409 | `lending_not_managed` | 对未托管的供应商执行暂停 / 继续 | 没有 |
 | 409 | `lending_managed_active` | 供应商处于 running / idle 时撤回；提示先暂停 | 没有 |
+| 409 | `lending_disabled` | 总开关关着（网页关或部署侧强关）；`/apply`、撤回、加入 / 继续托管一律拒绝，只允许暂停、全部暂停、退出托管与读取 | 没有 |
 | 503 | `write_busy` | 全局管理写锁 5 秒内拿不到；什么都没写，可重试 | 没有 |
 | 500 | `lending_record_failed` | 批次或快照记录写不进；什么都没写 | 没有 |
 
@@ -168,7 +169,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 
 ### 2.5 写入规则（引擎行为，测试按此钉）
 
-1. 取全局管理写锁；拿不到 → 503，什么都没写。
+1. 先检查总开关（`Options.Enabled`）；关着 → 409 `lending_disabled`，不拿锁、不读、不写。然后取全局管理写锁；拿不到 → 503，什么都没写。
 2. 同一个池同时只允许一个批次；已有 → 409 `lending_batch_busy`，响应带 `active_batch_id`。这是进程内守卫，单副本部署成立。
 3. 在锁内读一次 CPA 凭证列表，并让服务端用同一份建议重新计算池与每张卡的建议值。
 4. 逐张校验（第 6 节）；不合格的卡跳过，不改写。
@@ -247,6 +248,8 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 供应商处于 `running` / `idle` 时，托管循环可能正在写，撤回会和它抢同一张卡。预览与执行都在拿写锁之前拒绝：HTTP 409，`code: lending_managed_active`，响应带 `provider` 与 `state`，提示「先暂停托管再撤回」。`paused` / `failed` / `not_managed`（含退出之后）允许撤回；出错态状态条本身有「撤回上次调节」，退出后最近一次调节仍在有效期内可撤回。
 
 引擎从 `Session.ManagedState` 取这个状态；S8 没有接托管时视为 `not_managed`，S10 接自己的状态表。撤回成功后基线更新为恢复值，所以「继续托管」从现在的数字重新算。
+
+总开关关着时，撤回同样是被拒绝的写入：HTTP 409 `lending_disabled`，检查在托管状态之前——「关着就是不写」优先于「先暂停」。这个检查由 `Options.Enabled` 提供，S10 接到设置表；引擎在拿全局写锁与同池守卫之前调用它。
 ## 4. 调节记录
 
 `GET /api/v1/management/quota/lending/adjustments?limit=50&cursor=&source=&provider=&pool_id=`
@@ -288,6 +291,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 - 最近的在最前（`occurred_at_ms` 降序，同毫秒按 `id` 降序）。
 - 一行 = 一次实际尝试写入的卡；跳过的卡不进记录（它们没被写）。批次结果与跳过原因在批次响应里。
 - `action` 取 `write` / `revert`；`result` 取 `success` / `failure`；`error_code` 与 2.3 的失败码一致。
+- `old_priority` / `new_priority` 与 2.3 一致：没设为 `null`（CPA 里等价 0），不要用 0 冒充「没设」。
 - `display_name` 是页面主名称（与拆借页大字一致），审计里也用它；`name` 是 CPA 文件名。
 - 「谁」只有 `source`（自动 / 手动），没有操作人。
 - 记录长期保留，与操作审计同口径；不返回凭证密钥、令牌或文件内容。
@@ -375,11 +379,69 @@ S10 在自己的分支上实现，可以补充字段；下面这些名字与取�
 
 | 字段 | 取值 | 说明 |
 |---|---|---|
-| `enabled` | bool | 网页总开关；上线默认 `false`。关着时两个按钮都不出现；已托管的供应商进入「已暂停」，原因 `master_switch_off`，循环不写。部署侧强关同理 |
+| `enabled` | bool | 网页总开关；上线默认 `false`。关着时服务端拒绝这个功能发起的一切写入，包括撤回（`/apply`、撤回、加入托管、继续托管、后台循环）：HTTP 409 `lending_disabled`；只允许暂停、全部暂停、退出托管、读状态与记录。已托管的供应商进入「已暂停」，原因 `master_switch_off`，循环不写。页面上「按推荐配置」「加入托管」不出现，撤回条也不显示。部署侧强关同理 |
 | `enabled_source` | `web` / `env_force_on` / `env_force_off` | 部署侧环境值压过网页；强关时网页打不开、托管全部暂停 |
 | `notification_level` | `all` / `pause_failure` | 飞书通知级别；默认 `all` |
 
-总开关关过再打开，托管不自动恢复：每个供应商停在 `paused`，原因 `master_switch_off`，要逐个「继续托管」（PRD AC-45）。
+总开关关过再打开，托管不自动恢复：每个供应商停在 `paused`，原因 `master_switch_off`，要逐个「继续托管」（PRD AC-45）。页面按当前 `enabled` 决定这条原因显示「总开关已关」还是「总开关关闭过」，不新增字段。
+### 5.5 托管通知事件（S10 发、S11 收）
+
+事件的 Go 类型在 `internal/lending/notify.go`，字段名、类型与取值以该文件为准，S10 / S11 不要另定。类型放在 `internal/lending`：`internal/feishu` 依赖它，反过来不依赖，不会形成循环引用。
+
+```go
+type NotifyKind string
+const (
+    NotifyAdjusted NotifyKind = "adjusted" // 托管循环写成了一批
+    NotifyPaused   NotifyKind = "paused"   // 供应商进入已暂停，不论原因
+    NotifyFailed   NotifyKind = "failed"   // 供应商进入出错：重试后仍写失败
+)
+
+type NotifyLevel string
+const (
+    NotifyLevelAll          NotifyLevel = "all"           // 每次调节、暂停、出错都发
+    NotifyLevelPauseFailure NotifyLevel = "pause_failure" // 只发暂停与出错
+)
+
+type NotifyCard struct {
+    Name        string // 页面主名称
+    OldPriority *int   // 没设时为 null
+    NewPriority *int
+}
+
+type NotifyEvent struct {
+    ID             string       // 稳定唯一；接收方按它去重
+    Kind           NotifyKind
+    Provider       string
+    PoolLabels     []string
+    OccurredAtMS   int64
+    Source         Source       // auto：循环写的；manual：人点的
+    ReasonCode     string       // paused / failed 用 5.2 的码；adjusted 可用 joined 一类
+    Cards          []NotifyCard
+    NextEarliestMS *int64       // 仅 adjusted
+    ErrorCode      string       // 仅 failed：最终失败卡的稳定结果码
+    Retried        int          // 仅 failed：自动重试次数
+    BatchID        string       // adjusted / failed：相关批次
+}
+
+type Notifier interface {
+    Notify(ctx context.Context, event NotifyEvent) error
+}
+
+type NopNotifier struct{} // 默认实现：没有 S11 也能编译、能跑
+```
+
+`Cards` 的填法：
+
+| 事件 | `Cards` |
+|---|---|
+| `adjusted` | 本批实际写进去的卡，按写入顺序；`Old` 是写前值，`New` 是读回值 |
+| `paused`，原因 `manual_priority_change` | 被动过的那张卡；`Old` = OMC 上次设的值，`New` = 现在读到的值 |
+| `paused`，其它原因 | 空 |
+| `failed` | 写失败的那张卡；`Old` = 原值，`New` = 要设成的值 |
+
+发件方（S10）：只为已托管的供应商发；只在状态变化时发，不是每拍都发；`adjusted` 只为 `SourceAuto` 的批次发（人手点的写入不发）；`paused` / `failed` 不论谁引起都发；一批写成几张后又失败时先发 `adjusted` 再发 `failed`；总开关关掉导致 N 个供应商暂停就发 N 条；`ID` 用批次号（`adjusted`）或「种类 + 供应商 + 进入状态的毫秒时刻」（`paused` / `failed`）；在写锁之外调用，`Notify` 出错只记日志，不影响写入。
+
+收件方（S11）：按 `NotifyLevel` 过滤（`pause_failure` 丢掉 `adjusted`）；免打扰攒到早上，同一供应商的多条 `adjusted` 合并，`paused` / `failed` 不合并；按 `ID` 去重，并在供应商仍处于同一状态时对同 `Kind` / `ReasonCode` 兜底去重；中文渲染，卡名用事件里的 `Name`；`Notify` 只入队，发送在后台。
 ## 6. 服务端校验（写入目标数字的唯一来源）
 
 PM 在派发里补的规则，S8 按此实现：
@@ -567,6 +629,7 @@ PM 在派发里补的规则，S8 按此实现：
 
 ## 11. 锁与并发语义
 
+- **总开关先于锁**：`/apply` 与撤回在拿全局写锁和同池守卫之前检查 `Options.Enabled`；关着直接 409 `lending_disabled`，不等待锁、不读、不写。暂停、全部暂停、退出托管与读取不走这个检查。
 - **整批持锁**：引擎在预检、逐张写、读回、记录期间一直持有全局 `providerWriteGate` 的许可；不是逐张取放。理由：逐张取放会让别的管理写插进来，且后面的卡拿不到锁时前面的已经写了，违背「写入繁忙时什么都没写」。
 - **拿不到锁**：5 秒内拿不到 → HTTP 503 `write_busy`，此时还没读、没建批次、没写 CPA。
 - **别的管理写**：批量期间控制台里保存别的设置会等待最多 5 秒，等不到就 503「写入繁忙」；这是 PRD 6.3 已写明的预期行为，不是错误。
@@ -576,7 +639,7 @@ PM 在派发里补的规则，S8 按此实现：
 
 ## 12. Go 接口骨架（S10 按此编译）
 
-骨架已经在 `internal/lending` 提交为可编译的 Go 文件（`types.go`、`engine.go`），下面是公开面。接口以文件为准；S10 只依赖这些类型，不直接写 SQL。
+写入引擎在 `internal/lending`（`types.go`、`engine.go`、`notify.go`），下面是公开面。接口以文件为准；S10 只依赖这些类型，不直接写 SQL。
 
 ```go
 package lending
@@ -603,7 +666,11 @@ type Options struct {
     CardDailyLimit    int
     WriteRetry        int
     LoopInterval      time.Duration
+    Enabled           EnabledFunc // nil = 总是允许；S10 用设置表实现
 }
+
+// EnabledFunc 报告现在能不能写，以及不能写时的稳定原因码。
+type EnabledFunc func(context.Context) (bool, string)
 
 func New(store Store, gate Gate, now func() time.Time, options Options) *Engine
 func (e *Engine) Options() Options
@@ -646,7 +713,7 @@ type Store interface {
     CompleteBatch(context.Context, string, BatchSummary, int64) error
     Batch(context.Context, string) (Batch, error)
     Snapshots(context.Context, string) ([]Snapshot, error)
-    MarkSnapshotWritten(context.Context, string, string, int64) error
+    MarkSnapshotWritten(context.Context, string, string) error
     BeginAdjustment(context.Context, Adjustment, AuditMeta) (int64, error)
     CompleteAdjustment(context.Context, int64, string, string, AuditMeta, int64) error
     LatestRevertableBatch(context.Context, string, int64) (*Batch, error)
@@ -664,6 +731,7 @@ var (
     ErrBatchNotFound     = errors.New("lending batch not found")
     ErrRevertExpired     = errors.New("lending revert expired")
     ErrRevertNotAllowed  = errors.New("lending batch cannot be reverted")
+    ErrLendingDisabled   = errors.New("lending is disabled")
     ErrRecordUnavailable = errors.New("lending record unavailable")
     ErrManagedActive     = errors.New("lending managed loop is active; pause it before reverting")
 )
@@ -674,7 +742,9 @@ type PoolBusyError struct {
 }
 ```
 
-HTTP 层把 `ErrWriteBusy` 映射为 503，把 `*PoolBusyError` 映射为 409 `lending_batch_busy`，把 `ErrManagedActive` 映射为 409 `lending_managed_active`，把 `ErrRecordUnavailable` 映射为 500 `lending_record_failed`。
+HTTP 层把 `ErrWriteBusy` 映射为 503，把 `*PoolBusyError` 映射为 409 `lending_batch_busy`，把 `ErrManagedActive` 映射为 409 `lending_managed_active`，把 `ErrLendingDisabled` 映射为 409 `lending_disabled`，把 `ErrRecordUnavailable` 映射为 500 `lending_record_failed`。
+
+托管通知的 `NotifyKind`、`NotifyLevel`、`NotifyCard`、`NotifyEvent`、`Notifier` 与 `NopNotifier` 见 5.5 与 `internal/lending/notify.go`；S10 发射、S11 接收，形状以文件为准。
 ## 13. 验收对照
 
 | PRD | 本契约/实现 |
@@ -686,6 +756,8 @@ HTTP 层把 `ErrWriteBusy` 映射为 503，把 `*PoolBusyError` 映射为 409 `l
 | AC-35 改前快照与撤回 | 3、8.2 |
 | AC-36 只写优先级 | 2.5 第 7 条；测试断言 PATCH 体只有 `name`、`priority` |
 | AC-37 调节记录 | 4、8.3、9 |
+| AC-45 总开关关着的表现 | 5.4、11；托管侧（S10）由状态机落地，写入侧一律 409 `lending_disabled` |
+| AC-46 通知级别 | 5.4；只有 `all` / `pause_failure` |
 | AC-50 降级 | 7.3 |
 
 ## 14. 已确认（2026-11-27，PM 代产品定）
