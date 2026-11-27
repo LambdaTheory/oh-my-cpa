@@ -59,6 +59,7 @@ type FeishuNotification struct {
 	AlertsJSON      string
 	PendingJSON     string
 	TightJSON       string
+	LendingJSON     string
 	State           string
 	Attempts        int
 	NextAttemptAtMS *int64
@@ -283,12 +284,13 @@ func (r *Repository) SaveFeishuRuntime(ctx context.Context, runtime FeishuRuntim
 	for _, notification := range runtime.Notifications {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO feishu_notifications (
-				id, kind, item_ids_json, alerts_json, pending_json, tight_json, state, attempts,
+				id, kind, item_ids_json, alerts_json, pending_json, tight_json, lending_json, state, attempts,
 				next_attempt_at_ms, sent_at_ms, occurred_at_ms, created_at_ms, updated_at_ms, last_error
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			notification.ID, notification.Kind,
 			defaultJSON(notification.ItemIDsJSON, "[]"), defaultJSON(notification.AlertsJSON, "[]"),
 			defaultJSON(notification.PendingJSON, "[]"), defaultJSON(notification.TightJSON, "[]"),
+			defaultJSON(notification.LendingJSON, "[]"),
 			defaultString(notification.State, "pending"), notification.Attempts,
 			nullMS(notification.NextAttemptAtMS), nullMS(notification.SentAtMS), nullMS(notification.OccurredAtMS),
 			notification.CreatedAtMS, nowMS, notification.LastError); err != nil {
@@ -345,7 +347,7 @@ func (r *Repository) listFeishuPendingItems(ctx context.Context) ([]FeishuPendin
 
 func (r *Repository) listFeishuNotifications(ctx context.Context) ([]FeishuNotification, error) {
 	rows, err := r.SQL().QueryContext(ctx, `
-		SELECT id, kind, item_ids_json, alerts_json, pending_json, tight_json, state, attempts,
+		SELECT id, kind, item_ids_json, alerts_json, pending_json, tight_json, lending_json, state, attempts,
 		       next_attempt_at_ms, sent_at_ms, occurred_at_ms, created_at_ms, updated_at_ms, last_error
 		FROM feishu_notifications ORDER BY created_at_ms ASC, id ASC`)
 	if err != nil {
@@ -357,7 +359,7 @@ func (r *Repository) listFeishuNotifications(ctx context.Context) ([]FeishuNotif
 		var notification FeishuNotification
 		var nextAttempt, sentAt, occurred, updated sql.NullInt64
 		if err := rows.Scan(&notification.ID, &notification.Kind, &notification.ItemIDsJSON,
-			&notification.AlertsJSON, &notification.PendingJSON, &notification.TightJSON,
+			&notification.AlertsJSON, &notification.PendingJSON, &notification.TightJSON, &notification.LendingJSON,
 			&notification.State, &notification.Attempts, &nextAttempt, &sentAt, &occurred,
 			&notification.CreatedAtMS, &updated, &notification.LastError); err != nil {
 			return nil, fmt.Errorf("scan feishu notification: %w", err)

@@ -356,6 +356,15 @@ An empty value is treated as unset, so a compose file that passes a variable thr
 without a value cannot pin the feature off. The console shows the effective source
 (`env_disabled`, `env_enabled`, `web` or `default_off`).
 
+Managed quota lending reuses this bot and recipient for its own messages: one card
+per adjustment (every changed credential, the reason and the next earliest), one
+for a pause and one for a failure. They use the same quiet hours, outbox and retry
+as every other notification; the quiet window is read on the console's effective
+time zone. The settings page's "额度拆借" group chooses between announcing every
+adjustment (default) and only pauses or failures. A bot that is off or unreachable
+never blocks lending: the message is logged and retried, while the priority write
+and its record stand.
+
 ### OAuth credential recovery
 
 Recovery reuses the effective Feishu app ID, secret and enable switch. Missing either
