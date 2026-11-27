@@ -556,6 +556,33 @@ describe('lending advice page', () => {
     paused.unmount();
   });
 
+  it('names the count the pool carries, and drops the number only when the payload has none', () => {
+    // The bar's N survives a reload through `revert_card_count`; a payload without it still says
+    // what happened, just without a number (contract 7.2, PRD AC-35).
+    const withBatch = (overrides: Partial<LendingPool>) => renderView({
+      lending: {
+        ...overview([{
+          ...changeOnePool(),
+          revert_batch_id: 'batch-1',
+          revert_available: true,
+          ...overrides,
+        }]),
+        write_enabled: true,
+      },
+      nowMS: NOW,
+    });
+
+    const counted = withBatch({ revert_card_count: 3 });
+    expect(counted.container.querySelector('[data-lending-revert-bar]')?.textContent)
+      .toContain('Just set 3 from advice · undo');
+    counted.unmount();
+
+    const uncounted = withBatch({});
+    expect(uncounted.container.querySelector('[data-lending-revert-bar]')?.textContent)
+      .toContain('Just set from advice · undo');
+    uncounted.unmount();
+  });
+
   it('degrades to the absent reading state and draws no drawer block without data', () => {
     for (const lending of [undefined, null]) {
       const page = renderView({ mode: 'page', lending, nowMS: NOW });

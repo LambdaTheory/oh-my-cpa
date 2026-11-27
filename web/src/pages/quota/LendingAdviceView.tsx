@@ -456,7 +456,7 @@ function PoolBlock({
         <LendingRevertBar
           poolId={pool.id}
           batchId={pool.revert_batch_id}
-          count={revertCounts?.[pool.revert_batch_id]}
+          count={revertCounts?.[pool.revert_batch_id] ?? pool.revert_card_count}
           onRevert={onRevert}
         />
       )}
@@ -524,7 +524,7 @@ function NoAdvicePool({
         <LendingRevertBar
           poolId={pool.id}
           batchId={pool.revert_batch_id}
-          count={revertCounts?.[pool.revert_batch_id]}
+          count={revertCounts?.[pool.revert_batch_id] ?? pool.revert_card_count}
           onRevert={onRevert}
         />
       )}
@@ -709,8 +709,8 @@ export function LendingAdviceView({
   const t = useT();
   const [applyPoolId, setApplyPoolId] = React.useState<string | null>(null);
   const [revertBatchId, setRevertBatchId] = React.useState<string | null>(null);
-  // The bar's "N" is known only for a batch this tab just ran; after a reload the batch id is
-  // still there and the count is not, so the bar falls back to its number-free sentence.
+  // The bar's "N" comes from the batch this tab just ran, or from the pool after a reload; only a
+  // backend that sends neither leaves the bar on its number-free sentence.
   const [revertCounts, setRevertCounts] = React.useState<Record<string, number>>({});
   const detail = mode === 'detail';
   const now = nowMS > 0 ? nowMS : lending?.generated_at_ms ?? 0;

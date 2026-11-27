@@ -377,6 +377,8 @@ export interface LendingPool {
   /** The most recent manual batch that can still be reverted from this pool. */
   revert_batch_id?: string;
   revert_expires_at_ms?: number;
+  /** How many credentials that batch wrote; present only with `revert_batch_id`. */
+  revert_card_count?: number;
   /** Whether the revert bar may be shown now: inside the window and at least one card restorable. */
   revert_available?: boolean;
 }

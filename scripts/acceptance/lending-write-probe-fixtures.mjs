@@ -35,10 +35,12 @@ export function createLendingWriteProbe(options = {}) {
       if (batch && batch.poolId === pool.id) {
         pool.revert_batch_id = batch.id;
         pool.revert_expires_at_ms = batch.expiresAt;
+        pool.revert_card_count = batch.cards.length;
         pool.revert_available = true;
       } else {
         delete pool.revert_batch_id;
         delete pool.revert_expires_at_ms;
+        delete pool.revert_card_count;
         delete pool.revert_available;
       }
     }
