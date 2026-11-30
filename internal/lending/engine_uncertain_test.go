@@ -1035,6 +1035,82 @@ func TestApplyReadbackMismatchWithLostSnapshotIsNothingWritten(t *testing.T) {
 	}
 }
 
+// O8: the batch's review flag follows each card's *last* snapshot write. A card
+// whose "uncertain" marker could not be stored but whose final "written" marker
+// was stored is fully recorded: the batch is success, not a review item. A
+// sticky flag would turn a resolved card into a review item.
+func TestApplyLastSnapshotWriteDecidesTheReviewFlag(t *testing.T) {
+	store := newFakeStore()
+	store.failSnapshotState = SnapshotUncertain
+	gateway := &fakeGateway{
+		files:          []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}},
+		failPatchAt:    1,
+		patchFailure:   &management.HTTPError{StatusCode: http.StatusBadGateway},
+		applyOnFailure: true,
+	}
+	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), singleCardApply("codex-a", intPtr(0), 10))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardApplied || result.Result != BatchSuccess {
+		t.Fatalf("result = %+v, want the card applied and the batch successful", result)
+	}
+	if result.ReasonCode != "" {
+		t.Fatalf("reason = %q, want none: the final snapshot was stored", result.ReasonCode)
+	}
+	if snapshots := store.snapshots[result.BatchID]; len(snapshots) != 1 || snapshots[0].WriteState != SnapshotWritten {
+		t.Fatalf("snapshots = %+v, want the last write (written) to stand", snapshots)
+	}
+}
+
+// O8: the review flag is tracked per card. A later card whose snapshot stored
+// fine must not erase an earlier applied card's lost marker, so the batch still
+// asks for review; a single shared flag written by the last card would report a
+// plain readback_mismatch and hide an applied card with no snapshot.
+func TestApplyReviewFlagIsTrackedPerCard(t *testing.T) {
+	store := newFakeStore()
+	store.failSnapshotFor = "codex-a"
+	gateway := &fakeGateway{
+		files: []management.AuthFile{
+			{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0},
+			{AuthIndex: "codex-b", Name: "codex-b.json", Priority: 5},
+		},
+		stalePatchAt: 2,
+	}
+	advice := adviceWith(testPoolID,
+		advisedCard("codex-a", "codex-a.json", 0, 10),
+		advisedCard("codex-b", "codex-b.json", 5, 20),
+	)
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), ApplyRequest{
+		PoolID: testPoolID,
+		Cards: []ApplyCard{
+			{AuthIndex: "codex-a", Name: "codex-a.json", CurrentPriority: intPtr(0), TargetPriority: 10},
+			{AuthIndex: "codex-b", Name: "codex-b.json", CurrentPriority: intPtr(5), TargetPriority: 20},
+		},
+	})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardApplied {
+		t.Fatalf("first card = %+v, want applied", result.Cards[0])
+	}
+	if result.Cards[1].Status != CardReadbackMismatch {
+		t.Fatalf("second card = %+v, want readback_mismatch", result.Cards[1])
+	}
+	if result.Result != BatchNeedsReview || result.ReasonCode != ReasonSnapshotNotRecorded {
+		t.Fatalf("batch = %s/%s, want needs_review: the applied card's marker was lost", result.Result, result.ReasonCode)
+	}
+	latest, err := engine.LatestRevertableBatch(context.Background(), testPoolID)
+	if err != nil || latest == nil || latest.ID != result.BatchID {
+		t.Fatalf("latest = %+v err = %v, want the batch offered for revert", latest, err)
+	}
+}
+
 // Scenario E (S15 9.8): a 5xx reached CPA and the readback proves the new value
 // landed, but the snapshot cannot be stored. The card is applied, so the batch
 // is needs_review and the revert stays reachable.

@@ -49,6 +49,9 @@ type fakeGateway struct {
 	// omitAfterPatch hides one credential from every readback once a patch has
 	// landed, reproducing a roster that no longer lists the card.
 	omitAfterPatch string
+	// stalePatchAt answers success for one PATCH without applying it, so the
+	// readback proves CPA kept the old value for that card only.
+	stalePatchAt int
 }
 
 func (g *fakeGateway) AuthFiles(context.Context) (management.AuthFilesResponse, error) {
@@ -114,7 +117,7 @@ func (g *fakeGateway) SetPriority(ctx context.Context, name string, priority int
 		}
 		return &management.HTTPError{StatusCode: http.StatusUnprocessableEntity}
 	}
-	if g.keepStale {
+	if g.keepStale || (g.stalePatchAt > 0 && len(g.patches) == g.stalePatchAt) {
 		return nil
 	}
 	apply()
@@ -144,6 +147,14 @@ type fakeStore struct {
 	failCreateBatch     bool
 	failBeginAdjustment bool
 	failMarkSnapshot    bool
+	// failSnapshotState fails only the writes that move a snapshot to one given
+	// state, so a test can lose the uncertain marker while keeping the final one.
+	// The real store fails per statement; scoping it here reproduces a transient
+	// failure without making every snapshot write fail.
+	failSnapshotState   string
+	// failSnapshotFor fails only the snapshot writes of one card, so a test can
+	// lose one card's marker while the rest of the batch records normally.
+	failSnapshotFor     string
 	markAttempts        int
 	// checkContexts makes every bookkeeping method reject a cancelled context.
 	// It is opt-in so tests of the pre-write gate keep their own cancellation
@@ -232,7 +243,8 @@ func (s *fakeStore) SetSnapshotWriteState(ctx context.Context, batchID, authInde
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.markAttempts++
-	if s.failMarkSnapshot {
+	if s.failMarkSnapshot || (s.failSnapshotState != "" && s.failSnapshotState == state) ||
+		(s.failSnapshotFor != "" && s.failSnapshotFor == authIndex) {
 		return errors.New("database is locked")
 	}
 	for index := range s.snapshots[batchID] {
