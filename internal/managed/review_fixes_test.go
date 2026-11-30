@@ -83,6 +83,30 @@ func TestNextEarliestIsOnlyALowerBound(t *testing.T) {
 	}
 }
 
+// O2: a pool that has never been adjusted is part of the minimum. Skipping it
+// made the provider's bound later than it can act: the other pool's pool interval
+// (now + 55 minutes) instead of one reading interval (now + 30).
+func TestNextEarliestCountsANeverAdjustedPool(t *testing.T) {
+	env := newTestEnv(t)
+	options := DefaultOptions()
+	options.LoopInterval = time.Millisecond
+	env.options = &options
+	env.service = env.build()
+	env.seedProvider(StateRunning)
+	recent := env.clock.Now().Add(-5 * time.Minute).UnixMilli()
+	env.store.pools["codex:pro"] = PoolState{PoolID: "codex:pro", Provider: "codex", LastAdjustmentAtMS: &recent}
+	env.advice = adviceWith(
+		codexPool(balancedCard("a", "a.json", 10)),
+		codexPlusPool(balancedCard("b", "b.json", 10)),
+	)
+
+	env.service.RunOnce(context.Background())
+	want := env.clock.Now().Add(options.ReadingInterval).UnixMilli()
+	if state := providerState(t, env); state.NextEarliestMS == nil || *state.NextEarliestMS != want {
+		t.Fatalf("the never-adjusted pool keeps the bound at now + one reading (%d): %+v", want, state.NextEarliestMS)
+	}
+}
+
 // F7: a pool that stops needing a change loses its confirmation even when another
 // pool of the same provider is still writing.
 func TestOnePoolLosingItsChangeDropsThatPoolsProposal(t *testing.T) {

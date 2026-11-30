@@ -883,14 +883,19 @@ func hasUsableAdvice(pools []quota.LendingPool) bool {
 // the latest successful write, or one reading interval from now, whichever is
 // later. It is a bound, never a promise. Across pools the soonest one wins.
 func (s *Service) nextEarliestMS(ctx context.Context, pools []quota.LendingPool, nowMS int64) (*int64, error) {
+	// The bound is the earliest any pool can be worked. A pool with no previous
+	// adjustment joins at now + one reading interval: skipping it made a
+	// multi-pool provider's bound later than it can actually act.
 	floor := nowMS + s.options.ReadingInterval.Milliseconds()
 	var earliest *int64
+	neverAdjusted := false
 	for _, pool := range pools {
 		last, err := s.store.LastLendingAdjustmentAt(ctx, pool.ID)
 		if err != nil {
 			return nil, err
 		}
 		if last == nil {
+			neverAdjusted = true
 			continue
 		}
 		candidate := *last + s.options.PoolInterval.Milliseconds()
@@ -899,10 +904,10 @@ func (s *Service) nextEarliestMS(ctx context.Context, pools []quota.LendingPool,
 			earliest = &value
 		}
 	}
-	if earliest != nil && *earliest > floor {
-		floor = *earliest
+	if neverAdjusted || earliest == nil || *earliest < floor {
+		return &floor, nil
 	}
-	return &floor, nil
+	return earliest, nil
 }
 
 // noAdviceReason is the loop's standby reason for a provider whose pools have no
