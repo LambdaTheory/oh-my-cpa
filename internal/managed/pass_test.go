@@ -3,6 +3,7 @@ package managed
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -344,6 +345,38 @@ func TestWriteFailureRetrySucceeds(t *testing.T) {
 	}
 	if baseline := env.store.baselines["a"]; baseline.Priority != 10 {
 		t.Fatalf("a successful retry must move the baseline to the new value: %+v", baseline)
+	}
+}
+
+// G5: the engine returns ErrRecordUnavailable when the batch could not be stored.
+// The adapter hands that error back unchanged, so the loop has to classify it as a
+// record failure; blaming the gateway would tell the operator CPA was unreachable
+// when the write itself may have landed.
+func TestAnUnrecordedWriteErrorIsNotReportedAsTheGatewayBeingDown(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.writer.respond = func(WriteRequest, int) (WriteResult, error) {
+		return WriteResult{}, fmt.Errorf("%w: apply batch", lending.ErrRecordUnavailable)
+	}
+
+	env.service.RunOnce(context.Background())
+	if state := providerState(t, env); state.State != StateRunning {
+		t.Fatalf("the first failed attempt must keep hosting for the retry: %+v", state)
+	}
+	env.service.RunOnce(context.Background())
+	state := providerState(t, env)
+	if state.State != StateFailed || state.ReasonValues.ErrorCode != ErrorCodeRecordUnavailable {
+		t.Fatalf("the second failure must pause with the record cause: %+v", state)
+	}
+	if state.Reason != reasonText(ErrorCodeRecordUnavailable) {
+		t.Fatalf("reason = %q, want the record-unavailable sentence", state.Reason)
+	}
+	for _, event := range env.notifier.snapshot() {
+		if event.Kind == lending.NotifyFailed && event.ErrorCode != ErrorCodeRecordUnavailable {
+			t.Fatalf("the failure notice blamed %q, want %q", event.ErrorCode, ErrorCodeRecordUnavailable)
+		}
 	}
 }
 

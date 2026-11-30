@@ -472,7 +472,14 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 	// pauses with the cause spelled out.
 	if lastErr != nil {
 		s.loggerOrDefault().Warn("managed lending write failed", "provider", state.Provider, "pool", work.pool.ID, "error", lastErr)
-		return s.writeFailure(ctx, state, ErrorCodeGatewayUnavailable, reasonText(ErrorCodeGatewayUnavailable), []string{poolLabel(work.pool)}, nowMS)
+		// The engine reports a batch it could not record as ErrRecordUnavailable.
+		// That is not the gateway being unreachable: the card may well have been
+		// written, and the operator needs the copy that says the record failed.
+		code := ErrorCodeGatewayUnavailable
+		if errors.Is(lastErr, lending.ErrRecordUnavailable) {
+			code = ErrorCodeRecordUnavailable
+		}
+		return s.writeFailure(ctx, state, code, reasonText(code), []string{poolLabel(work.pool)}, nowMS)
 	}
 
 	switch lastResult.ReasonCode {
