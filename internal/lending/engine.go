@@ -216,11 +216,13 @@ func (e *Engine) Apply(ctx context.Context, session Session, request ApplyReques
 	result := e.writeCards(ctx, session, batch, eligible, cards, &counts, ActionWrite)
 	result.Warnings = append(result.Warnings, settledWarnings...)
 	result.RevertOfBatchID = ""
-	// Only a batch that changed a card has something to undo. counts.Applied also
+	// A batch that changed a card has something to undo. counts.Applied also
 	// counts already_applied for the response, but those cards were not written by
 	// this batch, so offering a revert for them would show a bar that restores
-	// nothing.
-	if appliedCards(result.Cards) > 0 {
+	// nothing. An unknown card may have been written too (its snapshot stays
+	// uncertain), so a batch with no applied card still offers the bar; the
+	// preview compares the live value and leaves an unwritten card alone.
+	if appliedCards(result.Cards) > 0 || hasUncertainCard(result.Cards) {
 		result.Revert = &RevertInfo{Available: true, BatchID: batchID, ExpiresAtMS: batch.RevertExpiresAtMS}
 	}
 	return result, nil
@@ -892,6 +894,17 @@ func definitePatchRefusal(err error) bool {
 // appliedCards counts the cards this batch itself wrote. counts.Applied also
 // includes already_applied so the response can show them as effective, but those
 // cards were not written here and must not advertise a revert.
+// hasUncertainCard reports whether any card may hold the new value without proof.
+// Such a batch keeps the revert entry point even when applied_count is 0.
+func hasUncertainCard(cards []ApplyCardResult) bool {
+	for _, card := range cards {
+		if card.Status == CardUnknown {
+			return true
+		}
+	}
+	return false
+}
+
 func appliedCards(cards []ApplyCardResult) int {
 	applied := 0
 	for _, card := range cards {

@@ -129,7 +129,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | `counts.skipped` | int | 是 | 写前核对 / 建议已变 / 不具备条件而跳过的卡数 |
 | `counts.not_attempted` | int | 是 | 前面失败后没有写的卡数 |
 | `cards[]` | array | 是 | 与请求同序，每张一张；含 `display_name`；见 2.3 |
-| `revert` | object \| null | 否 | 本批次自己有已写入的卡时给；`available == true` 表示撤回条可显示。`already_applied` 不算写入，不给撤回（重试批次因此通常没有撤回） |
+| `revert` | object \| null | 否 | 本批次自己有已写入的卡（`applied`），或有结果不确定的卡（`unknown`，可能已写入、快照 `uncertain`）时给；`available == true` 表示撤回条可显示。`already_applied` 不算写入，不单独给撤回（重试批次因此通常没有撤回） |
 | `warnings` | string[] | 否 | 稳定代码，不是错误原文：`snapshot_not_recorded` / `outcome_not_recorded` / `baseline_not_updated` / `batch_not_completed`。原文只进服务端日志 |
 
 `cards[]` 顺序与请求一致（前端按确认单逐行展示）；实际写入顺序是「建议数字从小到大」，由引擎决定，不改变响应顺序。
@@ -542,7 +542,7 @@ PM 在派发里补的规则，S8 按此实现：
 | `revert_batch_id` | string | 否 | 可以一键撤回的最近一个批次，**手动与自动都算**；它至少有一张快照是 `written` / `uncertain`（`needs_review` 批次里仍是 `pending` 的卡也算），且没有被完整撤回过。供应商是 `running` / `idle` 时省略 |
 | `revert_source` | string | 否 | 该批次的来源 `manual` / `auto`；前端据此写「刚刚按推荐配置了 N 张 · 撤回」或「最近一次调节 · 撤回」 |
 | `revert_expires_at_ms` | int64 | 否 | 该批次的撤回到期时刻；`revert_batch_id` 有值时才有 |
-| `revert_card_count` | int | 否 | 该批次实际写成的张数（批次的 `applied_count`）；`revert_batch_id` 有值时才有 |
+| `revert_card_count` | int | 否 | 该批次实际写成的张数（批次的 `applied_count`）；`revert_batch_id` 有值且 `applied_count > 0` 时才有，零写成的不确定批次省略、走不带张数的降级句 |
 | `revert_available` | bool | 是 | 现在是否可以显示撤回条（有效期内且至少一张可恢复；供应商处于 `running` / `idle` 时一律 false） |
 
 `lending.detail` 里的 `pool` 用同一组字段；没有池时 `pool` 仍为 `null`，不因新字段改变。`running` / `idle` 时托管循环可能正在写，撤回会被 409 `lending_managed_active` 拒绝，所以撤回条不出现；`paused`、`failed`、`not_managed` 才出现。
