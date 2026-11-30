@@ -54,6 +54,12 @@ func withMigrationsUntil(version int) OpenOption {
 	}
 }
 
+// WithMigrationsUntil is withMigrationsUntil for a test outside this package. An
+// upgrade test needs to build a real older database and then run Migrate, and the
+// router-level upgrade test lives beside the router, not here. Production never
+// sets it: every real Open applies every migration.
+func WithMigrationsUntil(version int) OpenOption { return withMigrationsUntil(version) }
+
 // WithMigrationBackup enables encrypted migration backups and also wires the
 // application cipher into repositories created from the returned DB.
 func WithMigrationBackup(cipher *appcrypto.Cipher, directory string, retention int) OpenOption {

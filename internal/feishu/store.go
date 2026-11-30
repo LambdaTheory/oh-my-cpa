@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/lending"
 )
 
 // Retention and bound constants for the persisted runtime state.
@@ -252,6 +254,11 @@ func cloneState(state *State) *State {
 		out.Outbox[i].Pending = append([]PendingItem(nil), notification.Pending...)
 		out.Outbox[i].Tight = append([]TightChannel(nil), notification.Tight...)
 		out.Outbox[i].Alerts = append([]Alert(nil), notification.Alerts...)
+		out.Outbox[i].Lending = make([]lending.NotifyEvent, len(notification.Lending))
+		for j, event := range notification.Lending {
+			out.Outbox[i].Lending[j] = event
+			out.Outbox[i].Lending[j].Cards = cloneNotifyCards(event.Cards)
+		}
 		for j := range out.Outbox[i].Alerts {
 			out.Outbox[i].Alerts[j].Facts = append([]string(nil), notification.Alerts[j].Facts...)
 		}
@@ -263,6 +270,28 @@ func cloneState(state *State) *State {
 		}
 	} else {
 		out.ChannelTracks = map[string]ChannelTrack{}
+	}
+	return out
+}
+
+// cloneNotifyCards copies the priorities too: the event's pointers are shared by
+// every reader of the stored state, and a caller must not be able to mutate a
+// number through the clone.
+func cloneNotifyCards(cards []lending.NotifyCard) []lending.NotifyCard {
+	if cards == nil {
+		return nil
+	}
+	out := make([]lending.NotifyCard, len(cards))
+	copy(out, cards)
+	for i := range out {
+		if cards[i].OldPriority != nil {
+			value := *cards[i].OldPriority
+			out[i].OldPriority = &value
+		}
+		if cards[i].NewPriority != nil {
+			value := *cards[i].NewPriority
+			out[i].NewPriority = &value
+		}
 	}
 	return out
 }

@@ -313,6 +313,7 @@ func TestRepoKeyApplicationDedupeRotatesApprovalToken(t *testing.T) {
 		t.Fatalf("the superseded token still opens the application: %v", err)
 	}
 }
+
 // The console can re-issue a waiting application's one-time link: the row rotates, the
 // earlier link stops opening it, and a decided application refuses a link that could never
 // open anything (AC-8).

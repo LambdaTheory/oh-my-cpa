@@ -226,6 +226,128 @@ clears the consumed cycle instant; historical timestamps on completed rows are n
 displayed nor acted on. The loop performs a CPA write, so it never runs in demo mode.
 See ADR 0105.
 
+### Quota lending writes
+
+The quota page can write one number per credential: its routing `priority`. Two buttons use
+the same engine (`internal/lending`): 按推荐配置 writes the page's recommendation once, and
+加入托管 configures a provider before the managed loop takes over (S10). The feature ships
+off: with no deployment override the web switch under OMC settings → 额度拆借 is the only
+way on.
+
+When the master switch is off - the web switch, or an explicit deployment `false` - the
+server refuses every write the feature can start, including a revert, with HTTP 409 and
+`code: lending_disabled`, and refuses it before taking the write lock. Pausing, pause-all,
+leaving management and every read stay available; providers already under management enter
+`paused` with reason `master_switch_off`.
+
+A batch holds the console's one global provider-write permit, so it cannot interleave with
+another whole-list configuration write, and one pool can have only one batch in flight. Each
+card is re-checked against the live roster and the recommendation is recomputed inside that
+window; the request's `target_priority` is only cross-checked, never written. Ineligible
+cards are skipped, writes go from the cheapest target upwards, the value-level record and
+the audit attempt are stored before the PATCH (which carries only `name` and `priority`),
+and a PATCH that answers success is read back. A clear 4xx refusal is recorded as not
+written; a timeout, a 5xx, a connection lost mid-request or an unavailable readback is
+recorded as uncertain: CPA may already hold the new number, so the snapshot stays revertible
+and the revert compares the live value instead of claiming the card was never written. An
+uncertain card counts as a failure and stops the batch, like any other failed card; its
+adjustment and audit rows say `uncertain`, not `failure`. A retry that finds the value already
+in place reports `already_applied`, sends no PATCH, and appends one `success` record whose
+reason says the retry read it. A roster that no longer lists the card during a readback is
+`unknown`, never a refusal. Outcome
+records use a context detached from the request, so a client that disconnects cannot leave a
+written card without its snapshot; if the snapshot still cannot be stored the batch is
+marked `needs_review`. One refused card leaves the rest `not_attempted`, and cards already
+written stay written. A batch is revertible for seven days from the values captured before
+the write; a card changed since the write is never overwritten. A batch left `running` by a
+restart is closed as `interrupted` on startup, and its cards are reverted by comparing the
+live value.
+
+| Variable | Default | Range | Purpose |
+| --- | --- | --- | --- |
+| `OMCPA_LENDING_ENABLED` | unset | `true` / `false` / unset | Deployment-side master switch. Unset follows the web switch; `false` forces it off and refuses every write including a revert (`409 lending_disabled`); `true` forces it on |
+| `OMCPA_LENDING_POOL_INTERVAL` | `1h` | 1m-24h | Minimum gap between two automatic adjustments of one pool; any successful write to the pool, manual or automatic, starts the clock |
+| `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | 0-100 (0 = no cap) | Most automatic adjustments of one card per calendar day; the attempt at one more pauses the provider |
+| `OMCPA_LENDING_WRITE_RETRY` | `1` | 0-5 | Extra attempts after a failed write before the provider enters `failed` |
+| `OMCPA_LENDING_LOOP_INTERVAL` | `30s` | 5s-10m | Background pass cadence |
+| `OMCPA_LENDING_REVERT_RETENTION` | `168h` | 1h-720h | How long a written batch stays revertible |
+| `OMCPA_LENDING_SNAPSHOT_RETENTION` | `720h` | 24h-8760h | How long batch headers and snapshots are kept before the hourly rolling lifecycle deletes them; must be at least the revert retention; adjustments are kept |
+| `OMCPA_LENDING_BATCH_TIMEOUT` | `2m` | 30s-10m | Total write phase of one batch. At the limit the card in flight is `unknown`, the rest `not_attempted`, and the batch reports `batch_timeout`; bookkeeping is not bounded by it |
+
+The write path owns `quota_lending_write_batches`, `quota_lending_write_snapshots`,
+`quota_lending_adjustments` and `quota_lending_priority_baseline` (migration 069; the snapshot
+write states, the extra batch outcomes and the `uncertain` adjustment result come from
+migration 072). Batches and snapshots are registered as a rolling lifecycle policy, so the
+existing hourly maintenance deletes them once `MAX(created_at_ms, revert_expires_at_ms)` is
+past the snapshot retention; nothing prunes them per day and a batch inside its revert window
+is never deleted. A snapshot retention shorter than the revert retention is rejected at
+startup. Adjustments and the "last set" baseline are the long-lived record. Every actual write also records an attempt and an
+outcome in the operation audit.
+
+### Quota-lending managed hosting
+
+Quota-lending managed hosting keeps a provider's credential priorities at the value the
+lending projection recommends, from a background pass rather than an operator click.
+The write goes through the same engine as "apply the recommended order"; this process
+decides when to write, enforces the guard rails, and stores what the console reads. It
+is off by default: the web switch ("OMC Settings" -> "Quota lending" -> "Apply the
+recommended order and managed hosting") and the deployment switch below both start
+closed, and a deployment that never turns them on is unaffected. See ADR 0122.
+
+The master switch is one-way. While it is off - the web switch off, or the deployment
+forcing it off - the server refuses every write this feature would make, including a
+revert, with HTTP 409 and `code: lending_disabled`. Only the actions that stop something
+remain available: pause one provider, pause all, exit managed hosting, and the reads. The
+background pass pauses the hosting and waiting providers with reason `master_switch_off`
+and writes nothing; a provider the operator paused, and one that had failed, keeps its
+own state and reason, because the error state's retry and revert pointers are what the
+operator needs. Turning the switch back on does not resume anything: each provider has to
+be resumed one by one.
+
+Hosting is the state for "usable advice exists". Waiting for the confirming reading, the
+pool interval or a busy write window is still `running`, with the reason code saying what
+it waits for; `idle` is reserved for a provider whose projection has no usable advice
+right now. With more than one pool, one usable pool is enough. The status bar's
+`next_earliest_ms` is a lower bound only: the later of "last adjustment plus the pool
+interval" and "now plus one reading interval".
+
+The calendar day for the per-card cap is the deployment's configured time zone. Both
+halves of the master switch are read through one function, so the console's
+`write_enabled`, the loop and the write engine cannot disagree about whether writing is
+allowed.
+
+A join first writes the cards on the operator's confirmation sheet through the engine -
+with an empty sheet, every card the projection wants changed - and the engine re-checks
+each line against a fresh projection, skipping one that no longer agrees. Hosting starts
+only when every card on the sheet ended applied or already_applied: the engine calls a
+batch with skipped cards a success, and a skipped card was not configured, so a partial
+result leaves the written cards in place and revertible without starting hosting. There
+is no way to join without configuring first. A provider with usable advice starts hosting
+in `running` with reason `joined` even when no card needs a change; `idle` means the
+projection has no usable advice, not that the order is already right. Pause all moves
+only `running` and `idle` providers, on the same rule as the master switch. A provider
+can be hosted only when the projection can produce advice for it (currently codex, claude and commandcode with a
+known plan); opencode-compatible entries and Ollama plugin credentials cannot, and a
+provider whose cards all hold only for lack of a long-window reading is shown with that
+reason. Once hosted, the loop writes a change only after a second, newer reading agrees
+with it. Before each write it compares every card with the value OMC last set and pauses
+the whole provider when one differs, because that can be an operator edit or a gateway
+restart that lost the write. A write-busy answer is a wait, not a failure. A write the
+loop could not deliver at all - the gateway was unreachable, or the new values could not
+be recorded - changed no card: it is retried once on the next pass, then the provider is
+paused with `error_code` `gateway_unavailable` or `record_unavailable` and the operator is told
+nothing was changed. A card whose write could not be confirmed is retried once by reading
+its live value first: a value already in place is recorded as `already_applied` without a
+second write and without using one of the day's three, an unchanged value is written once
+more, and only a second unconfirmed result pauses with `error_code` `unknown`. A batch
+whose snapshots could not be stored pauses with `error_code` `needs_review`, because a
+person has to compare the page with the gateway. Automatic pauses (a manual edit, the
+daily cap, the switch, an unverified restart) leave their own operation-audit rows. The loop never runs in demo
+mode.
+
+The notification level (`all` or `pause_failure`) is an S11 setting read through
+`managed.Service.NotifyLevel`; it filters Feishu delivery only, never the console's
+adjustment records.
 ### Ollama monitoring
 
 The Ollama collector stores several accounts and reads each one's quota from the
@@ -276,6 +398,15 @@ never triggers a refresh. Settings and status live under `/api/v1/feishu/setting
 An empty value is treated as unset, so a compose file that passes a variable through
 without a value cannot pin the feature off. The console shows the effective source
 (`env_disabled`, `env_enabled`, `web` or `default_off`).
+
+Managed quota lending reuses this bot and recipient for its own messages: one card
+per adjustment (every changed credential, the reason and the next earliest), one
+for a pause and one for a failure. They use the same quiet hours, outbox and retry
+as every other notification; the quiet window is read on the console's effective
+time zone. The settings page's "额度拆借" group chooses between announcing every
+adjustment (default) and only pauses or failures. A bot that is off or unreachable
+never blocks lending: the message is logged and retried, while the priority write
+and its record stand.
 
 ### OAuth credential recovery
 

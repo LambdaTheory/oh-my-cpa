@@ -257,6 +257,72 @@ scheduled-minute reservation only when no other pending or delivered morning own
 it. These rules use existing timestamps and identities, without a new state value
 or storage field.
 
+## Managed lending notifications
+
+The managed quota-lending loop is the first background feature that announces its
+own actions through Feishu. Its event shape lives in `internal/lending`
+(`NotifyEvent`, `NotifyKind`, `NotifyLevel`, `NotifyCard`, `Notifier`), so the
+emitter and the receiver share one definition and the dependency runs one way:
+`internal/feishu` imports `internal/lending`, never the reverse. The feature does
+not evaluate the quota report and does not change any existing alert, digest,
+ordering or merge rule. It feeds the same outbox, sender and retry path with a
+stored event record.
+
+`(*feishu.Service).Notify` implements `lending.Notifier`. It only enqueues. A
+rejected send is logged and left in the outbox for the ordinary next-evaluation
+retry. An event produced while Feishu is not configured or not ready is logged and
+dropped: it is not queued, and it is not replayed once the bot becomes ready, so a
+late configuration never delivers a stale batch. Neither case is returned to the
+lending loop that has already written CPA. The emitter sends only for managed
+providers, so an unmanaged provider never reaches storage.
+
+One `adjusted` event is one card listing every changed credential (`name old → new`),
+the pool labels, the reason and the next earliest instant. A `paused` event turns
+its reason code into one short sentence: `restart_unverified` says the last write
+stopped half-way and to check the card before resuming, `daily_limit` says the
+card was adjusted three times today, and when the cause is `manual_priority_change`
+and the event carries the card, the message names that credential and both the
+number OMC set and the number read back.
+
+A `failed` event carries the managed core's normalized, closed set of codes.
+`unknown` means the current number could not be read, so the card sends the
+operator to check the current number and never claims the write failed.
+`needs_review` means at least one card was written but the batch record is
+incomplete. `refused`, `readback_mismatch`, `record_unavailable` and
+`gateway_unavailable` are the definite outcomes, and the two "nothing was written"
+cases (`record_unavailable`, `gateway_unavailable`) say so explicitly.
+`internal_error` and any value outside the set stay neutral and ask the operator
+to check, so a new outcome cannot be reported as "not written". The automatic
+retry count appears only in the uncertain sentence; the console action is on every
+failure card. Titles are short
+(`托管 · 已调节`, `托管 · 已暂停`, `托管 · 出错`, `托管 · 夜间汇总`), and a
+credential is named by the event's `Name`, the console's primary name.
+
+Idempotence is the outbox identity. The event `ID` is the identity; when it is
+empty, provider and instant identify a pause or failure and an adjustment also
+hashes its card moves, so a retried enqueue is the same row. A `sent` row with the
+same id is never queued again. As a belt for an emitter that repeats a state with
+a fresh id, a pause or failure for the same provider, kind and reason code inside
+ten minutes is dropped; a genuine re-pause later in the day is not.
+
+The quiet window is the existing `feishu_settings` start/end (default 23:00-08:00)
+read on the console's effective time zone, the same clock the page shows. Events
+inside it are stored as `queued`; the first evaluation after the window promotes
+them. Promoted adjustments merge into one time-ordered card per provider; pauses
+and failures keep their own message and are released together, so an interruption
+is not buried in a list. The merge id is derived from the constituent ids, so a
+restart cannot replay it as a second message.
+
+`NotifyLevel` supplies the settings page's two choices: `all` (default, announce
+every adjustment) and `pause_failure` (announce only pauses and failures). The
+receiver filters only `adjusted`; pauses and failures are sent at both levels.
+The level comes from a `func(context.Context) (lending.NotifyLevel, error)` set at
+assembly time (`Options.NotifyLevel`, or `SetNotifyLevel` when the settings store
+is built later) and is read once per event, so a change applies to the next
+message. A read failure keeps the default and logs. Migration 071 adds
+`lending_json` to `feishu_notifications`; existing rows default to `[]` and
+existing kinds are untouched.
+
 ## Integration
 
 The module is wired into the running process:

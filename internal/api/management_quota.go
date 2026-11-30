@@ -767,6 +767,7 @@ func (h *Handler) getCredentialQuotaDetail(writer http.ResponseWriter, request *
 	if lendingComplete {
 		projection := quota.ProjectLendingAdvice(lendingCardInputs(items, files), nowMS)
 		projected := projectLendingDetail(projection.DetailFor(authIndex))
+		h.applyManagedDetail(ctx, &projected, projection)
 		lending = &projected
 	}
 
@@ -798,6 +799,11 @@ type quotaOverviewData struct {
 	Quotas  []QuotaItemDTO             `json:"quotas"`
 	Total   int                        `json:"total"`
 	Lending *lendingOverviewDTO        `json:"lending"`
+
+	// lendingResult is the domain projection the overview was built from. The
+	// wire shape only carries its allowlisted DTO, but a write needs the same
+	// projection to recompute the value it is about to store.
+	lendingResult *quota.LendingResult
 }
 
 // quotaCardState is the repository state one credential is projected from. The
@@ -1035,10 +1041,14 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 		SoonestRecoveryMS: soonestRecoveryMS,
 	}
 	var lending *lendingOverviewDTO
+	var lendingResult *quota.LendingResult
 	if lendingComplete {
-		projected := projectLendingOverview(quota.ProjectLendingAdvice(lendingCardInputs(items, files), nowMS))
+		projection := quota.ProjectLendingAdvice(lendingCardInputs(items, files), nowMS)
+		lendingResult = &projection
+		projected := projectLendingOverview(projection)
+		h.applyManagedOverview(ctx, &projected, projection)
 		lending = &projected
 	}
 
-	return quotaOverviewData{Summary: summary, Quotas: items, Total: len(items), Lending: lending}, nil
+	return quotaOverviewData{Summary: summary, Quotas: items, Total: len(items), Lending: lending, lendingResult: lendingResult}, nil
 }

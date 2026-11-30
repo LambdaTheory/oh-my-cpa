@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/lending"
 )
 
 // defaultReplyBudget bounds a reply send so a slow Feishu API cannot block the
@@ -52,6 +54,13 @@ type Options struct {
 	SourceFactory func(Resolved) EventSource
 	// EvalInterval overrides the classification cadence.
 	EvalInterval time.Duration
+	// LendingLocation returns the console's effective time zone for the
+	// managed-lending quiet window and card times. A nil function falls back to
+	// the bot's own location.
+	LendingLocation func() *time.Location
+	// NotifyLevel reads the managed-lending notification level. A nil function
+	// uses the documented default, announcing every adjustment.
+	NotifyLevel func(context.Context) (lending.NotifyLevel, error)
 }
 
 // Service is the Feishu bot. It owns the long connection, answer path and the
@@ -80,6 +89,10 @@ type Service struct {
 	senderFactory func(Resolved) Sender
 	sourceFactory func(Resolved) EventSource
 	evalInterval  time.Duration
+	// lendingLocation and levelSource belong to the managed-lending feed.
+	// They are read under mu, like the other seams a Reload can replace.
+	lendingLocation func() *time.Location
+	levelSource     func(context.Context) (lending.NotifyLevel, error)
 
 	dedup *dedup
 	slots chan struct{}
@@ -154,18 +167,20 @@ func NewService(opts Options) *Service {
 		evalInterval = defaultEvalInterval
 	}
 	service := &Service{
-		resolved:      resolved,
-		store:         store,
-		source:        opts.Source,
-		renderer:      renderer,
-		logger:        logger,
-		now:           now,
-		senderFactory: senderFactory,
-		sourceFactory: sourceFactory,
-		evalInterval:  evalInterval,
-		dedup:         newDedup(dedupCapacity, dedupTTL),
-		slots:         make(chan struct{}, maxInflightQueries),
-		tasks:         newTaskGroup(),
+		resolved:        resolved,
+		store:           store,
+		source:          opts.Source,
+		renderer:        renderer,
+		logger:          logger,
+		now:             now,
+		senderFactory:   senderFactory,
+		sourceFactory:   sourceFactory,
+		evalInterval:    evalInterval,
+		lendingLocation: opts.LendingLocation,
+		levelSource:     opts.NotifyLevel,
+		dedup:           newDedup(dedupCapacity, dedupTTL),
+		slots:           make(chan struct{}, maxInflightQueries),
+		tasks:           newTaskGroup(),
 	}
 	service.sender = senderFactory(resolved)
 	service.eventSource = sourceFactory(resolved)
@@ -326,6 +341,7 @@ func (s *Service) ensureSenderLocked(resolved Resolved) {
 	s.dispatcher.store = s.store
 	s.dispatcher.channelUnavailableAfter = resolved.ChannelUnavailableAfter
 	s.dispatcher.monitorDownAfter = resolved.MonitorDownAfter
+	s.dispatcher.lendingLocation = s.lendingLocation
 	s.mu.Unlock()
 }
 
@@ -767,6 +783,11 @@ func (s *Service) promoteQueued(state *State) {
 	if state == nil {
 		return
 	}
+	// Lending rows are event records, not tracked problems, so they are promoted
+	// (and merged per provider) before the pending-item reconciliation below.
+	// That reconciliation would otherwise treat their empty item list as nothing
+	// to deliver.
+	state.Outbox = promoteQueuedLending(state.Outbox, s.now())
 	var held []Notification
 	kept := make([]Notification, 0, len(state.Outbox))
 	for _, notification := range state.Outbox {

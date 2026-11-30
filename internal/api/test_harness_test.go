@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -39,6 +40,61 @@ func startDashboardTestServer(t *testing.T, handler func(http.ResponseWriter, *h
 // whose stored configuration file is storedYAML.
 func startDashboardTestServerStoring(t *testing.T, storedYAML string, handler func(http.ResponseWriter, *http.Request), hooks ...func(*Handler)) (*http.Client, string, *repository.Repository) {
 	t.Helper()
+	cipher := testHarnessCipher(t)
+	db, err := repository.Open(context.Background(), dashboardMemoryDSN("dashboard"), repository.WithCipher(cipher))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return startDashboardTestServerOn(t, db, cipher, storedYAML, handler, hooks...)
+}
+
+// startDashboardTestServerUpgraded builds a database that stopped at `through`,
+// applies every later migration, and serves on it. The router, the repository and
+// the migrations are the ones an upgrade really runs; only CPA is a stand-in.
+func startDashboardTestServerUpgraded(t *testing.T, through int, handler func(http.ResponseWriter, *http.Request), hooks ...func(*Handler)) (*http.Client, string, *repository.Repository) {
+	t.Helper()
+	cipher := testHarnessCipher(t)
+	path := filepath.Join(t.TempDir(), fmt.Sprintf("upgrade-%d.db", through))
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	older, err := repository.Open(context.Background(), path,
+		repository.WithCipher(cipher),
+		repository.WithMigrationBackup(cipher, backupDir, 3),
+		repository.WithMigrationsUntil(through))
+	if err != nil {
+		t.Fatalf("open database at %d: %v", through, err)
+	}
+	if err := older.Close(); err != nil {
+		t.Fatalf("close database at %d: %v", through, err)
+	}
+	// Reopening is the upgrade: the ledger says `through`, and this Open applies
+	// every later migration exactly as a restart after deploy would.
+	db, err := repository.Open(context.Background(), path,
+		repository.WithCipher(cipher),
+		repository.WithMigrationBackup(cipher, backupDir, 3))
+	if err != nil {
+		t.Fatalf("upgrade database from %d: %v", through, err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return startDashboardTestServerOn(t, db, cipher, "config-version: 8\n", handler, hooks...)
+}
+
+// testHarnessCipher is created before the repository is opened. Caller key
+// identity is a keyed fingerprint, so a repository without the cipher degrades
+// every identity to the shared redaction marker and key aliases cannot be
+// exercised at all.
+func testHarnessCipher(t *testing.T) *crypto.Cipher {
+	t.Helper()
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cipher
+}
+
+// startDashboardTestServerOn serves the router over an already open database.
+func startDashboardTestServerOn(t *testing.T, db *repository.DB, cipher *crypto.Cipher, storedYAML string, handler func(http.ResponseWriter, *http.Request), hooks ...func(*Handler)) (*http.Client, string, *repository.Repository) {
+	t.Helper()
 	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") != "Bearer management-secret-value" {
 			writer.WriteHeader(http.StatusUnauthorized)
@@ -65,19 +121,6 @@ func startDashboardTestServerStoring(t *testing.T, storedYAML string, handler fu
 	}))
 	t.Cleanup(cpaServer.Close)
 
-	// The cipher is created first so the repository can be opened with it. Caller
-	// key identity is a keyed fingerprint, so a repository without the cipher
-	// degrades every identity to the shared redaction marker and key aliases cannot
-	// be exercised at all.
-	cipher, err := crypto.New("01234567890123456789012345678901")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := repository.Open(context.Background(), dashboardMemoryDSN("dashboard"), repository.WithCipher(cipher))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
 	repo := repository.New(db)
 	ciphertext, nonce, err := cipher.Encrypt([]byte("management-secret-value"))
 	if err != nil {

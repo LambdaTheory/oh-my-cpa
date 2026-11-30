@@ -727,6 +727,9 @@ type LendingConfig struct {
 	CardDailyLimit    int
 	WriteRetry        int
 	LoopInterval      time.Duration
+	// BatchTimeout bounds one batch's whole writing phase: every card's two CPA
+	// calls together can otherwise hold the global write lock for minutes.
+	BatchTimeout time.Duration
 	// Enabled is the deployment-side master switch: nil follows the web switch,
 	// true forces it on and false forces it off.
 	Enabled *bool
@@ -739,6 +742,7 @@ const (
 	DefaultLendingCardDailyLimit    = 3
 	DefaultLendingWriteRetry        = 1
 	DefaultLendingLoopInterval      = 30 * time.Second
+	DefaultLendingBatchTimeout      = 2 * time.Minute
 )
 
 func loadLendingConfig() (LendingConfig, error) {
@@ -756,6 +760,11 @@ func loadLendingConfig() (LendingConfig, error) {
 	if snapshotRetention < 24*time.Hour || snapshotRetention > 8760*time.Hour {
 		return LendingConfig{}, fmt.Errorf("OMCPA_LENDING_SNAPSHOT_RETENTION must be between 24h and 8760h: %s", snapshotRetention)
 	}
+	// A snapshot kept shorter than the revert window would delete the rows the
+	// revert still needs, so the two settings are checked against each other.
+	if snapshotRetention < revertRetention {
+		return LendingConfig{}, fmt.Errorf("OMCPA_LENDING_SNAPSHOT_RETENTION must be at least OMCPA_LENDING_REVERT_RETENTION: %s < %s", snapshotRetention, revertRetention)
+	}
 	poolInterval, err := parseDurationEnv("OMCPA_LENDING_POOL_INTERVAL", DefaultLendingPoolInterval)
 	if err != nil {
 		return LendingConfig{}, err
@@ -769,6 +778,13 @@ func loadLendingConfig() (LendingConfig, error) {
 	}
 	if loopInterval < 5*time.Second || loopInterval > 10*time.Minute {
 		return LendingConfig{}, fmt.Errorf("OMCPA_LENDING_LOOP_INTERVAL must be between 5s and 10m: %s", loopInterval)
+	}
+	batchTimeout, err := parseDurationEnv("OMCPA_LENDING_BATCH_TIMEOUT", DefaultLendingBatchTimeout)
+	if err != nil {
+		return LendingConfig{}, err
+	}
+	if batchTimeout < 30*time.Second || batchTimeout > 10*time.Minute {
+		return LendingConfig{}, fmt.Errorf("OMCPA_LENDING_BATCH_TIMEOUT must be between 30s and 10m: %s", batchTimeout)
 	}
 	cardDailyLimit := DefaultLendingCardDailyLimit
 	if raw := strings.TrimSpace(os.Getenv("OMCPA_LENDING_CARD_DAILY_LIMIT")); raw != "" {
@@ -801,6 +817,7 @@ func loadLendingConfig() (LendingConfig, error) {
 		CardDailyLimit:    cardDailyLimit,
 		WriteRetry:        writeRetry,
 		LoopInterval:      loopInterval,
+		BatchTimeout:      batchTimeout,
 		Enabled:           enabled,
 	}, nil
 }

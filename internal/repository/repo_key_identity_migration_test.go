@@ -47,8 +47,18 @@ func TestRepoKeyIdentityMigration068From067PreservesOldRegistration(t *testing.T
 	if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*), MAX(version) FROM schema_migrations`).Scan(&ledgerCount, &maxVersion); err != nil {
 		t.Fatal(err)
 	}
-	if ledgerCount != 63 || maxVersion != 68 {
-		t.Fatalf("post-upgrade ledger count/max = %d/%d, want 63/68", ledgerCount, maxVersion)
+	// The claim is that the 068 upgrade applied once on top of the 67 seed.
+	// Deriving the target from the embedded set keeps a later migration from
+	// turning this into a false failure.
+	versions := embeddedMigrationVersions(t)
+	later := 0
+	for _, version := range versions {
+		if version > 67 {
+			later++
+		}
+	}
+	if wantCount, wantMax := 62+later, versions[len(versions)-1]; ledgerCount != wantCount || maxVersion != wantMax {
+		t.Fatalf("post-upgrade ledger count/max = %d/%d, want %d/%d", ledgerCount, maxVersion, wantCount, wantMax)
 	}
 	repo := New(db)
 	binding, err := repo.GetActiveRepoKeyBinding(ctx, "default", "legacy-org/existing-repo")
