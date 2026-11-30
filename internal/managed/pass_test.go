@@ -410,6 +410,44 @@ func TestAnUnknownCardStatusIsTreatedAsUnknown(t *testing.T) {
 	}
 }
 
+// G11: the "owes one retry" flag belongs to the next attempt after a failure, not
+// to the provider forever. A stretch of passes with nothing to write expires it,
+// so a later failure still gets the one retry AC-43 promises.
+func TestWriteFailureRetryFlagExpiresAcrossIdlePasses(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.writer.respond = func(WriteRequest, int) (WriteResult, error) {
+		return WriteResult{Result: WriteNothingWritten, ReasonCode: ReasonGatewayUnavailable}, nil
+	}
+
+	env.service.RunOnce(context.Background())
+	if state := providerState(t, env); state.State != StateRunning {
+		t.Fatalf("the first failure must keep hosting for the retry: %+v", state)
+	}
+
+	// Two passes with a balanced pool: nothing to write, so the marker expires.
+	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 0)))
+	env.service.RunOnce(context.Background())
+	env.service.RunOnce(context.Background())
+
+	// A new change needs two readings again, then fails. That failure is a first
+	// failure and must still keep hosting for its own retry.
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 3000)))
+	env.service.RunOnce(context.Background())
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 4000)))
+	env.service.RunOnce(context.Background())
+	if state := providerState(t, env); state.State != StateRunning {
+		t.Fatalf("a failure after idle passes must still owe one retry: %+v", state)
+	}
+	env.service.RunOnce(context.Background())
+	state := providerState(t, env)
+	if state.State != StateFailed || state.ReasonValues.ErrorCode != ErrorCodeGatewayUnavailable {
+		t.Fatalf("the second failure must pause with the cause: %+v", state)
+	}
+}
+
 func TestPartialWritePausesAsFailure(t *testing.T) {
 	env := newTestEnv(t)
 	env.seedProvider(StateRunning)

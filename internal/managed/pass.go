@@ -114,6 +114,7 @@ type poolWork struct {
 func (s *Service) processProvider(ctx context.Context, state *ProviderState, result quota.LendingResult, settings Settings, nowMS int64) error {
 	pools := poolsForProvider(result, state.Provider)
 	if len(pools) == 0 {
+		s.clearWriteFailureRetry(state.Provider)
 		if err := s.clearProposals(ctx, state.Provider, pools); err != nil {
 			return err
 		}
@@ -138,6 +139,10 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 		// S1/S2: idle means no pool has usable advice. Waiting for a second
 		// reading, the pool interval or a busy window is still hosting, and one
 		// usable pool is enough for the provider to stay hosted.
+		// G11: a pass that attempts no write is not the retry the failure marker
+		// promises. Clearing it here keeps "one retry" tied to the next attempt
+		// after the failure, even when several passes go by with nothing to do.
+		s.clearWriteFailureRetry(state.Provider)
 		if !hasUsableAdvice(pools) {
 			if noAdviceReason == "" {
 				noAdviceReason = ReasonNoAdvice
@@ -163,6 +168,7 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 	day := s.dayKey(s.nowTime())
 	blocked := ReasonNone
 	wrote := false
+	attempted := false
 	for _, work := range works {
 		lastAdjustmentMS, err := s.store.LastLendingAdjustmentAt(ctx, work.pool.ID)
 		if err != nil {
@@ -214,6 +220,7 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 			return s.pauseLocked(ctx, state, ReasonDailyLimit, reasonText(ReasonDailyLimit), values, lending.SourceAuto, poolLabels(pools), nowMS)
 		}
 		outcome, err := s.writePool(ctx, state, work, settings, nowMS)
+		attempted = true
 		if err != nil {
 			return err
 		}
@@ -229,6 +236,9 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 		case outcome.reason != "" && blocked == ReasonNone:
 			blocked = outcome.reason
 		}
+	}
+	if !attempted {
+		s.clearWriteFailureRetry(state.Provider)
 	}
 	if wrote {
 		return nil
