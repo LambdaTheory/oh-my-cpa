@@ -190,6 +190,38 @@ describe('the managed status bar', () => {
     expect(await screen.findByText('codex-a.json 现在是 10，不是 OMC 上次设的 20（有人改过，或 CPA 重启后回到了旧值）')).toBeTruthy();
   });
 
+  it('offers no write action but leave while the master switch is off, and every one of them with it on', async () => {
+    // T-2 / PRD AC-45: with the switch off every write is refused, and a revert is a write, so the
+    // failed bar keeps the way out and nothing else. Retry stays visible and disabled rather than
+    // vanishing, so the reader still sees that it exists and is unavailable right now.
+    const failedPool = pool({
+      managed_state: 'failed',
+      managed_reason_code: 'write_failed',
+      revert_available: true,
+      revert_batch_id: 'batch-1',
+    });
+    const failedStatus = {
+      state: 'failed' as const,
+      reason_code: 'write_failed',
+      reason_values: { card_name: 'codex-a.json', error_code: 'readback_mismatch' },
+      last_adjustment: null,
+      next_earliest_ms: null,
+    };
+    managedMock.mockResolvedValue({ providers: [status(failedStatus)] });
+    const off = renderBar(failedPool, false);
+    expect(await screen.findByText('codex-a.json 没写进去，读回来还是旧数字')).toBeTruthy();
+    expect((screen.getByRole('button', { name: /重\s*试/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: '撤回上次调节' })).toBeNull();
+    expect((screen.getByRole('button', { name: '退出托管' }) as HTMLButtonElement).disabled).toBe(false);
+    off.unmount();
+
+    managedMock.mockResolvedValue({ providers: [status(failedStatus)] });
+    renderBar(failedPool, true);
+    expect(await screen.findByText('codex-a.json 没写进去，读回来还是旧数字')).toBeTruthy();
+    expect((screen.getByRole('button', { name: /重\s*试/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: '撤回上次调节' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('says the switch was turned off once it is back on but the provider is still paused', () => {
     managedMock.mockResolvedValue({ providers: [status({ state: 'paused', reason_code: 'master_switch_off' })] });
     renderBar(pool({ managed_state: 'paused', managed_reason_code: 'master_switch_off' }), true);
