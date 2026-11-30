@@ -106,7 +106,7 @@ summary: "额度拆借二期第二轮本地合并的合并记录与门禁结果�
 | --- | --- | --- |
 | `scripts/test-lending-managed.ts` | 7/7 通过 | 冻结树两条红消除（4 参调用、pool_id 断言、稳定码） |
 | `pnpm test:logic` | 92 套通过 | |
-| `web/tests` 受影响 13 文件（逐个单跑） | 134 条全过 | lending-advice 27、lending-apply 25、managed-copy 4、entry 6、join 18、pause-all 3、records 8、settings 8、status 19、tag 4、degraded 2、mount 6、page 4 |
+| `web/tests` 受影响 13 文件（逐个单跑） | 12 文件通过，`lending-managed-copy` 4 过 1 红 | lending-advice 27、lending-apply 25、entry 6、join 18、pause-all 3、records 8、settings 8、status 19、tag 4、degraded 2、mount 6、page 4；红的那条见 8.5 |
 | `pnpm type-check` | 0 | |
 | `pnpm lint:antd` | 全 0 | |
 | `pnpm check-i18n` | 4546 键 | |
@@ -123,3 +123,24 @@ summary: "额度拆借二期第二轮本地合并的合并记录与门禁结果�
 
 - R-5 与 S28 逻辑补丁都已进入源码树，R-5 的 API 定向与整包测试均通过；前端逻辑两条红已修。
 - 二进制 `tmp/omc-lending-226ac296.exe` 含 `264b016e`，可用作后续验收的构建产物；但 `check:ui` 的 2 条规格红、独立复审与最终复测尚未完成，**仍不是最终验收版**。
+
+### 8.5 补合窗口复验（源码 HEAD `4852fd5f`，模型 `group/deepseek-v41f`）
+
+本轮只复验受影响面，不重复跑已通过的整包：Go 四个受影响包（含 `internal/api` 整包）与前端受影响的组件、静态门禁。
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm build`（低优先级）+ 同步 | 通过，`web/dist/index.html` 与 `internal/web/dist/index.html` 同为 `E9484DAF…981B` |
+| 二进制 `tmp/omc-lending-4852fd5f.exe` | 65,895,424 字节，SHA-256 `57A4DDAC866A26BD765244A318A3DE13FA0957C83C159316696D53809230F33B`，与 8.1 的 `226ac296` 产物字节一致（本节点只多了一份报告提交，不进二进制） |
+| `go test -count=1 ./internal/quota ./internal/lending ./internal/managed` | `quota` 默认时区 1 条基线红（`TestParsePluginQuotaWindowsOllamaCookie`；`TZ=UTC` 复跑 ok 0.05s），`lending`/`managed` ok |
+| `go test -count=1 ./internal/api` | ok，231.6s |
+| `go vet` `quota`/`lending`/`managed`/`api` | 退出 0 |
+| R-5 定向 | `TestLendingApplySendsTheCardOutcomesWhenTheBatchBudgetRunsOut`（3.18s）、`TestOrdinaryRoutesKeepTheirWriteDeadline`、`TestLendingApplyKeepsClientCancellation` 全 PASS |
+| `pnpm type-check` / `pnpm lint:antd` / `pnpm check-i18n` | 0 / 全 0 / 4546 键 |
+| `web/tests` 受影响 13 文件 | 12 文件通过；`lending-managed-copy.component.test.tsx` 4 过 1 红 |
+
+**新红（本轮由 `264b016e` 带出，非基线）**
+
+- `web/tests/lending-managed-copy.component.test.tsx:151` `does not print braces when a configure-first card cannot be read`：期望加入清单仍列出 `priority_known: false` 的卡（`A 现在 — → 设成 10`），但 `264b016e` 给 `collectJoinCards` 加的 `priority_known` 守卫把这排除了，`LendingManagedJoinDialog` 读的就是这个函数，所以该卡不再出现在对话框里。
+- 判定依据：同一个文件在 `b92194cd` 的 detached worktree 上 5/5 通过，在 `4852fd5f` 上稳定 4 过 1 红（连跑两次同结果）。
+- 这是测试与已收口的算法取舍不一致：`264b016e` 的提交说明写明「读不到优先级的卡一律不进清单」，被测代码行为正确，过时的是这条组件断言。按简报不改别人的断言，留待 S28 改这条用例（预期改为不出现在清单、页面正文仍无 `{}`），或由 PM 裁定。
