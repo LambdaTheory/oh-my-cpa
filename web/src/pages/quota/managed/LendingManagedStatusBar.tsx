@@ -125,7 +125,10 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
     ? t('quota.lending.managed.last', {
       time: formatShortDateTime(last.occurred_at_ms),
       cards: last.cards.map((card) => managedCardLineText({
-        name: card.name,
+        // `last_adjustment.cards[]` carries only the CPA file name; the pool's own cards know the
+        // name the page shows, so look it up and fall back to the file name when this pool has no
+        // such card (contract 5.1, F-3).
+        name: pool.cards.find((entry) => entry.name === card.name)?.display_name || card.name,
         oldPriority: card.old_priority,
         newPriority: card.new_priority,
       }, t)).join(t('quota.lending.list_separator')),

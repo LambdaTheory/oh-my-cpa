@@ -26,7 +26,9 @@ const DAY = 86_400_000;
 
 function card(overrides: Partial<LendingCard> & Pick<LendingCard, 'auth_index' | 'name'>): LendingCard {
   return {
-    display_name: overrides.name,
+    // Different from the CPA file name on purpose: rendering the file name where the page shows
+    // the friendly name is exactly the defect F-3 pins.
+    display_name: overrides.display_name ?? `display ${overrides.name}`,
     role: 'suggested',
     reason_codes: [],
     is_comparable: true,
@@ -129,7 +131,7 @@ describe('set from advice', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Write' })).toBeTruthy();
     fireEvent.click(screen.getByText('1 not written'));
-    expect(screen.getByText('synthetic-held').closest('[data-lending-skipped-card]')).toBeTruthy();
+    expect(screen.getByText('display synthetic-held').closest('[data-lending-skipped-card]')).toBeTruthy();
     expect(screen.getByText('Exhausted')).toBeTruthy();
     expect(applyMock).not.toHaveBeenCalled();
     expectNoPlaceholders();
@@ -182,6 +184,34 @@ describe('set from advice', () => {
     expect(container.querySelector('[data-lending-revert-bar]')?.textContent).toContain('Just set 1 from advice · undo');
     expect(container.querySelector('[data-lending-card="secondary"]')?.textContent).toContain('-10');
     expect(container.querySelector('[data-lending-card="secondary"] [data-lending-go]')).toBeNull();
+  });
+
+  it('shows the page name in a result row and reads an unset original as 0', async () => {
+    applyMock.mockResolvedValue(success({
+      counts: { requested: 1, applied: 1, failed: 0, skipped: 0, not_attempted: 0 },
+      cards: [{
+        auth_index: 'secondary',
+        name: 'synthetic-secondary.json',
+        display_name: 'Operator Two',
+        status: 'applied',
+        old_priority: null,
+        target_priority: -10,
+        new_priority: -10,
+        error_code: '',
+        message: '',
+      }],
+    }));
+    const { container } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Written')).toBeTruthy();
+    const row = document.querySelector('[data-lending-result-card="secondary"]') as HTMLElement;
+    expect(row.textContent).toContain('Operator Two');
+    expect(row.textContent).not.toContain('synthetic-secondary.json');
+    expect(row.textContent).toContain('0');
+    expect(row.textContent).toContain('-10');
+    expect(row.textContent).not.toContain('—');
   });
 
   it('reports a half-written batch, names the order and retries only the failed card', async () => {
@@ -539,6 +569,64 @@ describe('undo a batch', () => {
     expect(await screen.findByText('Undone')).toBeTruthy();
     expect(screen.getByText('Restored')).toBeTruthy();
     expect(within(document.querySelector('.ant-modal-footer') as HTMLElement).getByRole('button', { name: 'Close' })).toBeTruthy();
+  });
+
+  it('takes a skipped revert row current number from old_priority, reading an unset one as 0', async () => {
+    previewMock.mockResolvedValue({
+      batch_id: 'batch-1', pool_id: 'codex:pro', provider: 'codex', expires_at_ms: NOW + 7 * DAY,
+      expired: false, restorable_count: 3,
+      cards: [
+        {
+          auth_index: 'secondary', name: 'synthetic-secondary.json', display_name: 'Operator Two',
+          status: 'restore', current_priority: -10, restore_priority: 0, message: '',
+        },
+        {
+          auth_index: 'primary', name: 'synthetic-primary.json', display_name: 'Operator One',
+          status: 'restore', current_priority: 0, restore_priority: 0, message: '',
+        },
+        {
+          auth_index: 'third', name: 'synthetic-third.json', display_name: 'Operator Three',
+          status: 'restore', current_priority: null, restore_priority: null, message: '',
+        },
+      ],
+    });
+    revertMock.mockResolvedValue({
+      ...success({ batch_id: 'batch-2', revert_of_batch_id: 'batch-1', result: 'success', revert: null }),
+      counts: { requested: 2, applied: 0, failed: 0, skipped: 2, not_attempted: 0 },
+      cards: [
+        {
+          auth_index: 'secondary', name: 'synthetic-secondary.json', display_name: 'Operator Two',
+          status: 'skipped_changed', old_priority: 7, target_priority: 0, new_priority: null,
+          error_code: '', message: '',
+        },
+        {
+          auth_index: 'primary', name: 'synthetic-primary.json', display_name: 'Operator One',
+          status: 'skipped_changed', old_priority: null, target_priority: 0, new_priority: null,
+          error_code: '', message: '',
+        },
+      ],
+    });
+    const { container } = renderView({ lending: withRevert(), nowMS: NOW });
+    fireEvent.click(container.querySelector('[data-lending-revert-bar="codex:pro"] button') as HTMLElement);
+    await screen.findByRole('button', { name: 'Undo' });
+
+    // F-3: the confirmation row uses the page name, not the CPA file name.
+    const confirmRow = document.querySelector('[data-lending-revert-row="secondary"]') as HTMLElement;
+    expect(confirmRow.textContent).toContain('Operator Two');
+    expect(confirmRow.textContent).not.toContain('synthetic-secondary.json');
+    // F-5: an unset "now" and restore value both read 0, never the "could not read" dash.
+    const unsetRow = document.querySelector('[data-lending-revert-row="third"]') as HTMLElement;
+    expect(unsetRow.textContent).toContain('0');
+    expect(unsetRow.textContent).not.toContain('—');
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+
+    // R-2: the now-number is old_priority; null is CPA's "not set", which reads as 0 (F-5).
+    expect(await screen.findByText('Changed to 7 after the write; left alone')).toBeTruthy();
+    expect(screen.getByText('Changed to 0 after the write; left alone')).toBeTruthy();
+    const resultRow = document.querySelector('[data-lending-result-card="secondary"]') as HTMLElement;
+    expect(resultRow.textContent).toContain('Operator Two');
+    expect(resultRow.textContent).not.toContain('synthetic-secondary.json');
+    expectNoPlaceholders();
   });
 
   it('shows an uncertain revert row in the same five classes', async () => {

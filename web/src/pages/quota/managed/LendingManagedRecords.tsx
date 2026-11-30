@@ -77,7 +77,7 @@ export function LendingManagedRecords({ provider }: { provider: string }) {
             <span className={styles['record-move']}>
               {recordName(item)}
               {' '}
-              {item.old_priority ?? '—'}
+              {item.old_priority ?? 0}
               {' → '}
               {item.new_priority ?? '—'}
               {' · '}

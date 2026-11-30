@@ -252,7 +252,7 @@ export function managedCardLine(card: LendingManagedAdjustmentCard & { auth_inde
 export function managedCardLineText(line: ManagedCardLine, t: TFunc): string {
   return t('quota.lending.managed.card_move', {
     name: line.name,
-    from: lendingPriorityText(line.oldPriority ?? undefined),
+    from: lendingPriorityText(line.oldPriority ?? 0),
     to: lendingPriorityText(line.newPriority ?? undefined),
   });
 }

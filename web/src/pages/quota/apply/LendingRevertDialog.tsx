@@ -7,7 +7,7 @@ import {
 } from '../../../api/lendingWrite';
 import { useT } from '../../../i18n';
 import { Notice } from '../../../components/feedback';
-import { lendingPriorityText } from '../lendingAdvice';
+import { lendingCardName, lendingPriorityText } from '../lendingAdvice';
 import { applyOutcomeKind, hasUnknownCard, isWrittenWithoutFailures } from './lendingWriteModel';
 import { describeWriteFailure, type WriteFailure } from './LendingApplyDialog';
 import { WriteResultRows } from './LendingWriteResult';
@@ -203,18 +203,18 @@ export function LendingRevertDialog({ batchId, open, onClose, onReverted }: Lend
                 data-lending-revert-row={card.auth_index}
                 data-lending-revert-status={card.status}
               >
-                <span className={styles['row-name']} title={card.name}>{card.name}</span>
+                <span className={styles['row-name']}>{lendingCardName(card)}</span>
                 {card.status === 'restore' ? (
                   <span className={styles.move}>
-                    {lendingPriorityText(card.current_priority ?? undefined)}
+                    {lendingPriorityText(card.current_priority ?? 0)}
                     <span aria-hidden="true"> → </span>
-                    {lendingPriorityText(card.restore_priority ?? undefined)}
+                    {lendingPriorityText(card.restore_priority ?? 0)}
                   </span>
                 ) : (
                   <span className={styles.status}>
                     {PREVIEW_STATUS_KEYS[card.status]
                       ? t(PREVIEW_STATUS_KEYS[card.status], {
-                        n: lendingPriorityText(card.current_priority ?? undefined),
+                        n: lendingPriorityText(card.current_priority ?? 0),
                       })
                       : ''}
                   </span>

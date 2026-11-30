@@ -77,7 +77,8 @@ describe('the managed adjustment records', () => {
     expect(rows[0].textContent).toContain('codex-a.json 0 → 10 · 已生效');
     expect(rows[0].textContent).toContain('原因：卡 B 回满，先后翻了');
     expect(rows[1].textContent).toContain('11/27 09:00 · 手动');
-    expect(rows[1].textContent).toContain('codex-b.json — → 20 · 没写进去');
+    // F-5: an unset original number is 0; the dash is only for a read-back number that is null.
+    expect(rows[1].textContent).toContain('codex-b.json 0 → 20 · 没写进去');
   });
 
   it('asks for the next page only when the operator opens it', async () => {

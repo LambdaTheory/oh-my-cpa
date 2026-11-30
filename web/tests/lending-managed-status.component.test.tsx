@@ -100,8 +100,37 @@ beforeEach(() => {
 
 describe('the managed status bar', () => {
   it('states the last adjustment, the next earliest instant and the three actions while running', async () => {
-    const { container } = renderBar(pool());
-    await screen.findByText('最近一次：11/27 09:00，codex-a.json 0 → 10、codex-b.json 10 → 20');
+    managedMock.mockResolvedValue({ providers: [status({
+      last_adjustment: {
+        occurred_at_ms: NOW - 3_600_000,
+        batch_id: 'batch-1',
+        source: 'auto',
+        reason: 'The recommended order changed',
+        cards: [
+          { name: 'codex-a.json', old_priority: null, new_priority: 10 },
+          { name: 'codex-b.json', old_priority: 10, new_priority: 20 },
+        ],
+      },
+    })] });
+    const value = pool({
+      cards: [
+        {
+          auth_index: 'auth-01', name: 'codex-a.json', display_name: 'credential-01', role: 'suggested',
+          priority_known: true, priority_is_default: true, can_edit_priority: true,
+          reason_codes: [], is_comparable: true,
+        },
+        {
+          auth_index: 'auth-02', name: 'codex-b.json', display_name: 'credential-02', role: 'suggested',
+          priority_known: true, priority_is_default: false, can_edit_priority: true,
+          reason_codes: [], is_comparable: true,
+        },
+      ],
+    });
+    const { container } = renderBar(value);
+    // F-3: the page name comes from the pool card; last_adjustment carries only the file name.
+    // F-5: an unset original reads as 0, not the "could not read" dash.
+    await screen.findByText('最近一次：11/27 09:00，credential-01 0 → 10、credential-02 10 → 20');
+    expect(container.textContent).not.toContain('codex-a.json');
     expect(container.textContent).toContain('下次最早 11/27 10:30 之后');
     expect(screen.getByRole('button', { name: /记\s*录/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /暂\s*停/ })).toBeTruthy();

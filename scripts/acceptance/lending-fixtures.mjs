@@ -37,7 +37,9 @@ function freshWindowMs(periodSeconds) {
  */
 function card(authIndex, displayName, options = {}) {
   const {
-    name = displayName,
+    // The CPA file name and the page's name are different strings in real payloads; keeping them
+    // equal in the fixture hid every place that rendered the file name (F-3, O-7).
+    name = `${displayName}.json`,
     now = Date.now(),
     role = 'suggested',
     tier,
