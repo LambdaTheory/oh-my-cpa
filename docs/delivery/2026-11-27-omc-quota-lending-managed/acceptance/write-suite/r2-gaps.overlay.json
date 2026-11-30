@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "internal/api/s18_r2_gaps_test.go": "docs/delivery/2026-11-27-omc-quota-lending-managed/acceptance/write-suite/r2-gaps.go.txt"
+  }
+}

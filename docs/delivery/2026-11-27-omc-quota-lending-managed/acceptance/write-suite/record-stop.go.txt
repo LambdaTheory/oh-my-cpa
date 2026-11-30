@@ -1,0 +1,88 @@
+// Overlay fixture for M-56; compile only as internal/lending/s18_record_stop_test.go.
+package lending
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+)
+
+type s18FailRecordStore struct {
+	*fakeStore
+	failBatch bool
+	failCard string
+}
+
+func (s s18FailRecordStore) CreateBatch(ctx context.Context, b Batch, snapshots []Snapshot) error {
+	if s.failBatch {
+		return errors.New("injected batch and snapshot persistence failure")
+	}
+	return s.fakeStore.CreateBatch(ctx, b, snapshots)
+}
+
+func (s s18FailRecordStore) BeginAdjustment(ctx context.Context, a Adjustment, meta AuditMeta) (int64, error) {
+	if a.AuthIndex == s.failCard {
+		return 0, errors.New("injected per-card record persistence failure")
+	}
+	return s.fakeStore.BeginAdjustment(ctx, a, meta)
+}
+
+func TestS18RecordFailureStopsAtFirstUnrecordedCard(t *testing.T) {
+	for _, tc := range []struct {
+		name, failCard, result string
+		failBatch bool
+		wantStatuses, wantPatches []string
+	}{
+		{name: "batch-and-snapshots", failBatch: true},
+		{name: "first-record", failCard: "d", result: BatchNothingWritten,
+			wantStatuses: []string{CardNotAttempted, CardNotAttempted, CardRecordFailed}},
+		{name: "second-record", failCard: "c", result: BatchPartial,
+			wantStatuses: []string{CardNotAttempted, CardRecordFailed, CardApplied}, wantPatches: []string{"d.json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := s18FailRecordStore{fakeStore: newFakeStore(), failBatch: tc.failBatch, failCard: tc.failCard}
+			gateway := &fakeGateway{files: []management.AuthFile{{AuthIndex: "b", Name: "b.json"}, {AuthIndex: "c", Name: "c.json"}, {AuthIndex: "d", Name: "d.json"}}}
+			advice := adviceWith(testPoolID, advisedCard("b", "b.json", 0, -10), advisedCard("c", "c.json", 0, -20), advisedCard("d", "d.json", 0, -30))
+			session := testSession(gateway, advice)
+			engine := New(store, nil, testClock(), testOptions())
+			result, err := engine.Apply(ctx, session, ApplyRequest{PoolID: testPoolID, Cards: []ApplyCard{
+				{AuthIndex: "b", Name: "b.json", CurrentPriority: intPtr(0), TargetPriority: -10},
+				{AuthIndex: "c", Name: "c.json", CurrentPriority: intPtr(0), TargetPriority: -20},
+				{AuthIndex: "d", Name: "d.json", CurrentPriority: intPtr(0), TargetPriority: -30},
+			}})
+			if got := gateway.patchNames(); len(got) != len(tc.wantPatches) || len(got) > 0 && !reflect.DeepEqual(got, tc.wantPatches) {
+				t.Fatalf("patches = %v, want %v", got, tc.wantPatches)
+			}
+			if tc.failBatch {
+				if !errors.Is(err, ErrRecordUnavailable) || len(store.adjustments) != 0 {
+					t.Fatalf("err=%v records=%d, want record-unavailable and no record", err, len(store.adjustments))
+				}
+				return
+			}
+			if err != nil || result.Result != tc.result || result.ReasonCode != ReasonRecordUnavailable {
+				t.Fatalf("result=%s/%s err=%v", result.Result, result.ReasonCode, err)
+			}
+			statuses := []string{result.Cards[0].Status, result.Cards[1].Status, result.Cards[2].Status}
+			if !reflect.DeepEqual(statuses, tc.wantStatuses) {
+				t.Fatalf("statuses = %v, want %v", statuses, tc.wantStatuses)
+			}
+			if tc.failCard == "d" {
+				if len(store.adjustments) != 0 || result.Revert != nil {
+					t.Fatalf("nothing was written: adjustments=%v revert=%v", store.adjustments, result.Revert)
+				}
+				return
+			}
+			if result.Revert == nil || !result.Revert.Available || len(store.adjustments) != 1 || store.adjustments[0].AuthIndex != "d" || gateway.files[2].Priority != -30 {
+				t.Fatalf("only the written card should remain at -30, with a record and undo: result=%+v files=%+v", result, gateway.files)
+			}
+			reverted, err := engine.Revert(ctx, session, result.BatchID)
+			if err != nil || reverted.Result != BatchSuccess || !reflect.DeepEqual(gateway.patchNames(), []string{"d.json", "d.json"}) || gateway.files[2].Priority != 0 {
+				t.Fatalf("only d should be restored to 0: result=%+v err=%v patches=%v", reverted, err, gateway.patchNames())
+			}
+		})
+	}
+}

@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "internal/lending/s18_record_stop_test.go": "docs/delivery/2026-11-27-omc-quota-lending-managed/acceptance/write-suite/record-stop.go.txt"
+  }
+}
