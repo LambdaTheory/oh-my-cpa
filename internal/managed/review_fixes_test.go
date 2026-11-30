@@ -226,8 +226,10 @@ func TestAdviceFailureInTheWriteWindowIsNotAWriteFailure(t *testing.T) {
 
 	env.service.RunOnce(context.Background())
 	state := providerState(t, env)
-	if state.State == StatePaused || state.State == StateFailed || state.ReasonCode != ReasonNoAdvice {
-		t.Fatalf("an unreadable advice is no advice, not a failure: %+v", state)
+	// O5: the write window re-read failed, so the provider has no usable advice
+	// right now and waits in idle/no_advice - not running, and not a failure.
+	if state.State != StateIdle || state.ReasonCode != ReasonNoAdvice {
+		t.Fatalf("an unreadable advice is no advice, so the provider waits idle: %+v", state)
 	}
 	for _, event := range env.notifier.snapshot() {
 		if event.Kind == lending.NotifyFailed {

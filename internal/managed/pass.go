@@ -169,6 +169,7 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 	blocked := ReasonNone
 	wrote := false
 	attempted := false
+	standby := false
 	for _, work := range works {
 		lastAdjustmentMS, err := s.store.LastLendingAdjustmentAt(ctx, work.pool.ID)
 		if err != nil {
@@ -233,6 +234,11 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 			if blocked == ReasonNone {
 				blocked = ReasonWriteBusy
 			}
+		case outcome.standby:
+			// O5: the advice could not be re-read inside the write window. That
+			// is not a write failure and not "running": the pool has no usable
+			// advice right now, so the provider waits in idle/no_advice.
+			standby = true
 		case outcome.reason != "" && blocked == ReasonNone:
 			blocked = outcome.reason
 		}
@@ -242,6 +248,9 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 	}
 	if wrote {
 		return nil
+	}
+	if standby {
+		return s.setState(ctx, state, StateIdle, ReasonNoAdvice, true, nowMS)
 	}
 	if blocked == ReasonNone {
 		blocked = ReasonAwaitingNextReading
@@ -285,7 +294,10 @@ type writeOutcome struct {
 	wrote  bool
 	paused bool
 	busy   bool
-	reason string
+	// standby means the pool had no usable advice when the write window read it
+	// again; the provider settles on idle/no_advice unless another pool wrote.
+	standby bool
+	reason  string
 }
 
 func (s *Service) writePool(ctx context.Context, state *ProviderState, work poolWork, settings Settings, nowMS int64) (writeOutcome, error) {
@@ -507,8 +519,8 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 	case ReasonAdviceUnavailable:
 		// Reading the advice is not writing. A failed read means this pool has no
 		// usable advice right now; the pass ends on "no advice" without a failure,
-		// and the next projection decides whether the provider is standby.
-		return writeOutcome{reason: ReasonNoAdvice}, nil
+		// and the provider waits in idle/no_advice rather than claiming to host.
+		return writeOutcome{standby: true, reason: ReasonNoAdvice}, nil
 	case "none_eligible":
 		if err := s.store.DeleteManagedProposal(ctx, work.pool.ID); err != nil {
 			return writeOutcome{}, err
