@@ -57,10 +57,9 @@ export function LendingManagedRecords({ provider }: { provider: string }) {
     initialPageParam: '',
     getNextPageParam: (page) => page.next_cursor || undefined,
   });
-  // This list answers "what did the loop change"; a revert is a separate action read from its own
-  // response, so it stays out even though the endpoint can return it (PRD 6.4, Q-19).
-  const items = (query.data?.pages.flatMap((page) => page.items) ?? [])
-    .filter((item) => item.action === 'write');
+  // Every write is listed, and a revert is a write: AC-37 and case M-68 want the undo to leave its
+  // own record beside the change it undid. Pause, resume, leave and pause-all stay out (Q-19).
+  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
 
   if (query.isLoading) {
     return <p className={styles['records-empty']}>{t('common.loading')}</p>;

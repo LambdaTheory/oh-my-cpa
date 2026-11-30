@@ -94,19 +94,22 @@ describe('the managed adjustment records', () => {
     expect(screen.queryByRole('button', { name: '看更早的' })).toBeNull();
   });
 
-  it('lists writes only and says an uncertain attempt is uncertain', async () => {
+  it('lists every write including a revert, and says an uncertain attempt is uncertain', async () => {
     fetchMock.mockResolvedValue(page([
       item({ id: 1, result: 'uncertain', new_priority: null, error_code: 'unknown' }),
-      item({ id: 2, action: 'revert' }),
+      item({ id: 2, action: 'revert', source: 'manual', reason: '撤回' }),
       item({ id: 3, result: 'failure' }),
     ]));
     const { container } = renderRecords();
-    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(2));
+    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(3));
     const rows = [...container.querySelectorAll('[data-lending-managed-record]')];
-    expect(rows.map((row) => row.getAttribute('data-lending-managed-record'))).toEqual(['1', '3']);
+    // AC-37 and case M-68: the undo is a write of its own and keeps its record beside the change.
+    expect(rows.map((row) => row.getAttribute('data-lending-managed-record'))).toEqual(['1', '2', '3']);
     expect(rows[0].textContent).toContain('结果不确定');
     expect(rows[0].textContent).not.toContain('没写进去');
-    expect(rows[1].textContent).toContain('没写进去');
+    expect(rows[1].textContent).toContain('手动');
+    expect(rows[1].textContent).toContain('原因：撤回');
+    expect(rows[2].textContent).toContain('没写进去');
   });
 
   it('maps the backend reason strings exactly and shows nothing for an unknown one', async () => {
