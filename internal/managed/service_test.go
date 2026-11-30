@@ -168,6 +168,123 @@ func TestJoinRejectsUnmanageableProviders(t *testing.T) {
 	}
 }
 
+// G6: the join response counts what the engine counts. already_applied is
+// effective, unknown is a failure, and only skipped_* is skipped.
+func TestJoinCountsMatchTheEngine(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 0, 10, 1000),
+		needsChangeCard("b", "b.json", 0, 10, 1000),
+		needsChangeCard("c", "c.json", 0, 10, 1000),
+		needsChangeCard("d", "d.json", 0, 10, 1000),
+	))
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		return WriteResult{BatchID: "batch-counts", Result: WritePartial, Cards: []WriteCardResult{
+			{AuthIndex: "a", Name: "a.json", Status: CardApplied, TargetPriority: 10, NewPriority: intPtr(10)},
+			{AuthIndex: "b", Name: "b.json", Status: CardAlreadyApplied, TargetPriority: 10, NewPriority: intPtr(10)},
+			{AuthIndex: "c", Name: "c.json", Status: CardSkippedChanged, TargetPriority: 10},
+			{AuthIndex: "d", Name: "d.json", Status: CardUnknown, TargetPriority: 10},
+		}}, nil
+	}
+
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Applies) != 1 {
+		t.Fatalf("applies = %+v", result.Applies)
+	}
+	counts := result.Applies[0].Counts
+	if counts.Applied != 2 || counts.Failed != 1 || counts.Skipped != 1 || counts.NotAttempted != 0 || counts.Requested != 4 {
+		t.Fatalf("counts = %+v, want applied 2, failed 1, skipped 1, requested 4", counts)
+	}
+}
+
+// G3: a batch the engine flagged for review may have left the target in CPA while
+// its own record does not prove it. The join must not start hosting on that.
+func TestJoinDoesNotStartOnAReviewBatch(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		result := successfulWrite(request, 1)
+		result.Result = WriteNeedsReview
+		result.ReasonCode = "snapshot_not_recorded"
+		return result, nil
+	}
+
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Managed.State != StateNotManaged {
+		t.Fatalf("a needs_review batch must not start hosting: %+v", result.Managed)
+	}
+	if len(result.Applies) != 1 || result.Applies[0].Result != WriteNeedsReview {
+		t.Fatalf("the review result must be reported per pool: %+v", result.Applies)
+	}
+}
+
+// G7 correction: a provider whose readings are temporarily incomparable is still
+// eligible. It joins into the loop's own standby state instead of being refused,
+// writes nothing, and publishes no "next earliest" bound.
+func TestJoinWithoutUsableAdviceStillStartsIdle(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(quota.LendingPool{
+		ID: "codex:pro", Provider: "codex", PlanType: "pro", State: quota.LendingStateNoAdvice,
+		Cards: []quota.LendingCard{holdCard("a", "a.json", quota.LendingReasonReadingStale)},
+	})
+
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{})
+	if err != nil {
+		t.Fatalf("an eligible provider with no usable advice must still join: %v", err)
+	}
+	if result.Managed.State != StateIdle || result.Managed.ReasonCode != ReasonReadingStale {
+		t.Fatalf("the join must stand by with the loop's reason: %+v", result.Managed)
+	}
+	if result.Managed.NextEarliestMS != nil {
+		t.Fatalf("a standby join publishes no next earliest: %+v", result.Managed)
+	}
+	if env.writer.callCount() != 0 || len(result.Applies) != 0 {
+		t.Fatalf("a standby join writes nothing: calls=%d applies=%d", env.writer.callCount(), len(result.Applies))
+	}
+	stored, found, err := env.store.GetManagedProvider(context.Background(), "codex")
+	if err != nil || !found || stored.State != StateIdle || stored.ReasonCode != ReasonReadingStale {
+		t.Fatalf("the standby state must be the stored one: %+v found=%v err=%v", stored, found, err)
+	}
+}
+
+// AC-38 still holds after the eligibility correction: a confirmation sheet whose
+// advice expired before the write must not start hosting, and the engine's own
+// re-check leaves the stale numbers unwritten.
+func TestJoinWithAConfirmedSheetDoesNotStartWhenAdviceExpired(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(quota.LendingPool{
+		ID: "codex:pro", Provider: "codex", PlanType: "pro", State: quota.LendingStateNoAdvice,
+		Cards: []quota.LendingCard{holdCard("a", "a.json", quota.LendingReasonReadingStale)},
+	})
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		cards := make([]WriteCardResult, 0, len(request.Cards))
+		for _, card := range request.Cards {
+			cards = append(cards, WriteCardResult{AuthIndex: card.AuthIndex, Name: card.Name,
+				Status: CardSkippedAdvice, TargetPriority: card.TargetPriority, ErrorCode: CardSkippedAdvice})
+		}
+		return WriteResult{BatchID: "batch-expired", Result: WriteNothingWritten, Cards: cards}, nil
+	}
+	current := 0
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{Cards: []JoinCard{{
+		PoolID: "codex:pro", AuthIndex: "a", Name: "a.json", CurrentPriority: &current, TargetPriority: 10,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Managed.State != StateNotManaged {
+		t.Fatalf("an expired confirmation must not start hosting: %+v", result.Managed)
+	}
+	if _, found, err := env.store.GetManagedProvider(context.Background(), "codex"); err != nil || found {
+		t.Fatalf("hosting was written anyway: found=%v err=%v", found, err)
+	}
+}
+
 func TestJoinRequiresTheMasterSwitch(t *testing.T) {
 	env := newTestEnv(t)
 	env.store.settings.WebEnabled = false
@@ -402,12 +519,21 @@ func TestStateSurvivesANewServiceInstance(t *testing.T) {
 
 func TestManagerStopsWithItsContext(t *testing.T) {
 	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
 	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 10)))
 	manager := &Manager{Service: env.service, Interval: 5 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- manager.Run(ctx) }()
-	time.Sleep(20 * time.Millisecond)
+	// Wait for a pass to actually run before cancelling, so the test proves the
+	// loop starts and then stops rather than racing a sleep.
+	select {
+	case <-env.loops:
+	case err := <-done:
+		t.Fatalf("the manager stopped before its first pass: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("the manager did not run a pass")
+	}
 	cancel()
 	select {
 	case err := <-done:

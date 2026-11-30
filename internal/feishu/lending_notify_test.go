@@ -3,6 +3,7 @@ package feishu
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -63,14 +64,19 @@ func assertCardContains(t *testing.T, card map[string]any, wants ...string) stri
 	return text
 }
 
+// waitFor yields until the durable record the sender just wrote becomes visible:
+// the send runs on the delivery goroutine, so the test waits for its attempt
+// signal and then yields for the row, never sleeping a fixed amount.
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.After(3 * time.Second)
 	for !condition() {
-		if time.Now().After(deadline) {
+		select {
+		case <-deadline:
 			t.Fatalf("timed out waiting for %s", what)
+		default:
+			runtime.Gosched()
 		}
-		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -203,7 +209,7 @@ func TestLendingFailureCopyPinsTheClosedErrorCodeSet(t *testing.T) {
 		{"gateway unavailable", "gateway_unavailable", "「卡 A」连不上 CPA，没有改动任何卡", "没写进去", false, false},
 		{"unknown", "unknown", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false, true},
 		{"needs review", "needs_review", "这批的记录没存全，请到卡详情核对现在的数字", "没写进去", true, false},
-		{"internal error", "internal_error", "「卡 A」没成，请到卡详情核对", "没写进去", false, false},
+		{"internal error", "internal_error", "托管停了，没有继续写，请到卡详情核对", "没写进去", true, false},
 		// Outside the closed set; must never borrow a definite sentence.
 		{"engine-only code", "cpa_rejected", "「卡 A」没成，请到卡详情核对", "没写进去", false, false},
 	}
@@ -261,7 +267,7 @@ func TestLendingPauseCopyForRestartAndDailyLimit(t *testing.T) {
 		pause := lending.NotifyEvent{
 			ID: "pause-daily", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: now.UnixMilli(),
 			Source: lending.SourceAuto, ReasonCode: "daily_limit",
-			Cards: []lending.NotifyCard{{Name: "卡 A"}},
+			Cards: []lending.NotifyCard{{Name: "卡 A"}}, DailyCount: 7,
 		}
 		if err := env.service.Notify(context.Background(), pause); err != nil {
 			t.Fatal(err)
@@ -269,7 +275,9 @@ func TestLendingPauseCopyForRestartAndDailyLimit(t *testing.T) {
 		if !waitSignal(t, env.sender.signal) {
 			t.Fatal("expected a pause message")
 		}
-		assertCardContains(t, env.sender.lastCard(), "Codex 已暂停", "「卡 A」今天已被调节 3 次，到了上限")
+		// The cap is configurable, so the sentence must carry the count the event
+		// reported instead of a fixed default.
+		assertCardContains(t, env.sender.lastCard(), "Codex 已暂停", "「卡 A」今天已被调节 7 次，到了上限")
 
 		// The same reason does not announce again while the episode lasts, even
 		// with a fresh event id.
@@ -304,7 +312,7 @@ func TestLendingQuietHoursHoldAndMergeAdjustmentsPerProvider(t *testing.T) {
 	env.setClock(pausedAt)
 	if err := service.Notify(context.Background(), lending.NotifyEvent{
 		ID: "codex-pause", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: pausedAt.UnixMilli(),
-		Source: lending.SourceAuto, ReasonCode: "daily_limit",
+		Source: lending.SourceAuto, ReasonCode: "daily_limit", DailyCount: 3,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -464,6 +472,11 @@ func TestLendingSendFailureKeepsTheAdjustmentAndRetries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case <-env.sender.attempts:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for the failed send attempt")
+	}
 	waitFor(t, "the failed send to be recorded", func() bool {
 		state, _ := env.store.Load(context.Background())
 		return len(state.Outbox) == 1 && state.Outbox[0].Attempts == 1
@@ -567,7 +580,7 @@ func TestLendingPauseCopyCoversEveryReasonCode(t *testing.T) {
 		{"operator_pause_all", "点了全部暂停"},
 		{"master_switch_off", "总开关已关"},
 		{"write_failed", "写入失败"},
-		{"daily_limit", "今天已被调节 3 次，到了上限"},
+		{"daily_limit", "到了每张卡每天的上限"},
 		{"restart_unverified", "上次写到一半，请到卡详情核对后再继续"},
 		{"no_advice", "暂时没有建议"},
 		{"reading_stale", "读数过期"},
@@ -584,9 +597,13 @@ func TestLendingPauseCopyCoversEveryReasonCode(t *testing.T) {
 			t.Errorf("pauseReason(%q) = %q, want %q", tc.code, got, tc.want)
 		}
 	}
-	named := pauseReason(lending.NotifyEvent{ReasonCode: "daily_limit", Cards: []lending.NotifyCard{{Name: "卡 A"}}})
-	if named != "「卡 A」今天已被调节 3 次，到了上限" {
+	named := pauseReason(lending.NotifyEvent{ReasonCode: "daily_limit", Cards: []lending.NotifyCard{{Name: "卡 A"}}, DailyCount: 7})
+	if named != "「卡 A」今天已被调节 7 次，到了上限" {
 		t.Errorf("daily limit with a card = %q", named)
+	}
+	counted := pauseReason(lending.NotifyEvent{ReasonCode: "daily_limit", DailyCount: 5})
+	if counted != "今天已被调节 5 次，到了上限" {
+		t.Errorf("daily limit with a count but no card = %q", counted)
 	}
 }
 
@@ -600,7 +617,8 @@ func TestLendingFailureCopyCoversTheCodeTable(t *testing.T) {
 		{"gateway_unavailable", "连不上 CPA，没有改动任何卡"},
 		{"not_attempted", "没成，请到卡详情核对"},
 		{"applied", "没成，请到卡详情核对"},
-		{"internal_error", "没成，请到卡详情核对"},
+		// internal_error is batch-wide, not a per-card fallback: its sentence is
+		// pinned by TestLendingFailureCopyPinsTheClosedErrorCodeSet.
 		{"cpa_rejected", "没成，请到卡详情核对"},
 		{"record_failed", "没成，请到卡详情核对"},
 		{"brand_new_code", "没成，请到卡详情核对"},

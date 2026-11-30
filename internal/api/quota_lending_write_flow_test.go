@@ -308,6 +308,73 @@ func TestRevertBarOffersAutomaticBatches(t *testing.T) {
 	}
 }
 
+// G2: a needs_review batch is exactly the case where a card may already hold the
+// value OMC sent even though the snapshot never recorded it. The page must keep
+// the revert entry point for that pending row, compare the live value, and omit
+// revert_card_count when applied_count is still 0 (the write could not read the
+// value back) so the bar does not say it restored nothing.
+func TestRevertBarOffersANeedsReviewBatchWithAPendingSnapshot(t *testing.T) {
+	fixture := startLendingWriteFixture(t, true)
+	if _, err := fixture.repo.SQL().Exec(`CREATE TRIGGER reject_snapshot_state
+		BEFORE UPDATE ON quota_lending_write_snapshots
+		WHEN NEW.write_state <> 'pending'
+		BEGIN SELECT RAISE(FAIL, 'snapshot state unavailable'); END`); err != nil {
+		t.Fatalf("install the snapshot refusal trigger: %v", err)
+	}
+	// PATCH lands, then both readbacks fail: the card is unknown, so the batch is
+	// needs_review with applied_count still 0.
+	fixture.mu.Lock()
+	fixture.failRosterAfterPatch = 2
+	fixture.mu.Unlock()
+	response, payload := fixture.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply", fixture.applyBody(t))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("apply status = %d: %s", response.StatusCode, payload)
+	}
+	var applied lendingApplyResultDTO
+	if err := json.Unmarshal(payload, &applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied.Result != lending.BatchNeedsReview || applied.Counts.Applied != 0 {
+		t.Fatalf("apply = %s counts = %+v, want needs_review with no applied card", applied.Result, applied.Counts)
+	}
+	if len(applied.Cards) != 1 || applied.Cards[0].Status != "unknown" {
+		t.Fatalf("cards = %+v, want one unknown card", applied.Cards)
+	}
+
+	ctx := context.Background()
+	batch, err := fixture.repo.LatestRevertableLendingBatch(ctx, "codex:pro", lendingContractNowMS+1_000)
+	if err != nil || batch == nil || batch.ID != applied.BatchID || batch.Result != lending.BatchNeedsReview || batch.AppliedCount != 0 {
+		t.Fatalf("revertable batch = %+v err = %v, want the needs_review batch", batch, err)
+	}
+	snapshots, err := fixture.repo.LendingSnapshots(ctx, batch.ID)
+	if err != nil || len(snapshots) != 1 || snapshots[0].WriteState != lending.SnapshotPending {
+		t.Fatalf("snapshots = %+v err = %v, want one pending snapshot", snapshots, err)
+	}
+
+	pool := fixture.latestCodexPool(t)
+	if !pool.RevertAvailable || pool.RevertBatchID != batch.ID || pool.RevertSource != "manual" {
+		t.Fatalf("revert pointers = %+v, want the needs_review batch", pool)
+	}
+	if pool.RevertCardCount != nil {
+		t.Fatalf("revert_card_count = %d, want the field omitted when applied_count is 0", *pool.RevertCardCount)
+	}
+
+	// The revert path itself still works once the database accepts snapshot rows.
+	if _, err := fixture.repo.SQL().Exec(`DROP TRIGGER reject_snapshot_state`); err != nil {
+		t.Fatalf("drop the snapshot refusal trigger: %v", err)
+	}
+	response, payload = fixture.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/batches/"+batch.ID+"/revert", "")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("revert status = %d: %s", response.StatusCode, payload)
+	}
+	fixture.mu.Lock()
+	restored := fixture.priorities["codex-b.json"]
+	fixture.mu.Unlock()
+	if restored != 0 {
+		t.Fatalf("priority after revert = %d, want the pre-write value 0", restored)
+	}
+}
+
 func TestLendingRevertExpiredAndMissing(t *testing.T) {
 	fixture := startLendingWriteFixture(t, true)
 	seedLendingBatch(t, fixture, "batch-expired", lendingContractNowMS-1)

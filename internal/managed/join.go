@@ -105,8 +105,10 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 			// The stricter reading of "configured first": every card on the sheet must
 			// end applied or already_applied. The engine calls a batch with skipped
 			// cards a success, each row carrying its own reason, and a skipped card
-			// was not configured.
-			if result.Busy || !allCardsSettled(result.Cards) {
+			// was not configured. A batch the engine flagged for review is not
+			// configured either: its values may sit in CPA while its record does not
+			// prove it, so hosting must not start until a person checks.
+			if result.Busy || result.Result == WriteNeedsReview || !allCardsSettled(result.Cards) {
 				allSuccess = false
 			}
 		}
@@ -191,19 +193,29 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 
 	// Q-7: hosting starts when the projection has usable advice, even when no card
 	// needs a change; idle is reserved for a provider whose advice is unusable.
-	// Join only accepts eligible providers, so a successful join is running.
-	next, err := s.nextEarliestMS(ctx, pools, nowMS)
-	if err != nil {
-		return JoinResult{}, err
-	}
+	// An eligible provider whose readings are temporarily incomparable still joins:
+	// it hosts in the same standby state the loop would put it in on the next pass,
+	// with the loop's own reason, and publishes no "next earliest" bound because
+	// nothing is scheduled. Eligibility (a pool exists, and not every card merely
+	// lacks a long window) is still refused earlier, where no refresh can help.
 	state := ProviderState{
-		Provider:       normalized,
-		State:          StateRunning,
-		ReasonCode:     ReasonJoined,
-		Reason:         reasonText(ReasonJoined),
-		SinceMS:        nowMS,
-		NextEarliestMS: next,
-		UpdatedAtMS:    nowMS,
+		Provider:    normalized,
+		State:       StateRunning,
+		ReasonCode:  ReasonJoined,
+		Reason:      reasonText(ReasonJoined),
+		SinceMS:     nowMS,
+		UpdatedAtMS: nowMS,
+	}
+	if !hasUsableAdvice(pools) {
+		state.State = StateIdle
+		state.ReasonCode = noAdviceReason(pools)
+		state.Reason = reasonText(state.ReasonCode)
+	} else {
+		next, err := s.nextEarliestMS(ctx, pools, nowMS)
+		if err != nil {
+			return JoinResult{}, err
+		}
+		state.NextEarliestMS = next
 	}
 	if len(adjustment) > 0 {
 		state.LastAdjustment = &Adjustment{

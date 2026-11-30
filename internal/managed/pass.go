@@ -114,6 +114,7 @@ type poolWork struct {
 func (s *Service) processProvider(ctx context.Context, state *ProviderState, result quota.LendingResult, settings Settings, nowMS int64) error {
 	pools := poolsForProvider(result, state.Provider)
 	if len(pools) == 0 {
+		s.clearWriteFailureRetry(state.Provider)
 		if err := s.clearProposals(ctx, state.Provider, pools); err != nil {
 			return err
 		}
@@ -138,6 +139,10 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 		// S1/S2: idle means no pool has usable advice. Waiting for a second
 		// reading, the pool interval or a busy window is still hosting, and one
 		// usable pool is enough for the provider to stay hosted.
+		// G11: a pass that attempts no write is not the retry the failure marker
+		// promises. Clearing it here keeps "one retry" tied to the next attempt
+		// after the failure, even when several passes go by with nothing to do.
+		s.clearWriteFailureRetry(state.Provider)
 		if !hasUsableAdvice(pools) {
 			if noAdviceReason == "" {
 				noAdviceReason = ReasonNoAdvice
@@ -163,6 +168,8 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 	day := s.dayKey(s.nowTime())
 	blocked := ReasonNone
 	wrote := false
+	attempted := false
+	standby := false
 	for _, work := range works {
 		lastAdjustmentMS, err := s.store.LastLendingAdjustmentAt(ctx, work.pool.ID)
 		if err != nil {
@@ -214,6 +221,7 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 			return s.pauseLocked(ctx, state, ReasonDailyLimit, reasonText(ReasonDailyLimit), values, lending.SourceAuto, poolLabels(pools), nowMS)
 		}
 		outcome, err := s.writePool(ctx, state, work, settings, nowMS)
+		attempted = true
 		if err != nil {
 			return err
 		}
@@ -226,12 +234,23 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 			if blocked == ReasonNone {
 				blocked = ReasonWriteBusy
 			}
+		case outcome.standby:
+			// O5: the advice could not be re-read inside the write window. That
+			// is not a write failure and not "running": the pool has no usable
+			// advice right now, so the provider waits in idle/no_advice.
+			standby = true
 		case outcome.reason != "" && blocked == ReasonNone:
 			blocked = outcome.reason
 		}
 	}
+	if !attempted {
+		s.clearWriteFailureRetry(state.Provider)
+	}
 	if wrote {
 		return nil
+	}
+	if standby {
+		return s.setState(ctx, state, StateIdle, ReasonNoAdvice, true, nowMS)
 	}
 	if blocked == ReasonNone {
 		blocked = ReasonAwaitingNextReading
@@ -275,7 +294,10 @@ type writeOutcome struct {
 	wrote  bool
 	paused bool
 	busy   bool
-	reason string
+	// standby means the pool had no usable advice when the write window read it
+	// again; the provider settles on idle/no_advice unless another pool wrote.
+	standby bool
+	reason  string
 }
 
 func (s *Service) writePool(ctx context.Context, state *ProviderState, work poolWork, settings Settings, nowMS int64) (writeOutcome, error) {
@@ -341,6 +363,13 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 					// drifting the pool.
 					if attempt > 0 && !retrySettled(card.Status) {
 						continue
+					}
+					// G8: a status outside the engine's closed set may mean the card
+					// was written. Folding it onto unknown pauses for review instead
+					// of dropping the card out of every count.
+					if !isKnownCardStatus(card.Status) {
+						card.Status = CardUnknown
+						card.ErrorCode = ErrorCodeUnknown
 					}
 					final[card.AuthIndex] = card
 				}
@@ -472,7 +501,14 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 	// pauses with the cause spelled out.
 	if lastErr != nil {
 		s.loggerOrDefault().Warn("managed lending write failed", "provider", state.Provider, "pool", work.pool.ID, "error", lastErr)
-		return s.writeFailure(ctx, state, ErrorCodeGatewayUnavailable, reasonText(ErrorCodeGatewayUnavailable), []string{poolLabel(work.pool)}, nowMS)
+		// The engine reports a batch it could not record as ErrRecordUnavailable.
+		// That is not the gateway being unreachable: the card may well have been
+		// written, and the operator needs the copy that says the record failed.
+		code := ErrorCodeGatewayUnavailable
+		if errors.Is(lastErr, lending.ErrRecordUnavailable) {
+			code = ErrorCodeRecordUnavailable
+		}
+		return s.writeFailure(ctx, state, code, reasonText(code), []string{poolLabel(work.pool)}, nowMS)
 	}
 
 	switch lastResult.ReasonCode {
@@ -483,8 +519,8 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 	case ReasonAdviceUnavailable:
 		// Reading the advice is not writing. A failed read means this pool has no
 		// usable advice right now; the pass ends on "no advice" without a failure,
-		// and the next projection decides whether the provider is standby.
-		return writeOutcome{reason: ReasonNoAdvice}, nil
+		// and the provider waits in idle/no_advice rather than claiming to host.
+		return writeOutcome{standby: true, reason: ReasonNoAdvice}, nil
 	case "none_eligible":
 		if err := s.store.DeleteManagedProposal(ctx, work.pool.ID); err != nil {
 			return writeOutcome{}, err
@@ -539,6 +575,18 @@ func (s *Service) markBusy(ctx context.Context, state *ProviderState, nowMS int6
 // the engine can recompute the refused card as already satisfied and skip it.
 func retrySettled(status string) bool {
 	return status == CardApplied || status == CardAlreadyApplied
+}
+
+// isKnownCardStatus reports whether the engine's closed card vocabulary covers a
+// status. An unknown status is treated as unknown by the caller, the conservative
+// side: a possible write is paused for review, never counted as skipped.
+func isKnownCardStatus(status string) bool {
+	switch status {
+	case CardApplied, CardAlreadyApplied, CardRefused, CardReadbackMismatch, CardRecordFailed,
+		CardUnknown, CardSkippedChanged, CardSkippedAdvice, CardSkippedNotEligible, CardNotAttempted:
+		return true
+	}
+	return false
 }
 
 func retryableCards(cards []workCard, final map[string]WriteCardResult) []workCard {
@@ -835,14 +883,19 @@ func hasUsableAdvice(pools []quota.LendingPool) bool {
 // the latest successful write, or one reading interval from now, whichever is
 // later. It is a bound, never a promise. Across pools the soonest one wins.
 func (s *Service) nextEarliestMS(ctx context.Context, pools []quota.LendingPool, nowMS int64) (*int64, error) {
+	// The bound is the earliest any pool can be worked. A pool with no previous
+	// adjustment joins at now + one reading interval: skipping it made a
+	// multi-pool provider's bound later than it can actually act.
 	floor := nowMS + s.options.ReadingInterval.Milliseconds()
 	var earliest *int64
+	neverAdjusted := false
 	for _, pool := range pools {
 		last, err := s.store.LastLendingAdjustmentAt(ctx, pool.ID)
 		if err != nil {
 			return nil, err
 		}
 		if last == nil {
+			neverAdjusted = true
 			continue
 		}
 		candidate := *last + s.options.PoolInterval.Milliseconds()
@@ -851,10 +904,10 @@ func (s *Service) nextEarliestMS(ctx context.Context, pools []quota.LendingPool,
 			earliest = &value
 		}
 	}
-	if earliest != nil && *earliest > floor {
-		floor = *earliest
+	if neverAdjusted || earliest == nil || *earliest < floor {
+		return &floor, nil
 	}
-	return &floor, nil
+	return earliest, nil
 }
 
 // noAdviceReason is the loop's standby reason for a provider whose pools have no

@@ -555,6 +555,7 @@ func (s *Service) pauseLocked(ctx context.Context, state *ProviderState, code, r
 			Source:       source,
 			ReasonCode:   code,
 			Cards:        pauseEventCards(code, values),
+			DailyCount:   values.DailyCount,
 		})
 	}
 	return nil

@@ -3,6 +3,7 @@ package managed
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -216,6 +217,10 @@ func TestDailyLimitNoticeIsNotRepeatedAfterResume(t *testing.T) {
 	}
 	if events := env.notifier.snapshot(); len(events) != 1 || events[0].ReasonCode != ReasonDailyLimit {
 		t.Fatalf("the cap must be announced once: %+v", events)
+	} else if events[0].DailyCount != 3 {
+		// The cap is configurable: the notification must carry the real count, not
+		// a fixed default the receiver would render as if it were the limit.
+		t.Fatalf("the announcement must carry the card's daily count: %+v", events[0])
 	}
 
 	if _, err := env.service.Resume(ctx, "codex"); err != nil {
@@ -344,6 +349,106 @@ func TestWriteFailureRetrySucceeds(t *testing.T) {
 	}
 	if baseline := env.store.baselines["a"]; baseline.Priority != 10 {
 		t.Fatalf("a successful retry must move the baseline to the new value: %+v", baseline)
+	}
+}
+
+// G5: the engine returns ErrRecordUnavailable when the batch could not be stored.
+// The adapter hands that error back unchanged, so the loop has to classify it as a
+// record failure; blaming the gateway would tell the operator CPA was unreachable
+// when the write itself may have landed.
+func TestAnUnrecordedWriteErrorIsNotReportedAsTheGatewayBeingDown(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.writer.respond = func(WriteRequest, int) (WriteResult, error) {
+		return WriteResult{}, fmt.Errorf("%w: apply batch", lending.ErrRecordUnavailable)
+	}
+
+	env.service.RunOnce(context.Background())
+	if state := providerState(t, env); state.State != StateRunning {
+		t.Fatalf("the first failed attempt must keep hosting for the retry: %+v", state)
+	}
+	env.service.RunOnce(context.Background())
+	state := providerState(t, env)
+	if state.State != StateFailed || state.ReasonValues.ErrorCode != ErrorCodeRecordUnavailable {
+		t.Fatalf("the second failure must pause with the record cause: %+v", state)
+	}
+	if state.Reason != reasonText(ErrorCodeRecordUnavailable) {
+		t.Fatalf("reason = %q, want the record-unavailable sentence", state.Reason)
+	}
+	for _, event := range env.notifier.snapshot() {
+		if event.Kind == lending.NotifyFailed && event.ErrorCode != ErrorCodeRecordUnavailable {
+			t.Fatalf("the failure notice blamed %q, want %q", event.ErrorCode, ErrorCodeRecordUnavailable)
+		}
+	}
+}
+
+// G8: the engine's card vocabulary is closed. A status outside it is not a skip:
+// the card may have been written, so the loop reports unknown and pauses for
+// review rather than letting the card fall out of every count.
+func TestAnUnknownCardStatusIsTreatedAsUnknown(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		return WriteResult{
+			Result:     WriteNothingWritten,
+			ReasonCode: "mystery",
+			Cards: []WriteCardResult{
+				{AuthIndex: "a", Name: "a.json", Status: "teleported", TargetPriority: 10},
+			},
+		}, nil
+	}
+
+	env.service.RunOnce(context.Background())
+	state := providerState(t, env)
+	if state.State != StateFailed || state.ReasonValues.ErrorCode != ErrorCodeUnknown {
+		t.Fatalf("an unrecognized card status must pause as unknown: %+v", state)
+	}
+	for _, event := range env.notifier.snapshot() {
+		if event.Kind == lending.NotifyFailed && event.ErrorCode != ErrorCodeUnknown {
+			t.Fatalf("failure notice = %q, want %q", event.ErrorCode, ErrorCodeUnknown)
+		}
+	}
+}
+
+// G11: the "owes one retry" flag belongs to the next attempt after a failure, not
+// to the provider forever. A stretch of passes with nothing to write expires it,
+// so a later failure still gets the one retry AC-43 promises.
+func TestWriteFailureRetryFlagExpiresAcrossIdlePasses(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.writer.respond = func(WriteRequest, int) (WriteResult, error) {
+		return WriteResult{Result: WriteNothingWritten, ReasonCode: ReasonGatewayUnavailable}, nil
+	}
+
+	env.service.RunOnce(context.Background())
+	if state := providerState(t, env); state.State != StateRunning {
+		t.Fatalf("the first failure must keep hosting for the retry: %+v", state)
+	}
+
+	// Two passes with a balanced pool: nothing to write, so the marker expires.
+	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 0)))
+	env.service.RunOnce(context.Background())
+	env.service.RunOnce(context.Background())
+
+	// A new change needs two readings again, then fails. That failure is a first
+	// failure and must still keep hosting for its own retry.
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 3000)))
+	env.service.RunOnce(context.Background())
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 4000)))
+	env.service.RunOnce(context.Background())
+	if state := providerState(t, env); state.State != StateRunning {
+		t.Fatalf("a failure after idle passes must still owe one retry: %+v", state)
+	}
+	env.service.RunOnce(context.Background())
+	state := providerState(t, env)
+	if state.State != StateFailed || state.ReasonValues.ErrorCode != ErrorCodeGatewayUnavailable {
+		t.Fatalf("the second failure must pause with the cause: %+v", state)
 	}
 }
 

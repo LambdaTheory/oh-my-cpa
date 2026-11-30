@@ -597,8 +597,11 @@ func TestManagedRetryAlreadyAppliedRecordsTheBaseline(t *testing.T) {
 		}},
 	}
 
-	// The PATCH lands but both readbacks fail, so the card is unknown.
+	// The PATCH lands but both readbacks fail, so the card is unknown. Join already
+	// wrote through this fake, so its PATCHes are forgotten: the failure is armed
+	// for this attempt's write, not for every read that follows the join.
 	f.mu.Lock()
+	f.patches = nil
 	f.failRosterAfterPatch = 2
 	f.mu.Unlock()
 	result, err := writer.ApplyPool(ctx, request)

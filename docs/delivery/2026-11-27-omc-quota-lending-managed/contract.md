@@ -57,7 +57,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | 409 | `lending_disabled` | 总开关关着（网页关或部署侧强关）：本功能的一切写入，含撤回，都被拒绝；只允许暂停、全部暂停、退出托管与读取 | 没有 |
 | 409 | `lending_env_forced` | 部署侧强关时改网页设置或通知级别 | 没有 |
 | 409 | `lending_already_managed` | 对一个已在托管的供应商再次加入 | 没有 |
-| 400 | `lending_provider_not_manageable` | 供应商不能出建议（AC-39），或请求里的池 / 卡不属于它 | 没有 |
+| 400 | `lending_provider_not_manageable` | 供应商不符合 AC-39 资格（没有池；或所有卡都只缺长窗口），或请求里的池 / 卡不属于它 | 没有 |
 | 503 | `lending_engine_unavailable` | 写入引擎还没有装配 | 没有 |
 | 503 | `lending_advice_unavailable` | 加入托管时读不到建议 | 没有 |
 | 409 | `lending_managed_active` | 供应商处于 running / idle 时撤回；提示先暂停 | 没有 |
@@ -129,7 +129,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | `counts.skipped` | int | 是 | 写前核对 / 建议已变 / 不具备条件而跳过的卡数 |
 | `counts.not_attempted` | int | 是 | 前面失败后没有写的卡数 |
 | `cards[]` | array | 是 | 与请求同序，每张一张；含 `display_name`；见 2.3 |
-| `revert` | object \| null | 否 | 本批次自己有已写入的卡时给；`available == true` 表示撤回条可显示。`already_applied` 不算写入，不给撤回（重试批次因此通常没有撤回） |
+| `revert` | object \| null | 否 | 本批次自己有已写入的卡（`applied`），或有结果不确定的卡（`unknown`，可能已写入、快照 `uncertain`）时给；`available == true` 表示撤回条可显示。`already_applied` 不算写入，不单独给撤回（重试批次因此通常没有撤回） |
 | `warnings` | string[] | 否 | 稳定代码，不是错误原文：`snapshot_not_recorded` / `outcome_not_recorded` / `baseline_not_updated` / `batch_not_completed`。原文只进服务端日志 |
 
 `cards[]` 顺序与请求一致（前端按确认单逐行展示）；实际写入顺序是「建议数字从小到大」，由引擎决定，不改变响应顺序。
@@ -175,7 +175,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | `refused` | 第一张就被 CPA 拒绝 |
 | `readback_mismatch` | 第一张写完读回不一致 |
 | `record_unavailable` | 第一张的新旧值记录写不进 |
-| `unknown` | 第一张结果不确定，读回也读不到；后面的卡没写 |
+| `unknown` | 第一张结果不确定（超时 / 5xx / 断开 / 取消），读回是写前值、第三个数或读不到；后面的卡没写 |
 | `batch_timeout` | 到 `OMCPA_LENDING_BATCH_TIMEOUT` 时还有卡没写完；在途那张 `unknown`，后面的 `not_attempted` |
 
 `requested` 是本批次的工作集：`/apply` 是请求卡数，撤回是可恢复卡数（不可恢复的卡只计 `skipped`，不计入 `requested`）。`partial` 只看失败与没轮到，不看跳过：有已写、有写前跳过、没有失败的批次是 `success`，页面按逐张结果展示跳过原因。
@@ -192,7 +192,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 6. 每张写之前，先把「新旧值记录 + 审计 attempt」写进库；写不进就不写这一张，并停止。
 7. PATCH 体**只有 `name` 与 `priority`**；身份核对用 `auth_index`，不放进 PATCH 体。
 8. 写完读回一次凭证列表，核对这张卡是本批目标。读回是新数字 → `applied`；读回是别的确定值 → `readback_mismatch`；读回读不到、或列表里已经没有这张卡 → `unknown`（结果不确定）。
-9. PATCH 报错要分两类。**确定没写**：CPA 明确 4xx 拒绝（408 除外）或连接根本没发出 → `refused`。**不确定**：超时、5xx、连接中途断开、请求被取消 → 快照立刻记 `uncertain`，再尽力读回一次：现值等于目标 → 当作 `applied`（快照转 `written`），现值等于写前值 → `refused`，读回也读不到 → `unknown`。`unknown` 的调节记录与审计记 `uncertain`，不记 `failure`。
+9. PATCH 报错要分两类。**确定没写**：CPA 明确 4xx 拒绝（408 除外）或连接根本没发出 → `refused`。**不确定**：超时、5xx、连接中途断开、请求被取消 → 快照立刻记 `uncertain`，再尽力读回一次：只有现值等于目标才当作 `applied`（快照转 `written`）；其余一律 `unknown`（现值等于写前值、现值是第三个数、读回读不到都一样），快照保持 `uncertain`，因为请求可能还在路上、迟到的写入随后会落地。`unknown` 的调节记录与审计记 `uncertain`，不记 `failure`。
 10. 一张 `refused` / `readback_mismatch` / `record_failed` / `unknown`，后面的卡一律 `not_attempted`；已写的保留。`unknown` 也算这张没成。
 11. 记账（快照状态、调节结果、批次汇总）用与请求取消无关的上下文：客户端断开不能让已写的卡失去撤回。快照标不上就重试一次；仍不上时，只有这张卡最终是 `applied` 或 `unknown`（已写成或可能已写成）才把批次记为 `needs_review`，`refused` / `readback_mismatch` 是确定没写、批次结果不变。撤回仍按现值判断。
 12. 整批释放写锁；写批次汇总与审计。响应里的 `warnings` 只放稳定代码，错误原文进日志。
@@ -373,14 +373,15 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 
 暂停 / 出错的 `reason_code` 必须是稳定枚举；状态条把 `reason_code` 翻成文案，`reason` 只作补充。
 
+- `daily_limit`：每卡每日上限可配（`OMCPA_LENDING_CARD_DAILY_LIMIT`，0～100），文案里的次数取 `reason_values.daily_count` 与通知事件里的 `daily_count`，不写死默认值。
 - `restart_unverified`：启动时发现上次进程停在一个写到一半的批次上；先暂停，等人核对，不接着写。
 - `write_failed` 是唯一的出错原因码，`reason_values.error_code` 是**封闭集合**，区分七种情形（状态条与飞书按它选整句）。循环按逐张结果的状态把引擎的卡级错误码归一成下表的名字：引擎自己的 `cpa_rejected`、`write_unknown`、`identity_changed`、`interrupted` 不会出现在状态条或通知里（HTTP 响应里逐张的 `error_code` 保持引擎原值，见 2.2）。
 
   | `error_code` | 场景 | 整句 |
   |---|---|---|
   | `gateway_unavailable` | 连不上 CPA、拿不到凭证列表、建不了客户端 | 「连不上 CPA，没有改动任何卡」 |
-  | `record_unavailable` | 新旧值记录写不进 | 「记录写不进，没有改动任何卡」 |
-  | `unknown` | 逐张结果不确定（PATCH 超时、读回读不到） | 「{卡名} 的结果不确定，已自动再试 1 次，请到卡详情核对」；**只有这一句带「已自动再试 1 次」** |
+  | `record_unavailable` | 新旧值记录写不进（引擎的 `ErrorRecordUnavailable`，逐张 `status = record_failed`；与「连不上 CPA」分开归因） | 「记录写不进，没有改动任何卡」 |
+  | `unknown` | 逐张结果不确定（PATCH 超时、5xx、连接中途断开、请求被取消，或读回读不到） | 「{卡名} 没读到现在的数字，请到卡详情核对；已自动再试 1 次」；**只有这一句带「已自动再试 1 次」**，且不得写成「没写进去」 |
   | `refused` | CPA 明确拒绝（4xx、被拒） | 「{卡名} 没写进去，CPA 没有接受」 |
   | `readback_mismatch` | PATCH 回成功但读回来仍是旧数字 | 「{卡名} 没写进去，读回来还是旧数字」 |
   | `needs_review` | 有卡已写成或可能已写成，但快照没记上（可能一张都没写成） | 「这批的记录没存全，请到卡详情核对现在的数字」 |
@@ -409,7 +410,8 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 }
 ```
 
-- 加入托管一定**先配好**，没有「不先配」的开关：`cards` 是确认单上的清单，先按 2.1 的形状写这个供应商下这些卡，**清单上的每一张都必须是 `applied` 或 `already_applied` 才开启托管**。批次级 `success` 还不够：被写前核对跳过（`skipped_*`）、`refused`、`readback_mismatch`、`unknown`、`record_failed`、`not_attempted` 都算没配上，不开启，已写的保留可撤回，返回 `applies` 结果。清单交给引擎，引擎对着当场重算的建议逐张核对，对不上的卡按 2.3 跳过，不按清单以外自己重算。
+- 加入托管一定**先配好**，没有「不先配」的开关：`cards` 是确认单上的清单，先按 2.1 的形状写这个供应商下这些卡，**清单上的每一张都必须是 `applied` 或 `already_applied` 才开启托管**。批次级 `success` 不够，批次级 `needs_review` 同样不够（那批可能已把数字写进 CPA，但记录证明不了，要人核对）：被写前核对跳过（`skipped_*`）、`refused`、`readback_mismatch`、`unknown`、`record_failed`、`not_attempted` 都算没配上，不开启，已写的保留可撤回，返回 `applies` 结果。清单交给引擎，引擎对着当场重算的建议逐张核对，对不上的卡按 2.3 跳过，不按清单以外自己重算。
+- 准入只按 AC-39 判资格，不看这一拍有没有可比读数：没有池、或所有卡都只是缺长窗口（刷新也补不回来）才 400 `lending_provider_not_manageable`。符合资格、只是读数暂时不可比（暂无建议、读数过期、只剩一张能比）的供应商**可以加入**：空确认单时不写任何卡，`managed.state` 直接是 `idle`，原因码复用循环的判定（`no_advice` / `reading_stale` / `pool_too_small`），不填「下次最早」（没有排期）；下一个循环拍会照常把它算成同一状态。有可用建议且没有要改的卡时是 `running`，不受影响。
 - `cards` 与 `/apply` 同形，可以包含多个池的卡；每个池分别成批。空清单表示按当场建议写入全部「要改」的卡。
 - 响应：`{"managed": <状态对象>, "applies": [<批次响应>...]}`。一个供应商可能有多个池，所以这里是**列表**：每个实际尝试的池一条，形状与 2.2 的批次响应相同（含 `revert` 与逐张 `display_name`），另带 `pool_id`、`provider`、`source`；没有要配的卡时 `applies: []`。一个池失败就停止后面的池，`managed.state` 保持 `not_managed`，已写的卡保留可撤回。
 
@@ -479,6 +481,7 @@ type NotifyEvent struct {
     ErrorCode      string       // 仅 failed：最终失败卡的稳定结果码
     Retried        int          // 仅 failed：自动重试次数
     BatchID        string       // adjusted / failed：相关批次
+    DailyCount     int          // 仅 paused 的 daily_limit：这张卡今天已经被调节的次数
 }
 
 type Notifier interface {
@@ -542,7 +545,7 @@ PM 在派发里补的规则，S8 按此实现：
 | `revert_batch_id` | string | 否 | 可以一键撤回的最近一个批次，**手动与自动都算**；它至少有一张快照是 `written` / `uncertain`（`needs_review` 批次里仍是 `pending` 的卡也算），且没有被完整撤回过。供应商是 `running` / `idle` 时省略 |
 | `revert_source` | string | 否 | 该批次的来源 `manual` / `auto`；前端据此写「刚刚按推荐配置了 N 张 · 撤回」或「最近一次调节 · 撤回」 |
 | `revert_expires_at_ms` | int64 | 否 | 该批次的撤回到期时刻；`revert_batch_id` 有值时才有 |
-| `revert_card_count` | int | 否 | 该批次实际写成的张数（批次的 `applied_count`）；`revert_batch_id` 有值时才有 |
+| `revert_card_count` | int | 否 | 该批次实际写成的张数（批次的 `applied_count`）；`revert_batch_id` 有值且 `applied_count > 0` 时才有，零写成的不确定批次省略、走不带张数的降级句 |
 | `revert_available` | bool | 是 | 现在是否可以显示撤回条（有效期内且至少一张可恢复；供应商处于 `running` / `idle` 时一律 false） |
 
 `lending.detail` 里的 `pool` 用同一组字段；没有池时 `pool` 仍为 `null`，不因新字段改变。`running` / `idle` 时托管循环可能正在写，撤回会被 409 `lending_managed_active` 拒绝，所以撤回条不出现；`paused`、`failed`、`not_managed` 才出现。

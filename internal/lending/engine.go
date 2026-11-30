@@ -216,11 +216,13 @@ func (e *Engine) Apply(ctx context.Context, session Session, request ApplyReques
 	result := e.writeCards(ctx, session, batch, eligible, cards, &counts, ActionWrite)
 	result.Warnings = append(result.Warnings, settledWarnings...)
 	result.RevertOfBatchID = ""
-	// Only a batch that changed a card has something to undo. counts.Applied also
+	// A batch that changed a card has something to undo. counts.Applied also
 	// counts already_applied for the response, but those cards were not written by
 	// this batch, so offering a revert for them would show a bar that restores
-	// nothing.
-	if appliedCards(result.Cards) > 0 {
+	// nothing. An unknown card may have been written too (its snapshot stays
+	// uncertain), so a batch with no applied card still offers the bar; the
+	// preview compares the live value and leaves an unwritten card alone.
+	if appliedCards(result.Cards) > 0 || hasUncertainCard(result.Cards) {
 		result.Revert = &RevertInfo{Available: true, BatchID: batchID, ExpiresAtMS: batch.RevertExpiresAtMS}
 	}
 	return result, nil
@@ -587,9 +589,11 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 				failureReason = ReasonRefused
 				continue
 			}
-			// A timeout, a 5xx or a connection lost mid-request may have left CPA
-			// with the new value. Mark the snapshot uncertain before anything
-			// else, then let one readback decide what is true now.
+			// A timeout, a 5xx, a connection lost mid-request or a cancelled
+			// request may have left CPA with the new value, and a late write can
+			// still land after this readback. Only the target value proves the
+			// write took effect; anything else - the old value, a third value or
+			// no answer - stays unknown rather than claiming CPA refused it.
 			recordSnapshot(plan, SnapshotUncertain)
 			live, known := e.readLivePriority(ctx, session, plan)
 			switch {
@@ -599,17 +603,6 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 				cards[plan.index].Status = CardApplied
 				cards[plan.index].NewPriority = intPointer(plan.target)
 				counts.Applied++
-				continue
-			case known && live == priorityOrZero(plan.oldPriority):
-				// The readback proves CPA still holds the old number.
-				recordSnapshot(plan, SnapshotPending)
-				e.completeAdjustment(ctx, adjustmentID, "failure", ErrorCPARejected, session, &result)
-				cards[plan.index].Status = CardRefused
-				cards[plan.index].ErrorCode = ErrorCPARejected
-				cards[plan.index].Message = "CPA 没有接受这次修改"
-				counts.Failed++
-				stopped = true
-				failureReason = ReasonRefused
 				continue
 			default:
 				if known {
@@ -901,6 +894,17 @@ func definitePatchRefusal(err error) bool {
 // appliedCards counts the cards this batch itself wrote. counts.Applied also
 // includes already_applied so the response can show them as effective, but those
 // cards were not written here and must not advertise a revert.
+// hasUncertainCard reports whether any card may hold the new value without proof.
+// Such a batch keeps the revert entry point even when applied_count is 0.
+func hasUncertainCard(cards []ApplyCardResult) bool {
+	for _, card := range cards {
+		if card.Status == CardUnknown {
+			return true
+		}
+	}
+	return false
+}
+
 func appliedCards(cards []ApplyCardResult) int {
 	applied := 0
 	for _, card := range cards {
@@ -1086,12 +1090,18 @@ func (e *Engine) Revert(ctx context.Context, session Session, batchID string) (A
 		case !ok:
 			card.Status = CardSkippedChanged
 			card.ErrorCode = ErrorIdentityChanged
+			// The revert row's "old" is the number the card holds now. A missing
+			// card has none to show, so the field carries 0 instead of null and
+			// the row never renders as an em dash.
+			card.OldPriority = intPointer(0)
 			card.Message = "这张卡已经换了，不动它"
 		case live.Priority == priorityOrZero(snapshot.OldPriority):
 			card.Status = CardSkippedChanged
+			card.OldPriority = intPointer(live.Priority)
 			card.Message = "现在已经是写之前的数字，不动它"
 		case live.Priority != snapshot.NewPriority:
 			card.Status = CardSkippedChanged
+			card.OldPriority = intPointer(live.Priority)
 			card.Message = fmt.Sprintf("写入之后被改成了 %d，不动它", live.Priority)
 		default:
 			card.Status = ""

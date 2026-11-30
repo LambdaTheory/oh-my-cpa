@@ -532,8 +532,12 @@ func (h *Handler) applyPoolRevert(ctx context.Context, pool *lendingPoolDTO, now
 	restorable := 0
 	for _, snapshot := range snapshots {
 		// Only a card the engine wrote, or may have written, is a revert candidate;
-		// the rest never had a value to restore.
-		if snapshot.WriteState != lending.SnapshotWritten && snapshot.WriteState != lending.SnapshotUncertain {
+		// the rest never had a value to restore. A needs_review batch keeps its
+		// pending rows: that state is exactly the case where the snapshot write
+		// failed after the card may already hold the new value, so the live value
+		// below is what decides.
+		possiblyWritten := snapshot.WriteState == lending.SnapshotWritten || snapshot.WriteState == lending.SnapshotUncertain
+		if !possiblyWritten && !(snapshot.WriteState == lending.SnapshotPending && batch.Result == lending.BatchNeedsReview) {
 			continue
 		}
 		priority, ok := current[snapshot.AuthIndex]
@@ -548,8 +552,14 @@ func (h *Handler) applyPoolRevert(ctx context.Context, pool *lendingPoolDTO, now
 	pool.RevertBatchID = batch.ID
 	expiresAtMS := batch.RevertExpiresAtMS
 	pool.RevertExpiresAtMS = &expiresAtMS
-	cardCount := batch.AppliedCount
-	pool.RevertCardCount = &cardCount
+	// A needs_review batch can hold a written card with applied_count still 0
+	// (the write could not read the value back). Sending 0 would make the bar
+	// say it restored nothing, so the field is omitted and the frontend falls
+	// back to its count-less label.
+	if batch.AppliedCount > 0 {
+		cardCount := batch.AppliedCount
+		pool.RevertCardCount = &cardCount
+	}
 	pool.RevertSource = batch.Source
 	pool.RevertAvailable = true
 }

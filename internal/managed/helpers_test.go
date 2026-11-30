@@ -148,13 +148,21 @@ func successfulWrite(request WriteRequest, index int) WriteResult {
 type fakeNotifier struct {
 	mu     sync.Mutex
 	events []lending.NotifyEvent
+	// errs delivers one error per queued entry before the next event is stored,
+	// so a test can show that a failing notification does not stop the loop.
+	errs []error
 }
 
 func (n *fakeNotifier) Notify(_ context.Context, event lending.NotifyEvent) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.events = append(n.events, event)
-	return nil
+	if len(n.errs) == 0 {
+		return nil
+	}
+	err := n.errs[0]
+	n.errs = n.errs[1:]
+	return err
 }
 
 func (n *fakeNotifier) snapshot() []lending.NotifyEvent {
@@ -183,6 +191,9 @@ type testEnv struct {
 	options   *Options
 	auditMu   sync.Mutex
 	audits    []auditEvent
+	// loops fires whenever the loop reads advice, so a test can wait for a pass
+	// to happen instead of sleeping for one.
+	loops chan struct{}
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -195,6 +206,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		clock:    &testClock{now: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)},
 		enabled:  func(webEnabled bool) bool { return webEnabled },
 		source:   func(bool) string { return "web" },
+		loops:    make(chan struct{}, 32),
 	}
 	env.store.settings.WebEnabled = true
 	env.service = env.build()
@@ -231,11 +243,17 @@ func (e *testEnv) build() *Service {
 		options = *e.options
 	}
 	return New(Deps{
-		Store:         e.store,
-		Writer:        e.writer,
-		Notifier:      e.notifier,
-		Audit:         e.recordAudit,
-		Advice:        func(context.Context) (quota.LendingResult, error) { return e.advice, e.adviceErr },
+		Store:    e.store,
+		Writer:   e.writer,
+		Notifier: e.notifier,
+		Audit:    e.recordAudit,
+		Advice: func(context.Context) (quota.LendingResult, error) {
+			select {
+			case e.loops <- struct{}{}:
+			default:
+			}
+			return e.advice, e.adviceErr
+		},
 		Now:           e.clock.Now,
 		Location:      func() *time.Location { return time.UTC },
 		Enabled:       func(webEnabled bool) bool { return e.enabled(webEnabled) },

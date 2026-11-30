@@ -20,10 +20,13 @@ type fakeSender struct {
 	cards     []map[string]any
 	failSends int
 	signal    chan struct{}
+	// attempts fires for every send attempt, failed or not, so a test can wait on
+	// the durable record of a failure instead of sleeping for it.
+	attempts chan struct{}
 }
 
 func newFakeSender() *fakeSender {
-	return &fakeSender{signal: make(chan struct{}, 32)}
+	return &fakeSender{signal: make(chan struct{}, 32), attempts: make(chan struct{}, 32)}
 }
 
 func (f *fakeSender) SendCard(_ context.Context, chatID string, card map[string]any) error {
@@ -31,11 +34,19 @@ func (f *fakeSender) SendCard(_ context.Context, chatID string, card map[string]
 	defer f.mu.Unlock()
 	if f.failSends > 0 {
 		f.failSends--
+		select {
+		case f.attempts <- struct{}{}:
+		default:
+		}
 		return errors.New("simulated send failure")
 	}
 	f.sends++
 	f.chatIDs = append(f.chatIDs, chatID)
 	f.cards = append(f.cards, card)
+	select {
+	case f.attempts <- struct{}{}:
+	default:
+	}
 	f.notify()
 	return nil
 }

@@ -1040,6 +1040,41 @@ func TestLendingClaudeWeeklyWindowsFormABoard(t *testing.T) {
 	}
 }
 
+// C1 (read order): the suggestion window is the lowest-remaining of the three
+// standard weekly windows, not always seven_day. Here one card's bottleneck is
+// seven_day_cowork and the other's is seven_day; both still share the empty Claude
+// kind, so they form one board and each card's WindowID follows its own minimum.
+func TestLendingClaudePicksTheLowestStandardWeeklyWindow(t *testing.T) {
+	reset := time.UnixMilli(lendingTestNow + 4*lendingTestDayMS).UTC().Format(time.RFC3339)
+	makeWindows := func(sevenDay, cowork float64) []QuotaWindow {
+		raw := []byte(fmt.Sprintf(`{
+			"five_hour": {"utilization": 10, "resets_at": %q},
+			"seven_day": {"utilization": %g, "resets_at": %q},
+			"seven_day_cowork": {"utilization": %g, "resets_at": %q}
+		}`, reset, sevenDay, reset, cowork, reset))
+		windows, _, err := ParseClaudeUsage(raw, lendingTestNow)
+		if err != nil {
+			t.Fatalf("ParseClaudeUsage: %v", err)
+		}
+		return windows
+	}
+	// claude-a: seven_day is the tighter window (80% used). claude-b: cowork is.
+	result := ProjectLendingAdvice([]LendingCardInput{
+		claudeLendingCard("claude-a", makeWindows(80, 30)),
+		claudeLendingCard("claude-b", makeWindows(30, 80)),
+	}, lendingTestNow)
+	if len(result.Pools) != 1 || result.Pools[0].State != LendingStateAdvised {
+		t.Fatalf("pools = %+v, want one advised Claude pool", result.Pools)
+	}
+	pool := result.Pools[0]
+	if got := lendingPoolCard(t, &pool, "claude-a").WindowID; got != "seven_day" {
+		t.Fatalf("claude-a compared window %q, want seven_day", got)
+	}
+	if got := lendingPoolCard(t, &pool, "claude-b").WindowID; got != "seven_day_cowork" {
+		t.Fatalf("claude-b compared window %q, want seven_day_cowork", got)
+	}
+}
+
 // C1: the five-hour window recovers too quickly to rank, so two Claude cards
 // that only carry it have no board.
 func TestLendingClaudeFiveHourWindowStaysOffTheBoard(t *testing.T) {
