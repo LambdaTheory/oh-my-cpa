@@ -162,8 +162,19 @@ export function managedReasonText(
         return t('quota.lending.managed.reason.write_failed_card', { name: values.card_name });
       }
     }
-    // A value this console does not know keeps the generic sentence. It is never forced into a
-    // class by guess, and the backend's own sentence is not shown (F-4).
+    // Without the card name each class still speaks its own sentence, only without the name: the
+    // uncertainty sentence keeps "retried once" and still never says the card was not written.
+    if (code === UNKNOWN_WRITE_ERROR_CODE) {
+      return t('quota.lending.managed.reason.write_failed_uncertain_anonymous');
+    }
+    if (code === REFUSED_WRITE_ERROR_CODE) {
+      return t('quota.lending.managed.reason.write_failed_refused_anonymous');
+    }
+    if (code === READBACK_MISMATCH_ERROR_CODE) {
+      return t('quota.lending.managed.reason.write_failed_card_anonymous');
+    }
+    // A value this console does not know keeps a sentence that names no class at all. It is never
+    // forced into one by guess, and the backend's own sentence is not shown (F-4, F-14).
     return t('quota.lending.managed.reason.write_failed');
   }
   const key = reasonCode ? MANAGED_REASON_KEYS[reasonCode] : undefined;

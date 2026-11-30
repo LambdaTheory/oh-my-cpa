@@ -259,9 +259,38 @@ describe('the managed status bar', () => {
       reason_values: { card_name: 'codex-a.json', error_code: 'cpa_rejected' },
     })] });
     const { container } = renderBar(pool({ managed_state: 'failed' }));
-    expect(await screen.findByText('有卡没写进去，读回来还是旧数字')).toBeTruthy();
+    // F-14: the sentence for a value outside the closed set names no class at all.
+    expect(await screen.findByText('托管出错，请到卡详情核对')).toBeTruthy();
+    expect(container.textContent).not.toContain('没写进去');
     expect(container.textContent).not.toContain('the engine rejected the write before CPA saw it');
     expect(container.textContent).not.toContain('结果不确定');
+  });
+
+  it('speaks each failure class without a card name, and the uncertain one never says "not written"', async () => {
+    const cases: Array<[string, string, string]> = [
+      ['unknown', '没读到一张卡的现在数字，请到卡详情核对；已自动再试 1 次', '没写进去'],
+      ['refused', '有卡没写进去，CPA 没有接受', '读回来还是旧数字'],
+      ['readback_mismatch', '有卡没写进去，读回来还是旧数字', 'CPA 没有接受'],
+    ];
+    for (const [code, copy, forbidden] of cases) {
+      managedMock.mockResolvedValue({ providers: [status({
+        state: 'failed',
+        reason_code: 'write_failed',
+        reason_values: { error_code: code },
+      })] });
+      const { container, unmount } = renderBar(pool({ managed_state: 'failed' }));
+      expect(await screen.findByText(copy)).toBeTruthy();
+      expect(container.textContent).not.toContain(forbidden);
+      expect(container.textContent).not.toContain('{');
+      unmount();
+    }
+    // Only the uncertain sentence carries the retry note.
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'failed', reason_code: 'write_failed', reason_values: { error_code: 'refused' },
+    })] });
+    const refused = renderBar(pool({ managed_state: 'failed' }));
+    expect(await screen.findByText('有卡没写进去，CPA 没有接受')).toBeTruthy();
+    expect(refused.container.textContent).not.toContain('已自动再试');
   });
 
   it('states the internal_error sentence and never the backend English', async () => {
