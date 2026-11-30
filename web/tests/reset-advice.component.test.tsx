@@ -1,5 +1,5 @@
 
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, fireEvent } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { I18nProvider } from '../src/i18n';
@@ -160,7 +160,11 @@ describe('reset-entitlement advice beside lending advice', () => {
     expect(reset.textContent).toContain('Use before expiry');
     expect(reset.textContent).not.toContain('Advice only, routing unchanged');
     expect(lending.textContent).not.toContain('Use before expiry');
-    expect(lending.textContent).toContain('Advice only, routing unchanged');
+    // The lending panel never carried the reset verdict, and it now drops the read-only
+    // sentence too; what separates the two sections is the distinction note (PRD 4.3 item 8).
+    expect(lending.textContent).not.toContain('Advice only, routing unchanged');
+    fireEvent.click(lending.querySelector('[data-lending-disclosure-toggle="evidence"]') as HTMLElement);
+    expect(lending.textContent).toContain('reset-entitlement advice covers expiry');
     // The reset-entitlement block keeps the position it had before lending advice existed.
     expect(reset.compareDocumentPosition(lending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

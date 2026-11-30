@@ -188,6 +188,10 @@ func demoExportCases() []demoExportCase {
 		// switch. The loop that would write CPA never runs in a demo.
 		{Name: "account-automation", Path: "/api/v1/account-automation"},
 		{Name: "account-automation-settings", Path: "/api/v1/account-automation/settings"},
+		// Managed lending's demo state is empty: no provider is hosted, the web
+		// switch is off, and every write route is refused by the demo policy.
+		{Name: "lending-managed", Path: "/api/v1/management/quota/lending/managed"},
+		{Name: "lending-settings", Path: "/api/v1/management/quota/lending/settings"},
 		// Ollama account monitoring reads the demo's own stored accounts and safe
 		// snapshots; the scraper is never started in a demo. The demonstration seeds no
 		// Ollama account, so the detail route is a recorded gap below.

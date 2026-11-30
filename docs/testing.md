@@ -301,30 +301,43 @@ only it can measure: the panel's geometry against the grid, the grid's own scrol
 refetch lifecycle.
 
 `web/tests/lending-advice.component.test.tsx` owns the advice page body and the drawer
-block. On the page it pins one row per ranked credential with the current number, the
-suggested number and the change/no-change verdict; the unreadable current number shown as
-an em dash with no verdict; the card the console cannot edit; the held-card fold; the
-no-advice fold; the same-model outside fold; long names with the full spelling inside the
-basis; the basis that stays folded until opened; the absent state; and the invariant that
-no state offers an apply, write, route-switch or entitlement control. The full read-only
-sentence lives inside the page's basis rather than on the main screen; the drawer keeps
+block. On the page it pins one row per ranked credential with the reading, the current
+number, the suggested number and the set-it path only where a number must change; the
+deleted supplementary copy and status labels absent from page and drawer in both languages;
+the copy the PRD keeps, including the reading time and the basis table; the unreadable
+current number shown as an em dash with no control; the card the console cannot edit; the
+held-card fold; the no-advice fold; the same-model outside fold; long names with the full
+spelling inside the basis; the basis that stays folded until opened; the absent state; and
+that the apply control and revert bar appear only when the backend allows writing. The write
+boundary lives inside the page's basis rather than on the main screen; the drawer keeps
 only the header tag and does not repeat it (AC-28). In the drawer it answers one card with
-its number, verdict, reason or outside sentence, and keeps the reset-advice difference note.
+its number, reason or outside sentence, and keeps the reset-advice difference note.
 `web/tests/quota-lending-mount.component.test.tsx` owns the mount module and every link that reads
 it: the route constant, the highlighted nav key, the route mounting, the history guard, the OAuth
-header entry's three states and its absence when `lending` is missing or `null`, the entry count as
+header entry's two labels and its absence when `lending` is missing or `null`, the entry count as
 the sum of every pool's `needs_change_count`, and the credential detail href with its hidden state.
 `scripts/test-oauth-workspace.ts` owns the `open` query intent behind "去设置": the bounded parse,
 the one-shot consumption and the credential it selects.
 `web/tests/auth-file-drawer-section.component.test.tsx` owns the drawer's `sectionRequest` token:
 an open drawer moves to the configuration section when the request changes.
 `web/tests/quota-lending-page.component.test.tsx` owns the page shell: the back control appears
-only with an entry behind it, the read-only tag in the header title row, the basis subtitle,
-and the empty state for `lending: null`.
+only with an entry behind it, the pool rows and the apply control drawn from the overview, and the
+empty state for `lending: null`.
 `scripts/test-quota-lending.ts` owns the pure derivation behind the page: priority text,
-the pool headline and sentence, hold counts, labels and notes, rank and outside labels, the
-entry count and three states, `lendingBasisMS` naming the oldest reading, `groupLendingUnpooled`
-counting each reason once per credential, and `lendingDetailFor` selecting the pool a card shows.
+the pool sentence, hold counts, labels and notes, rank and outside labels, the entry count and
+two states, `groupLendingUnpooled` counting each reason once per credential, and
+`lendingDetailFor` selecting the pool a card shows.
+`scripts/test-lending-apply.ts` owns the write path's pure layer: when the apply control
+appears across the switch and managed states, the folded "not written" list, the request built
+from the sheet's rows, the five result shapes, retrying only the attempted failures, the
+card-driven result classification (a skip-only batch still reads as written), the retry's
+remaining count, the read-back merge (including an already-applied retry) and the revert merge,
+and each refusal's answer.
+`web/tests/lending-apply.component.test.tsx` owns the rendered write surfaces: the
+confirmation sheet, the writing state that cannot be closed, the five result screens, the
+needs-review warning, the skip-only written title, the one-card retry message, the revert-source
+label, the revert preview and confirmation, each refusal shown without a blank page, and both
+controls absent when the payload carries no `write_enabled`.
 `scripts/test-oauth-sort.ts` and `scripts/test-auth-file-logic.ts` own the "soonest natural reset"
 sort: short windows excluded, nulls last, equal instants ordered by lower remaining then name.
 The credential-quota suite adds the exact/derived/text-only reset label, the fast-reset high/low
@@ -545,6 +558,19 @@ prediction source's recovery/provenance projection, SQLite cycle round trips and
 service restart deduplication, conflicting threshold writes, and persisted retry
 outcomes. The existing settings component test covers retry feedback and omission
 of the fixed threshold from save payloads.
+Managed-lending notification claims live in
+`internal/feishu/lending_notify_test.go`: one card per adjustment with every card
+move and the next earliest, one alert per pause episode and a new one after resume,
+the failure card's definite and uncertain outcome copies plus its retry and console
+lines, the restart and daily-limit pause copy, quiet-hour hold and per-provider
+time-ordered merge, the 22:59/23:00/07:59/08:00 boundaries, the console's effective
+time zone deciding that window, both notification levels and a level change taking
+effect on the next event, one copy per pause and failure code, a drop while Feishu
+is not ready (never replayed), and a failed send staying pending for the ordinary
+retry. The managed-only rule belongs to the emitter and the event shape has no flag
+for it, so no receiver test claims it. The SQLite round trip of the stored lending
+payload is owned by `internal/api/feishu_lending_store_test.go`. These suites inject
+a fake clock and sender and never reach Feishu.
 
 
 Discovery is automatic wherever it can be, so a test cannot be written and then never
@@ -1265,6 +1291,144 @@ handwritten wire allowlist, and `reset_advice` parity with a direct service read
 `internal/api/demo_export_test.go` keeps the lending instants on the export reference; the
 generated dataset must contain a pool with two cards (`pnpm check:demo`). The display
 layer's claims remain with the frontend package in P2.
+
+### Lending write verification coverage
+
+`scripts/lending-managed.test.mjs` owns the fake CPA's write-side controls: the
+scenes, the injected failures and the clock. `scripts/acceptance/lending-managed/`
+holds the HTTP clients and the write-log assertions an integration suite reuses.
+`scripts/fake-cpa.mjs` carries the controls themselves and
+`scripts/acceptance/lending-fixtures.mjs` the scenes. An untouched fixture behaves
+as it did before: the clock is wall time, every write applies and survives a
+simulated restart, and no rule is installed.
+
+The same controls exist in-process (`createFakeCpaServer(...).fixture`) and over
+HTTP, through `createLendingControlServer` in
+`scripts/acceptance/lending-managed/control.mjs`. The experience environment
+(`scripts/acceptance/lending-experience-env.mjs`) mounts the HTTP form on its
+control port, so a suite that drives the built console and a Node test use one
+client.
+
+| Control | In-process | Control port |
+| --- | --- | --- |
+| Read or move the clock | `fixture.now()`, `advanceClock(ms)`, `setClock(ms)`, `resetClock()` | `GET /clock`, `POST /clock {advanceMs}` or `{nowMS}`, `POST /clock/reset` |
+| Inject a write answer | `addWriteRule(rule)`, `setWriteRules(rules)`, `clearWriteRules()`, `writeRules()` | `POST /write-rules {rule}`, `PUT /write-rules {rules}`, `DELETE /write-rules`, `GET /write-rules` |
+| Choose which writes a rule covers | `writeCount()`, `resetWriteCounters()` | `POST /write-counters/reset`; `GET /requests` reports the count |
+| Simulate a gateway restart | `restart()` | `POST /restart` |
+| Refuse connections, then accept again | `setListening(up)` | `POST /listen {up}` |
+| Edit a number as if elsewhere | `setPriority(name, value)`, `controlWrites()` | `POST /priority {name, priority}`, `GET /control-writes` |
+| Refill one card now | `refill(name)` | `POST /refill {name}` |
+| Withdraw one card's persistence | `setWritePersistence(name, durable)` | `POST /write-persistence {name, durable}` |
+| Read what reached the gateway | `requests` (method, path, query, body) | `GET /requests` |
+
+A write rule is matched in list order; the first match with attempts left answers
+the request. Matches are `name`, `provider` (the credential's type or provider),
+`fields` (the body must carry all of them), `runtimeOnly`, and `nth` (the 1-based
+write since the server started or the counters were reset). Answers are
+`respond {status, error, body}`, `delayMs` (answer late, still apply), `hang`
+(never answer; a restart or shutdown abandons it), `skipApply` (answer 200,
+change nothing), `volatile` (apply, but forget on restart), and `drop {apply}`
+(read the whole request, then destroy the connection before any answer; `apply:
+true` changes the card first, `apply: false` leaves it alone). `times` defaults
+to one attempt; `times: 0` keeps the rule answering until it is cleared.
+
+A read rule spoils the credential-list read instead of a write. It is added,
+replaced and cleared through the same `GET/PUT/POST/DELETE /read-rules` routes
+and `readRules()`/`setReadRules()`/`addReadRule()`/`clearReadRules()` in-process.
+`after: 'write'` starts counting from the most recent write, `nth` is the 1-based
+read it starts at, and `times` covers that many consecutive reads (default one).
+`respond {status, error}` fails the read; `omit` leaves the named files out of
+the list and keeps everything else.
+
+Recipes:
+
+- **Partial failure.** Install `{nth: 2, respond: {status: 500}}` before a batch:
+  the first write lands, the second leaves its card unchanged, and the third
+  still lands. `{name, respond: {status: 422}}` does the same for one seat, and
+  the `provider` filter fails a whole closed group.
+- **Write busy.** OMC's credential-field write already takes a process-wide,
+  capacity-one gate before it calls the gateway and waits up to five seconds for
+  it (`patchManagementAuthFileFields` in
+  `internal/api/management_auth_file_fields.go`). Install a `delayMs` above five
+  seconds (or `hang`) for the first card, send its write, then send a second
+  write while the first is still inside its delayed gateway call: the first holds
+  the only permit, and OMC refuses the second with `503 management write busy`
+  after the gate's own five-second bound. `GET /requests` proves the gateway saw
+  only the first call. The suite awaits the second request's response — the 503
+  is the observable condition — and the `delayMs`/`hang` timer lives in the fake
+  CPA, so no fixed wait is added.
+- **Disk failures.** `skipApply` answers 200 while the value stays old (the
+  readback disagrees); `volatile` answers 200 and reads back new until
+  `POST /restart` restores the seeded number (the readback agrees, the restart
+  does not). Both are 200 from the gateway, so only a restart or a re-read
+  distinguishes them.
+- **Edited elsewhere.** `POST /priority` changes a card outside the write rules
+  and `GET /requests`, and `GET /control-writes` records it, so an assertion can
+  tell the console's write from someone else's.
+- **Refilled/refill.** `POST /clock {advanceMs}` past a reset instant makes the
+  next reading report a cleared usage and a reset one period out; `POST /refill`
+  does it for one card at the current clock. A reading whose reset instant is at
+  or before the clock is stale by the advice's own rule, so a suite that advances
+  the clock must take a new reading.
+- **Refused writes.** A `runtime_only` card answers `409` with CPA's plugin
+  virtual-auth message. Real CPA refuses plugin virtual credentials and accepts
+  writes to runtime-only cards (they only change memory); the fixture refuses
+  both so a caller that writes a card the console disables cannot pass here.
+- **Connection dropped mid-write.** `{nth: 1, drop: {apply: true}}` reads the
+  request, applies it, then destroys the socket; `{apply: false}` drops it
+  without changing the card. The caller sees a broken write whose outcome it
+  cannot know, which is "result uncertain", and a later credential read says
+  whether the gateway applied it. `GET /requests` still shows the call arrived.
+- **Write succeeded, readback cannot see it.** `{after: 'write', nth: 1,
+  respond: {status: 500}}` fails the first credential-list read after a write;
+  `{after: 'write', nth: 1, times: 2, omit: ['codex-demo-d.json']}` leaves that
+  card out of the next two reads. Both make the console's post-write read
+  inconclusive without touching the write itself.
+- **Gateway unreachable.** `POST /listen {up: false}` closes the listener and
+  drops open connections; the next call to the fake CPA is refused by the OS
+  (`ECONNREFUSED`), the way a stopped process answers. `{up: true}` listens again
+  on the same port. The control port is a separate server, so the environment
+  stays drivable while the gateway is down. Take the listener away *after* the
+  page has loaded, or the page cannot render at all.
+- **Restart only the application.** `POST /app/restart` in the experience
+  environment stops the application process alone and relaunches it with the
+  same environment variables, port and data directory; the fake CPA, its clock
+  and its seeded cards are untouched, and the state file's `appPid` moves to the
+  new process. The environment signs in again after the relaunch for its own API
+  calls, and a browser suite signs in again too: the page session issued before
+  the stop may be gone. This is the supported form of the manual step in the
+  acceptance cases (stop the app, keep everything else); killing the process by
+  hand is only needed when the case asks for a kill, not a restart.
+- **Secrets stay in the card file.** `createCpaLendingFixture(name, {secret:
+  true})` (or `createFakeCpaServer({lendingFixture, lendingSecret: true})`) gives
+  every card `access_token`, `refresh_token` and `api_key` set to
+  `FAKE-SECRET-<scene>-<card>-access|refresh|apikey` (for `managedBatch`, seat a:
+  `FAKE-SECRET-batch-a-access`). The credential list is metadata-only, so only
+  `GET /credentials/download?name=…` returns them. Search every console response
+  — events, export, notifications, the quota payload — for those three strings.
+- **Public URL passthrough.** The experience environment passes
+  `OMCPA_PUBLIC_URL` to the application when it is set in its own environment
+  (`$env:OMCPA_PUBLIC_URL = 'http://127.0.0.1:<app-port>/omc'`), and passes an
+  empty value when it is not. The other `OMCPA_*` variables already travel the
+  same way.
+
+Scenes for the managed-write suites, all with invented names:
+
+| Scene | What it is for |
+| --- | --- |
+| `managedBatch` | One pool, four Codex seats, three needing a change: a batch and its partial failure |
+| `managedProviders` | Codex, Claude and Command Code pools together: per-provider management |
+| `managedNoLongWindow` | An antigravity pool whose seats lack the long window: a disabled managed button |
+| `managedRuntimeOnly` | A pool with one `runtime_only` seat: the "cannot change" row |
+| `managedFlip` | Two seats whose order flips after one refills: a managed adjustment |
+| `managedRefillSoon` | Seat a refills in 150 seconds while b waits three days: the advice flips on wall time, and "just refilled, reading not refreshed" is reachable without moving the clock |
+| `managedMixedWindow` | Codex Pro (88% / 40%) beside Codex Plus seats that only have the five-hour window: one provider with and without advice |
+| `managedOllama` | Two ollama plugin credentials with no long window and no seeded reading: entries that must not form a pool |
+
+The assert helpers in `scripts/acceptance/lending-managed/assertions.mjs` read
+the write log: how many credential writes happened, their exact order and
+bodies, that every body carried only `name` and `priority`, that nothing was
+written, and what a card reads back through the gateway's credential list.
 ### Request selection and export coverage
 
 What an export may contain is a logic claim: `scripts/test-request-export.ts` builds the image's

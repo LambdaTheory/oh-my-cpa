@@ -17,8 +17,8 @@
   the numbers hold until `valid_until_ms`, the earliest reset in the ranking.
   `deriveLendingView(pool, nowMS)` and the per-clock role/state arithmetic were
   deleted rather than kept behind a flag.
-- `lendingBasisMS` names the oldest pool reading. The page subtitle, the entry and
-  the drawer agree because they read the same overview.
+- The page has no basis subtitle: the reading time lives in "看依据" (AC-22). The
+  entry and the drawer agree because they read the same overview.
 
 ## Degraded payloads
 
@@ -31,14 +31,15 @@
 
 ## Page layout
 
-- `QuotaLendingPage` keeps the shell: title, basis subtitle, and a back control
-  only when the browser history has an entry behind it.
+- `QuotaLendingPage` keeps the shell: title, and a back control only when the
+  browser history has an entry behind it.
 - `LendingAdviceView mode="page"` draws one section per pool: pool label, window
-  tag, reference tag, verdict; one sentence; one `CardRow` per ranked credential;
-  the folded basis; the hold fold; the outside fold; then the unpooled section.
+  tag, reference tag, the pool actions slot; one sentence only when a card needs a
+  change; one `CardRow` per ranked credential; the folded basis; the hold fold; the
+  outside fold; then the unpooled section.
 - `CardRow` shows the name and remaining bar, the reset time with countdown,
-  `now -> suggested` with the suggested number in the large type, the verdict tag,
-  and "去设置" only for `needs_change === true && can_edit_priority`.
+  `now -> suggested` with the suggested number in the large type, and "去设置"
+  only for `needs_change === true && can_edit_priority`.
 - A `hold` card never carries a suggested number. Holds are counted by primary
   reason and listed inside the "不动 N 张" fold.
 - A held row's one sentence follows its primary reason (PRD 5.6). A stale reading
@@ -52,8 +53,8 @@
   an em dash, the card name) or is not rendered without its data, so none leaks.
 - A `no_advice` pool collapses to one line with its reason counts; a second fold
   lists the held card names.
-- `needs_change_count === 0` says "不用改"; `is_balanced` says "差不多" and the
-  reason sits in the basis.
+- A pool with nothing to change shows neither a verdict tag nor a sentence; a close
+  ranking says so only in the basis ("回满时间差不到 1 天").
 - The basis table gives every card in one tier the same position and marks it
   tied ("第 1，并列"); a card without a tier has no ranking to show.
 - `outside_cards` renders as a fold under the pool, with each card's current
@@ -70,20 +71,17 @@
   content are unchanged.
 - The header entry is the only lending surface left in the OAuth workspace (AC-14b).
 
-## Read-only boundary
+## Write boundary
 
-- The page header keeps the fixed "只提示，不改路由" tag beside the title in every
-  state (PRD 5.3: title and tag on one line, the basis on the next). The tag is a
-  sibling of the title rather than a child, so the phone rule that hides the page
-  title does not hide it.
-- The full sentence (`quota.lending.read_only_note`) lives inside the pool's
-  "看依据" disclosure on the page, as AC-22 lists it. It is not repeated at the
-  page bottom when a basis exists. The empty and absent states keep it at the
-  bottom because they have no basis to open. The drawer's detail block omits it
-  (AC-28) and keeps the distinction from reset advice; the drawer head already
-  carries the tag.
-- No apply, save, switch or entitlement-spend control exists. The only controls
-  are disclosure toggles and the "去设置" link.
+- The page header is the title alone, plus the route's back control; the old tag
+  and the basis subtitle are gone (PRD 4.3 items 1, 2 and 8).
+- The basis ends with the current boundary sentence (`quota.lending.boundary_note`):
+  the page changes only a credential's priority, and only after "按推荐配置" or
+  joining managed hosting. The drawer omits it and keeps the distinction from reset
+  advice.
+- The only controls are disclosure toggles, "去设置", and — on a write-enabled
+  payload — "按推荐配置" with its confirmation, result and undo surfaces. Routing,
+  entitlement spending, weights and scheduling remain out of reach.
 
 ## 去设置 (AC-26)
 
@@ -145,9 +143,9 @@ task progress file and the delivery report.
 
 ## Open points
 
-- The full read-only sentence is inside the basis for a page with a ranking, and
-  at the bottom for the empty/absent states. If acceptance wants it visible
-  without opening the basis, that is a one-line move.
+- The boundary sentence is inside the basis for a page with a ranking, and at the
+  bottom for the empty states. If acceptance wants it visible without opening the
+  basis, that is a one-line move.
 - The `quota-lending` probe installs Playwright's controlled clock only around the
   countdown assertion so the minute-granularity copy is deterministic. Product
   code does not depend on the test clock.

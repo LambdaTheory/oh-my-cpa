@@ -30,6 +30,7 @@ export const INPUTS = [
   'internal/quota/lending.go',
   'internal/api/management_quota.go',
   'internal/api/quota_lending.go',
+  'internal/api/management_quota_lending_managed.go',
   'internal/api/reset_announcements.go',
   'internal/api/model_groups.go',
   'internal/repository/model_groups.go',

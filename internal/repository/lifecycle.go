@@ -36,6 +36,10 @@ const (
 	// LifecycleQuotaObservations rolls passive quota observations at their own
 	// fixed horizon, which is longer than request-record retention.
 	LifecycleQuotaObservations = "quota_observations"
+	// LifecycleLendingSnapshots rolls lending batches and their snapshots after
+	// the snapshot retention. A batch is deleted only when both its creation and
+	// its revert expiry are past that horizon, so a revertible batch survives.
+	LifecycleLendingSnapshots = "lending_snapshots"
 )
 
 // LifecycleRule deletes one kind of row from a rolling table.
@@ -89,6 +93,11 @@ var TABLE_LIFECYCLES = map[string]TableLifecycle{
 			{Policy: LifecycleUsageDetail, Expired: `status = '` + InboxDiscarded + `' AND popped_at < ?`},
 		}},
 
+	"quota_lending_managed_providers": {Kind: LifecyclePermanent, Reason: "the operator's hosting decision and the state each provider stopped in; removed only by exit"},
+	"quota_lending_managed_pools":     {Kind: LifecycleReplaced, Reason: "one row per pool, rewritten by the last automatic adjustment"},
+	"quota_lending_managed_proposals": {Kind: LifecycleOwnerBounded, Reason: "one pending confirmation per pool, deleted when it is written, paused or exited"},
+	"quota_lending_daily_counts":      {Kind: LifecyclePermanent, Reason: "one row per card per calendar day, the evidence behind the per-card cap"},
+	"quota_lending_settings":          {Kind: LifecycleReplaced, Reason: "the single settings row, rewritten in place"},
 	"quota_observations": {Kind: LifecycleRolling, Reason: "passive quota windows, read as history beside request records",
 		Rules: []LifecycleRule{{Policy: LifecycleQuotaObservations, Expired: `observed_at_ms < ?`}}},
 	"usage_facts_15m":         {Kind: LifecyclePermanent, Reason: "the dashboard's history; about one row per active dimension tuple per quarter hour"},
@@ -149,6 +158,12 @@ var TABLE_LIFECYCLES = map[string]TableLifecycle{
 	"feishu_pending_items":          {Kind: LifecycleOwnerBounded, Reason: "one row per ongoing or recently resolved problem, reconciled in place by the module"},
 	"feishu_notifications":          {Kind: LifecycleOwnerBounded, Reason: "the delivery outbox, trimmed by the module's own prune after it is sent or expires"},
 	"usage_aggregation_checkpoints": {Kind: LifecycleReplaced, Reason: "one watermark row"},
+	"quota_lending_write_batches": {Kind: LifecycleRolling, Reason: "a batch is only useful while its revert window is open; the adjustment rows keep the record",
+		Rules: []LifecycleRule{{Policy: LifecycleLendingSnapshots, Expired: "MAX(created_at_ms, revert_expires_at_ms) <= ?"}}},
+	"quota_lending_write_snapshots": {Kind: LifecycleRolling, Reason: "captured values of one batch, needed only while that batch is revertible",
+		Rules: []LifecycleRule{{Policy: LifecycleLendingSnapshots, Expired: "batch_id NOT IN (SELECT id FROM quota_lending_write_batches) OR batch_id IN (SELECT id FROM quota_lending_write_batches WHERE MAX(created_at_ms, revert_expires_at_ms) <= ?)"}}},
+	"quota_lending_adjustments":       {Kind: LifecyclePermanent, Reason: "the value-level write record the console and the audit trail read"},
+	"quota_lending_priority_baseline": {Kind: LifecycleReplaced, Reason: "the newest written priority per credential, upserted in place"},
 }
 
 // lifecycleBatchRows bounds one delete transaction. The pool has a single

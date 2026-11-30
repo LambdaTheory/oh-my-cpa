@@ -1,0 +1,157 @@
+// Prepared, not executed. Compile via r2-gaps.overlay.json; no production fault hook.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"reflect"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/managed"
+)
+
+// Returns the full rows, not just counts: an overwrite is as important as a deletion.
+func s18Rows(t *testing.T, f *lendingWriteFixture, table string) [][]any {
+	t.Helper()
+	rows, err := f.repo.SQL().QueryContext(context.Background(), "SELECT * FROM "+table+" ORDER BY id")
+	if err != nil { t.Fatal(err) }
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil { t.Fatal(err) }
+	out := [][]any{}
+	for rows.Next() {
+		row := make([]any, len(cols))
+		args := make([]any, len(cols))
+		for i := range row { args[i] = &row[i] }
+		if err := rows.Scan(args...); err != nil { t.Fatal(err) }
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil { t.Fatal(err) }
+	return out
+}
+
+func s18Read(t *testing.T, f *lendingWriteFixture, route string) map[string]any {
+	t.Helper()
+	response, payload := f.do(t, http.MethodGet, "/omc/api/v1/management/"+route, "")
+	if response.StatusCode != http.StatusOK { t.Fatalf("GET %s: %d %s", route, response.StatusCode, payload) }
+	var out map[string]any
+	if err := json.Unmarshal(payload, &out); err != nil { t.Fatal(err) }
+	return out
+}
+
+func TestS18M61NonemptyStateSurvivesLendingWrites(t *testing.T) {
+	f := startLendingWriteFixture(t, true)
+	ctx := context.Background()
+	now := f.handler.now()
+	resources := []domain.DiscoveredResource{
+		{ResourceKey: "s18:codex-a", CPAResourceType: "auth-file", CPAAuthIndex: "codex-a", CPAResourceName: "codex-a.json", CPADriver: "codex", Status: domain.ResourceStatusUnclaimed},
+		{ResourceKey: "s18:codex-b", CPAResourceType: "auth-file", CPAAuthIndex: "codex-b", CPAResourceName: "codex-b.json", CPADriver: "codex", Status: domain.ResourceStatusUnclaimed},
+	}
+	if _, err := f.repo.UpsertDiscoveredResources(ctx, "default", resources, now, false); err != nil { t.Fatal(err) }
+	reset := lendingContractNowMS + int64(3.9*float64(lendingContractDayMS))
+	for i := 0; i <= 24; i++ {
+		at := now.Add(-12*time.Hour - 5*time.Minute + time.Duration(i)*30*time.Minute).UnixMilli()
+		if _, err := f.repo.SQL().ExecContext(ctx, `INSERT INTO quota_observations
+			(auth_index,provider,window_kind,scope,model,window_minutes,used_percent,reset_at_ms,status,observed_at_ms,event_key,created_at_ms,source)
+			VALUES ('codex-a','codex','weekly','standard','',10080,?,?,'healthy',?,?,?,'passive')`, 3+float64(i)*9/24, reset, at, fmt.Sprintf("s18-pure-fake-%d", i), at); err != nil { t.Fatal(err) }
+	}
+	if _, err := f.repo.SQL().ExecContext(ctx, `INSERT INTO feishu_notifications
+		(id,kind,item_ids_json,alerts_json,pending_json,tight_json,state,attempts,sent_at_ms,occurred_at_ms,created_at_ms,updated_at_ms)
+		VALUES ('s18-prior-notification','summary','["s18-fake-item"]','["fixture only"]','[]','[]','sent',1,?,?,?,?)`, now.UnixMilli()-60000, now.UnixMilli()-60000, now.UnixMilli()-60000, now.UnixMilli()-60000); err != nil { t.Fatal(err) }
+	observations := s18Rows(t, f, "quota_observations")
+	notifications := s18Rows(t, f, "feishu_notifications")
+	if len(observations) == 0 || len(notifications) == 0 { t.Fatal("nonempty setup required") }
+	prediction := s18Read(t, f, "dashboard/predictions")
+	delete(prediction, "duration_ms") // The handler clock is anchored; only CPU duration may vary.
+	providers, ok := prediction["providers"].([]any)
+	if !ok || len(providers) == 0 { t.Fatal("empty predictions cannot prove M-61") }
+	var found bool
+	for _, p := range providers {
+		for _, raw := range p.(map[string]any)["items"].([]any) {
+			item := raw.(map[string]any)
+			if item["auth_index"] == "codex-a" && item["used_percent"] == float64(12) && item["reset_at_ms"] != nil { found = true }
+		}
+	}
+	if !found { t.Fatalf("missing substantive codex-a prediction: %v", prediction) }
+	detail := s18Read(t, f, "quota/codex-a")
+	delete(detail, "lending")
+	check := func(phase string) {
+		t.Helper()
+		current := s18Read(t, f, "dashboard/predictions")
+		delete(current, "duration_ms")
+		if !reflect.DeepEqual(current, prediction) { t.Fatalf("%s changed anchored prediction: %v -> %v", phase, prediction, current) }
+		if !reflect.DeepEqual(s18Rows(t, f, "quota_observations"), observations) || !reflect.DeepEqual(s18Rows(t, f, "feishu_notifications"), notifications) { t.Fatalf("%s altered existing observations/notification content", phase) }
+		currentDetail := s18Read(t, f, "quota/codex-a")
+		delete(currentDetail, "lending")
+		if !reflect.DeepEqual(currentDetail, detail) { t.Fatalf("%s altered pre-existing credential state", phase) }
+	}
+	body := f.applyBody(t) // Read the real recommendation before the write.
+	check("browse")
+	response, payload := f.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply", body)
+	var applied lendingApplyResultDTO
+	if err := json.Unmarshal(payload, &applied); err != nil { t.Fatal(err) }
+	if response.StatusCode != http.StatusOK || applied.Result != "success" || applied.Counts.Applied != 1 { t.Fatalf("manual apply failed: %d %s", response.StatusCode, payload) }
+	check("manual apply")
+	response, payload = f.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/managed/providers/codex", `{"cards":[]}`)
+	if response.StatusCode != http.StatusOK { t.Fatalf("join failed: %d %s", response.StatusCode, payload) }
+	check("join after configuration")
+	if len(f.patchBodies()) != 1 { t.Fatalf("unexpected PATCHes: %v", f.patchBodies()) }
+	t.Log("M-61: nonempty anchored prediction, existing notification and observations unchanged at all three checkpoints")
+}
+
+// Real HTTP router+engine+adapter; only the fake gateway's second roster read fails.
+// An implementation that skips the gate, writes after failure, or maps it to advice_unavailable fails.
+func TestS18M64RosterReadFailsAfterAdvice(t *testing.T) {
+	f := &lendingWriteFixture{priorities: map[string]int{"codex-a.json":0, "codex-b.json":0}}
+	var armed atomic.Bool
+	var reads, failures atomic.Int64
+	serve := func(w http.ResponseWriter, r *http.Request) {
+		if armed.Load() && r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials" {
+			if reads.Add(1) >= 2 { failures.Add(1); http.Error(w, "isolated fixture roster failure", http.StatusServiceUnavailable); return }
+		}
+		f.serve(w, r)
+	}
+	f.client, f.baseURL, f.repo = startDashboardTestServer(t, serve, func(h *Handler) {
+		now := time.UnixMilli(lendingContractNowMS).UTC()
+		h.nowFn = func() time.Time { return now }
+		enabled := true
+		h.cfg.Lending.Enabled = &enabled
+		engine := h.BuildLendingEngine()
+		h.SetLendingEngine(engine)
+		// The master switch is one judgment over the stored setting and the
+		// deployment value; without this seam the handler answers lending_disabled
+		// before the roster is ever read.
+		h.SetManaged(managed.New(managed.Deps{
+			Store:         h.repo,
+			Writer:        h.BuildManagedWriter(engine),
+			Advice:        h.LendingAdvice,
+			Now:           func() time.Time { return now },
+			Location:      func() *time.Location { return time.UTC },
+			Enabled:       managed.DeploymentSwitch(&enabled),
+			EnabledSource: managed.DeploymentSource(&enabled),
+			LoopAllowed:   true,
+		}))
+		f.handler = h
+	})
+	seedLendingContractSnapshot(t, f.repo, "codex-a", 88, lendingContractNowMS+int64(3.9*float64(lendingContractDayMS)))
+	seedLendingContractSnapshot(t, f.repo, "codex-b", 40, lendingContractNowMS+int64(2.2727*float64(lendingContractDayMS)))
+	body := f.applyBody(t)
+	armed.Store(true)
+	response, payload := f.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply", body)
+	armed.Store(false)
+	var result lendingApplyResultDTO
+	if err := json.Unmarshal(payload, &result); err != nil { t.Fatal(err) }
+	t.Logf("roster reads while armed=%d failures=%d", reads.Load(), failures.Load())
+	if failures.Load() == 0 || reads.Load() < 2 { t.Fatalf("fault did not hit the post-advice roster read: reads=%d failures=%d status=%d body=%s", reads.Load(), failures.Load(), response.StatusCode, payload) }
+	if response.StatusCode != http.StatusOK || result.Result != "nothing_written" || result.ReasonCode != "gateway_unavailable" { t.Fatalf("wrong HTTP mapping: %d %s", response.StatusCode, payload) }
+	if len(f.patchBodies()) != 0 || f.priorities["codex-b.json"] != 0 || lendingRowCount(t, f, "quota_lending_adjustments") != 0 { t.Fatal("unreadable roster must not trigger PATCH or a per-card attempt") }
+	t.Logf("M-64 HTTP mapping: status=%d result=%s reason=%s cards=%+v roster-failures=%d", response.StatusCode, result.Result, result.ReasonCode, result.Cards, failures.Load())
+	response, payload = f.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply", body)
+	if err := json.Unmarshal(payload, &result); err != nil { t.Fatal(err) }
+	if response.StatusCode != http.StatusOK || result.Result != "success" || len(f.patchBodies()) != 1 { t.Fatalf("recovery must succeed with one PATCH: %d %s", response.StatusCode, payload) }
+}

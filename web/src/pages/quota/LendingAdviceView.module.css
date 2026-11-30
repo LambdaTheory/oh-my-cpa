@@ -58,8 +58,19 @@
   overflow-wrap: anywhere;
 }
 
-.pool-verdict {
+/* The title row's right edge: this page's own controls, then whatever a route contributes. */
+.pool-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin-inline-start: auto;
+}
+
+/* The controls sit in the title row with the tags, so they read at the body size rather than the
+   compact antd default. */
+.apply-button {
+  font-size: var(--text-base);
 }
 
 /* The one sentence is the page's main reading, so it never goes below body size. */
@@ -69,14 +80,6 @@
   font-size: var(--text-base);
   line-height: 1.5;
   overflow-wrap: anywhere;
-}
-
-.say-note {
-  display: block;
-  margin-top: 2px;
-  color: var(--fg-2);
-  font-size: var(--text-md);
-  font-weight: 400;
 }
 
 .cards {
@@ -214,11 +217,6 @@
   color: var(--meta);
   text-align: center;
   font-size: var(--text-base);
-}
-
-.card-default {
-  color: var(--fg-2);
-  font-size: var(--text-md);
 }
 
 .card-action {
@@ -393,11 +391,6 @@
   padding-top: 0;
 }
 
-.no-advice-count {
-  color: var(--fg-2);
-  font-size: var(--text-md);
-}
-
 .outside {
   border-top: 1px dashed var(--border-soft);
   padding-top: 8px;
@@ -522,10 +515,6 @@
 /* Phone width: each credential folds into three short lines - name and bar, reset, then
    now → suggested with the verdict and the way to the field. */
 @media (max-width: 760px) {
-  .pool-verdict {
-    margin-inline-start: 0;
-  }
-
   .card {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;

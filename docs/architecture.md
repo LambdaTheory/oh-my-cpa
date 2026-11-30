@@ -143,6 +143,8 @@ cycle even though the `internal/usage` directory appears in both directions.
 | `internal/usage/ingest` | Collector loop, decode processor, usage-fact fold, passive-observation backfill and data-lifecycle maintenance | `repository`, `management`, `security`, `usage` |
 | `internal/quota` | Per-provider quota probes, normalization, balance and warmup evidence, the passive response-header parser, the active-observation projection, and the per-account refresh scheduler with its 429 backoff | `management`, `security`, `usage` |
 | `internal/automation` | Account-level auto-management: the pure weekly-exhaustion decision, the persisted plan and retry schedule, and the background pass that disables and enables a credential through the shared operations write path | `repository`, `security` |
+| `internal/lending` | The quota-lending write path: one batch per pool, the pre-write recheck, the record-before-write rule, readback, snapshots, revert, the "last set" baseline, and the notification event types S10 emits and S11 receives | `quota`, `cpa/management` |
+| `internal/managed` | Quota-lending managed hosting: the per-provider state machine, the background pass (second-reading confirmation, pool interval, per-card daily cap, manual-change detection, retry and failure), joins, pause/resume/exit, and the settings behind the master switch | `lending`, `quota` |
 | `internal/ollama` | Ollama quota monitoring: the documented balance-API client, the fixed-settings-page cookie fallback, the credential decrypt seam, the persisted safe snapshot and the collection loop | `quota` |
 | `internal/feishu` | The Feishu notification bot: the read-only report DTO, denoise policy, card renderer, sender/source seams, dedup store, module lifecycle (long connection plus classification loop), and `prediction_digest.go` scheduled quota prediction job | — |
 | `internal/release` | Published-version observation: version comparison, the release feed client, the stored index, and the project's star count for the header link | `repository` |
@@ -2514,9 +2516,113 @@ are never marshalled directly. The console projects that same object with
 `web/src/pages/quota/lendingAdvice.ts`, re-reading only the clock-dependent figures against
 the page clock. The complete advice is rendered on `/quota-lending`; the OAuth header only
 summarises pool states in a link, and the credential drawer reads the same projection for
-that card. No route applies the advice: CPA routing weights stay outside this
-projection, and a suggestion is never written back.
+that card. The projection itself writes nothing: the only route that can store a suggestion is the
+write path below, which recomputes the advice inside the write window rather than trusting
+the number the page sent. Applying it is a separate, explicit action through `internal/lending`,
+and only for a credential's priority - one integer - and only when the deployment enables it: a
+confirmed batch sets CPA's credential priority for the cards that need a change, keeps the
+pre-write numbers for a bounded revert window, and leaves weights, routing, enablement and
+every other setting untouched. With the switch off the projection is read-only again and the
+console offers neither the apply control nor the revert bar (ADR 0122).
 
+`internal/managed` turns that action into long-running hosting. It reads the same
+projection through the handler, decides when a pool may be written, and hands the batch
+to the engine, which re-derives every target inside the write window. The loop writes a
+change only after a newer reading still says it, keeps every provider's state, pending
+confirmation and last-set baseline in SQLite, pauses the whole provider when a card no
+longer holds the value OMC set, and stops on a repeated write failure. `running` is the
+state for usable advice: waiting for the confirming reading, the pool interval or a busy
+window stays hosted, and `idle` means no pool has usable advice. A write the loop could
+not deliver changed nothing, so it is retried once on the next pass and only then stops
+hosting; the `error_code` separates the halves: `gateway_unavailable` when the gateway
+could not be reached, `record_unavailable` when the new-value record could not be stored.
+A join refuses only what AC-39 refuses: a provider with no pool, or one whose cards all
+merely lack a long-window reading. An eligible provider whose readings are temporarily
+incomparable still joins, straight into the loop's own standby state - idle, the loop's
+reason, no next-earliest bound - and writes no card. A batch the engine flagged
+`needs_review` does not start hosting. An unconfirmed card is retried by reading
+the live value first: a value that already arrived is `already_applied` and uses none of
+the day's writes, and only a second unconfirmed result pauses with `unknown`. An
+unrecorded batch pauses with `needs_review`. An in-pass automatic retry counts only the
+cards that failed and now read `applied` or `already_applied`; a card the retry skipped,
+refused, or left unknown still stops hosting, because a skip after the first write changed
+the group maximum is not a success. The status bar's next instant is a lower
+bound, never a promise. Both the web switch and `OMCPA_LENDING_ENABLED` are halves of
+one master switch; while it is off nothing is written, including a revert (ADR 0122), and
+only hosting and waiting providers are paused.
+### Quota-lending write path
+
+`internal/lending` owns the one path that stores a recommendation. The console routes
+(`POST /management/quota/lending/apply`, the revert preview and execute routes, and the
+adjustment log) and a later managed loop call the same `Engine`, so the batch guard, the
+pre-write recheck, the readback and the record-before-write rule cannot drift between an
+operator click and the loop. The engine sees CPA through a two-method `Gateway` (read the
+roster, patch one credential's fields) and never imports HTTP or SQL; `internal/api` adapts
+`*repository.Repository` to the engine's `Store`.
+
+`Apply` first asks `Options.Enabled` whether the feature may write at all; a closed master
+switch returns `ErrLendingDisabled` before request validation, the batch lookup, the pool
+guard or the global write gate, so a closed switch writes nothing and never waits. A nil
+resolver is a closed switch, not an open one: a deployment that forgets to wire the setting
+still ships off, and the HTTP handlers run the same check before decoding a body. It then takes one pool permit and the
+console's single provider-write permit for the whole batch. Inside that window it reads the
+roster once and recomputes the pool and every suggestion with the same
+`quota.ProjectLendingAdvice` the page reads; the request's `target_priority` is only
+compared with that result. A card is skipped when the pool or card is gone, the suggestion
+moved, the card no longer needs or cannot take a change, or its live priority differs from
+the confirmation sheet. The remaining cards are written from the cheapest target upwards,
+so stopping anywhere leaves the pool at worst with two cards sharing a priority, never with
+the expensive card ahead of the one being saved.
+
+For each card the engine stores the value-level adjustment row and its audit attempt in one
+transaction before the PATCH; if that record cannot be written, the card is not written and
+the batch stops. The PATCH body carries only `name` and `priority`. The engine then re-reads
+the roster and requires the new value. A clear 4xx refusal is "definitely not written"; a
+timeout, a 5xx, a connection lost mid-request, a cancelled request or an unavailable readback
+is "uncertain": the snapshot is marked `uncertain`, and only a readback that shows the target
+turns the card applied. Any other answer - the pre-write value, a third value or no answer -
+reports `unknown`, because a late write can still land; a card the readback roster no longer
+lists is `unknown` too. An uncertain card counts as a failure and stops the batch; later cards are
+`not_attempted`. Cards already written keep their value, their snapshot and their baseline
+entry, and the batch is summarized (success, partial, nothing written, needs_review) with a
+stable reason code in the same pass. A card whose retry finds the target already in place is
+reported `already_applied` without a second write and gets a `success` settlement row
+("retry read X in place"), so a later fact answers the uncertain attempt instead of a second
+PATCH.
+
+Every outcome record - snapshot state, adjustment result, batch summary - is written with a
+context detached from the request, so a client that disconnects mid-batch cannot leave a
+written card without the snapshot that makes it revertible. When the snapshot still cannot
+be stored after one retry and the card ended `applied` or `unknown`, the batch becomes
+`needs_review`; a card a 4xx refused keeps the batch's definite result. A `needs_review` revert still compares the live value. `RecoverInterrupted` closes
+batches a restarted process left `running` as `interrupted`, turns their unresolved
+snapshots into `uncertain`, and fails their attempt rows; the managed loop calls it once at
+startup.
+
+A batch stores each written card's pre-write priority. The revert preview classifies every
+snapshot against the live roster (`restore`, `skipped_changed`, `already_restored`,
+`skipped_missing`, `skipped_not_written`, `skipped_expired`) without writing; execute
+restores only cards still at the value this batch wrote, takes the same pool permit and
+write gate, and updates the "last set" baseline to the restored value. A provider in
+`running` or `idle` managed state is refused before the lock (`ErrManagedActive`) because
+the loop may be writing the same cards; `paused`, `failed` and `not_managed` may revert. A
+revert batch cannot itself be reverted. Batches and snapshots have no cleanup loop of their
+own: they follow the `lending_snapshots` rolling policy in `TABLE_LIFECYCLES`, so the shared
+lifecycle pass deletes a batch only when `MAX(created_at_ms, revert_expires_at_ms)` is past
+`OMCPA_LENDING_SNAPSHOT_RETENTION`; a revertible batch therefore always outlives its revert
+window, and a snapshot goes with its batch or on the same horizon. Startup rejects a
+snapshot retention shorter than the revert retention. Adjustment rows and the baseline are
+the long-lived record.
+
+CPA answers 200 before it durably saves, and it discards the persistence error; the readback
+OMC performs reads CPA's in-memory value. A result therefore means "in effect in CPA now",
+never "saved to disk": a failed write-behind is invisible to OMC, and a credential loaded
+from the configuration source or marked runtime-only can return to its old value after CPA
+restarts. The console's copy says 已生效, not 已保存.
+
+The wire shape, error codes and the notification event types (S10 emits, S11 receives) are
+in `docs/delivery/2026-11-27-omc-quota-lending-managed/contract.md`; the event types live in
+`internal/lending/notify.go` so `internal/feishu` can depend on them without a cycle.
 ### Account-level auto-management
 
 `internal/automation` reads the account-level weekly window out of the observation
@@ -2865,6 +2971,7 @@ transient codes and pending notifications, and preserves every job and historica
 | CPA configuration | `cpa_config_backups`, `cpa_config_backup_settings` | Encrypted copies of the stored CPA configuration file, kept before every configuration write (migration 030, ADR 0037; migration 033 adds each copy's `layout` and `reason` and the single-row retention table, ADR 0051). v8 copies are kept to the operator's retention (default 20, 5–100), pre-v8 copies to the latest ten; `cpa_config_backups` is hidden from `database_query` |
 | Account automation | `account_automation_accounts`, `account_automation_batches`, `account_automation_settings` | Migrations 043 and 054. `accounts` is both the opt-in roster and each account's plan (state, evidence watermark `disable_observed_at_ms` + `cycle_key`, `cycle_reset_at_ms`, persisted `next_attempt_at_ms`, and `intent_version`, plus burn_credit and the removed_at_ms tombstone); active lists exclude tombstones and pause preserves recovery/retry state. `cycle_reset_at_ms` is execution history unless the current state still owns a recovery plan, and confirmed or external enable paths clear the consumed value. `batches` holds the one-time adoption snapshots; `settings` is the single web switch. The roster's `account_label` is redacted from the operator query path (ADR 0105) |
 | Ollama monitoring | `ollama_accounts` | Migrations 044 and 058. One row per operator account: an AES-GCM encrypted session cookie, an optional AES-GCM encrypted API key with its own version, collection status, newest scrubbed error and persisted retry, and the newest safe `quota_snapshot_json`. The table is **hidden** from the operator query path because it carries both credentials |
+| Quota lending | `quota_lending_managed_providers`, `quota_lending_managed_pools`, `quota_lending_managed_proposals`, `quota_lending_daily_counts`, `quota_lending_settings`, `quota_lending_priority_baseline` | Migration 070 (managed hosting). One row per hosted provider, per pool, one pending "changed once, wait for the next reading" proposal, the per-card daily cap, the single-row web switch and notification level, and the "last value OMC set" baseline. The baseline belongs to the write engine (migration 069); 070 declares the same shape with `IF NOT EXISTS` so this slice runs before that migration lands |
 | Model groups | `model_groups`, `model_group_members` | Migration 059. An operator-named group with an optional ordered list of model names, stored as OMC's own naming and touching no CPA state. A name is unique case-insensitively and bounded to 40 runes; `is_preset` marks the five groups a deployment starts with (`力工组`, `前端组`, `编排组`, `审查组`, `跟进组`), which rename and delete like any other and are what "restore the default groups" recognises by identity. Members live in their own table because one model may sit in several groups, each with an independent `position`; `(group_id, model)` is the primary key and `(group_id, position)` is unique, so a group cannot hold a model twice or two models in one slot. Deleting a group deletes its members and nothing else |
 | Credential recovery | `reauth_jobs` | Migration 053. Safe metadata, invalid-cycle ownership, state, deadlines, notification intent, device display metadata and accepted message identity; no email OTP or token. Hidden from operator queries; receipts are retained |
 | Feishu notifications | `feishu_settings`, `feishu_secrets`, `feishu_pending_items`, `feishu_notifications`, `feishu_channel_tracks`, `feishu_state`, `feishu_account_signals` | Migration 045. Settings and runtime state are non-secret and readable; `feishu_secrets` holds the AES-GCM encrypted app secret and is **hidden**; `feishu_account_signals` is the enum-only newest collection outcome per credential (never a raw error or secret); pending items and the delivery outbox are bounded by the module's own reconciliation |
@@ -2954,6 +3061,7 @@ versions. Versions 010–014 were never part of this repository's migration hist
 | Pricing sync | `app.Run` → `pricing.Service` | Best effort; prices go stale, capture continues |
 | Quota refresh | `app.Run` → `api.Handler.RunQuotaAutoRefresh` or `quota.Scheduler` | Best effort; `OMCPA_QUOTA_SCHEDULER_MODE` selects exactly one interval or adaptive loop. Readings go stale if it stops, while capture and the HTTP server continue. Disabled in demo mode and by `OMCPA_QUOTA_SCHEDULER_ENABLED=false`; a 429 parks the credential and its provider (ADR 0094, ADR 0104) |
 | Account auto-management | `app.Run` → `automation.Manager` | Best effort; active plans stay in the database for the next pass, an overdue recovery remains retry work, and completed or abandoned timestamps are not projected or executed. It performs a CPA write, so it is disabled in demo mode; `OMCPA_ACCOUNT_AUTOMATION_ENABLED=false` forbids the loop and `OMCPA_ACCOUNT_AUTOMATION_ENABLED=true` forces it on regardless of the web switch (ADR 0105) |
+| Quota-lending managed hosting | `app.Run` → `managed.Manager` | Best effort; the stored provider state and pending proposal survive a restart, and a write the previous process left in flight becomes paused for verification rather than being retried blind. The pass is joined on shutdown before the database closes. It performs CPA writes, so it is never built in demo mode. The web switch and `OMCPA_LENDING_ENABLED` are two halves of one master switch; while it is off the pass writes nothing and pauses the hosting and waiting providers, leaving paused and failed ones as they are (ADR 0122) |
 | Ollama collection | `app.Run` → `ollama.Collector` | Best effort; a failed pass leaves the previous reading and a persisted backoff behind. The same instance also drains the create/update trigger queue and answers the console's manual refresh, so all three share one lock, one two-scrape concurrency cap and one persisted backoff. It prefers the balance API with a stored key and falls back to the settings page with the cookie, so it is disabled in demo mode and by `OMCPA_OLLAMA_COLLECTOR_ENABLED=false` |
 | Feishu notifications | `app.Run` → `feishu.Service` | Best effort; the long connection and the classification loop are started with the process and stopped before the database closes. A disabled, forced-off or degraded configuration is inert and never fails startup; it is never started in demo mode |
 | Feishu quota prediction | `app.Run` → `feishu.PredictionJob` | Best effort; the job remains loaded but inert while Feishu is disabled or degraded, becomes active after a ready settings reload, and falls back to the ordinary summary when prediction has no finding or cannot be read. It is never built in demo mode |

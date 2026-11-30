@@ -1,0 +1,257 @@
+{
+  "M-18": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口）+浏览器",
+    "note": "全新数据目录；settings 为 enabled:false/web/false/all；拆借页没有两个按钮、撤回条、全部暂停，没有提示文字；apply 409 lending_disabled，调节记录空，写日志 0 次；设置页开关关、说明与通知默认值都对（shots/M-18-*.png）"
+  },
+  "M-19": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口）",
+    "note": "先备 codex 托管与 commandcode 手动批次再关开关：apply、撤回、加入托管、继续托管都是 409 lending_disabled、1 秒内回、写日志无新增；暂停、全部暂停、退出与四个读取照常 200"
+  },
+  "M-21": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器（中英各一遍）",
+    "note": "关着时无两个按钮、撤回条不显示、页头「全部暂停」在；codex 状态条「已暂停 / 总开关已关」，「继续托管」置灰且点了无写请求，「退出托管」可点并成功。codex 经 API 加入（经界面点加入被 F-1 拦，证据见 M-21 的 note）"
+  },
+  "M-23": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "同数据目录重启并设 OMCPA_LENDING_ENABLED=false：enabled_source=env_force_off、web_enabled=true；设置页两行置灰并写「已被部署设置关闭」；两个 PUT 都 409 lending_env_forced；循环不写，codex 已暂停（总开关已关）；apply 409"
+  },
+  "M-24": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "未设部署值：打开后 web/true/true、按钮出现；关掉后消失；两种状态重启应用后都保持"
+  },
+  "M-25": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "env_force_on、web_enabled=false；总开关一行置灰写「已被部署设置开启」，通知级别仍可改且刷新后保持，拆借页按钮出现；见观察 OBS-6"
+  },
+  "M-26": {
+    "status": "通过",
+    "layer": "真应用+浏览器（中英各一遍）",
+    "note": "「额度」分组之后新增分组、无卡片、两行；开关与通知级别经页面切换后 GET settings 一致、刷新保持；英文无中文残留"
+  },
+  "M-38": {
+    "status": "通过",
+    "layer": "真应用+浏览器",
+    "note": "标题、「写 3 张卡」、b/c/d 逐张、a 不出现、无折叠行；清单数字与卡行一致；确认前写日志与调节记录为空（shots/M-38-confirm-sheet.png）"
+  },
+  "M-39": {
+    "status": "通过",
+    "layer": "真应用+浏览器；读不到数字的子场景用浏览器响应探针",
+    "note": "managedRuntimeOnly、revHidden 的张数、默认收起、展开原因、已是建议值不列均过；补 M-39-b 探针 8 项通过：A 数字读不到、B 3 → -7，折叠行仅 A 一张并写「现在的数字读不到」，无写请求。探针只改读取响应，不代表真实 CPA 能返回非整数。证据 shots/results-probes-20261130045755.json、shots/M-39-unreadable.png"
+  },
+  "M-40": {
+    "status": "通过",
+    "layer": "真应用+浏览器",
+    "note": "取消、Esc、键盘打开、Tab 循环（8 次不到页面元素上）、role=dialog+aria-modal+标题命名都对；焦点关闭后落在 BODY 没回到按钮，见观察 OBS-8"
+  },
+  "M-41": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "旁路改 c 为 -5：写日志 d、b 两次；c 行「刚刚有人改过，这次没写」，标题「写好了」，按钮含撤回这次、完成、重新看清单；批次 success；调节记录只有 b、d"
+  },
+  "M-42": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "旁路改 c 为 5：无 PATCH、nothing_written；b、d 写「建议变了」；点「重新看清单」后清单与页面数字按新建议重算（a 5、b -5、c -15、d -25）；c 的原因取「建议变了」，见观察 OBS-9"
+  },
+  "M-43": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "用例的 -1/-2/-3 本身已满足先后（advice 判不用改，none_eligible），改用 b、c、d 都改成 -5 复测：无 PATCH、all_changed、三行「刚刚有人改过」，重新看清单后清单是 -5 → -10/-20/-30"
+  },
+  "M-44": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（请求日志）+单测层",
+    "note": "d、c、b 三次 PATCH、无 a、体只有 name+priority，第一次写前与相邻两次写之间都有凭证列表读取；同值按 auth_index 升序用 revTierMix 补验通过；单测 TestApplyWritesAscendingByTargetAndRecords 过（同值无专门单测）"
+  },
+  "M-45": {
+    "status": "通过",
+    "layer": "真应用+假 CPA",
+    "note": "第 2 张、第 3 张被 422 拒绝：写日志、终态、逐张状态、partial 都对，已写的保留且无「该省的卡反而在前」"
+  },
+  "M-46": {
+    "status": "通过",
+    "layer": "真应用+假 CPA",
+    "note": "skipApply：两次 PATCH、c 读回仍是旧数字（readback_mismatch）、b 没轮到、d 保留、不自动再写"
+  },
+  "M-52": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器；路由集合同时读注册代码",
+    "note": "中文浏览入口、折叠、取消两类确认单、去设置且不保存、配额详情、390 宽及 90 秒停留均无写请求；英文深色控件也无禁止操作。概览/详情四种写方法均 404/405，新增写路由集合与契约一致，假 CPA 全程无写、各卡优先级/权重/禁用值不变。证据 shots/results-redline-20261130045756.json、M-52-controls.json、M-52-method-matrix.json"
+  },
+  "M-53": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口，请求日志）",
+    "note": "行 1-6、8（各一份新环境）与行 7（托管循环，流程 F，循环写 b -10、a 0）的写体键集合都恰好 name+priority，没有指向别处的非 GET 请求"
+  },
+  "M-54": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+单测层",
+    "note": "revHidden 只写 B、managedRuntimeOnly 只写 b（无任何指向 v 的请求）、revHeroKeep 伪造 A、B 无 PATCH；单测 TestApplyEligibilityGatesSkipTheCard 过；见观察 OBS-1"
+  },
+  "M-55": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口）",
+    "note": "38 项断言全过；行 3a 的状态名与用例不同，见 OBS-1（红线不破：无 PATCH）"
+  },
+  "M-56": {
+    "status": "通过（仅单测层）",
+    "layer": "后端单测（替身仓储和替身网关）",
+    "note": "TestLendingRecordFailureAnswers500 过（HTTP 500 lending_record_failed）；TestApplyRecordFailureStopsBeforeWrite 过；补充 TestS18RecordFailureStopsAtFirstUnrecordedCard 三个子场景全过：批次/快照或第一张记录失败均零 PATCH；第二张记录失败仅写 d，c record_failed、b not_attempted，已写的 d 可单独撤回。没有真应用注入开关，也未在真应用声称通过"
+  },
+  "M-57": {
+    "status": "通过",
+    "layer": "真应用+假 CPA",
+    "note": "第一次 PATCH 迟 4 秒答，途中审计里已有 d 的 attempt 事件（带新旧值）、b/c 无事件，结束后补成 success；见观察 OBS-2"
+  },
+  "M-58": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口）",
+    "note": "A 写 3+撤回 3、B 写了一半、C 没设的卡；来源只有 manual、无操作人键、分页不重不漏；见观察 OBS-3、OBS-4"
+  },
+  "M-59": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口，带 F-SECRET）",
+    "note": "审计事件名与 details 字段齐、新旧值查得到、手动事件有请求号与掩码来源地址、循环事件无；events、export、调节记录、托管、apply 响应与 cookie 里搜不到假密钥串与管理密钥；见观察 OBS-5、OBS-7"
+  },
+  "M-60": {
+    "status": "不通过（已知：F-4、F-5）",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "两次自动写和一次手动写，按时间新到旧、逐卡三行记录；暂停/继续仅在操作审计出现；链接打开审计能看到 lending.priority_write 及新旧值，回页可收起。已知 F-4：三条原因在中文界面为英文；F-5：两行旧值是「—」不是 0。证据 shots/results-statusbar-20261130045412.json、shots/M-60-expanded.png、shots/M-60-narrow.png、shots/M-60-audit-page.png"
+  },
+  "M-47": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "每次写迟 2 秒：写的过程中对话框显示「正在写 3 张卡……」、确认按钮已被取代；连点三次 POST apply 只有一次，三次 PATCH 无重复，结果「写好了」不白屏（shots/M-47-writing.png）"
+  },
+  "M-48": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口）+浏览器",
+    "note": "单张保存（note 字段，延迟 9 秒）占着写锁：apply 约 5 秒后回 503 write_busy，假 CPA 没收到 apply 的写、调节记录无新增；锁释放后重试写完三张；页面写「OMC 正忙，请稍后再试」。另测 M-49 的反向：批量占着锁时别的保存 5001ms 后 503"
+  },
+  "M-49": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口）",
+    "note": "批量约 7.5 秒；中途对 a 的单张保存 5001ms 后回 503「management write busy」，批量三张照常写完，批量结束后重试成功，a 最终是 3，没有静默丢失"
+  },
+  "M-50": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口）+浏览器",
+    "note": "并发第二个回 409 lending_batch_busy 带 active_batch_id（等于第一个的 batch_id），三次 PATCH 无重复、调节记录三条；双击确认只发一个 apply。第三个重放的请求得到 already_applied 而不是 nothing_written，无 PATCH，见观察 OBS-1"
+  },
+  "M-51": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "revTwoPools：确认单只列 Pro 池的 B；写日志只有 B 一次；Team 池 T2 仍有「去设置」与「按推荐配置」"
+  },
+  "M-61": {
+    "status": "r2 通过（早期补验，第 6 节）",
+    "layer": "真应用+假 CPA+浏览器；本次专用 SQLite 只读比较",
+    "note": "源码 56e078be 的 overlay 单测通过：非空预测 + 25 条观测 + 已有通知，三个检查点内容不变；最终二进制未重跑，不冒充最终结论"
+  },
+  "M-62": {
+    "status": "不通过（已知：F-5）",
+    "layer": "真应用+浏览器",
+    "note": "标题「写好了」、「已生效」、无汇总标签、无「已保存」、按钮「撤回这次」「完成」、数字与假 CPA 一致都对；逐行旧值写成「— → -30」而不是「0 → -30」（已知：F-5）"
+  },
+  "M-63": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "a 第 3 张被拒：「写了 2 张，第 3 张没写进去」；b 读回仍是旧数字：「写了 1 张，第 2 张没写进去」；按钮、没有「后面 N 张还没写」、先后一句、保留的数字都对"
+  },
+  "M-64": {
+    "status": "r2 通过（早期补验，第 6 节）",
+    "layer": "真应用+假 CPA+浏览器（a/b/c）；gateway_unavailable 专门探针/单测未跑",
+    "note": "源码 56e078be 的 overlay 单测通过：建议后第 2 次读凭证列表 503 → 200 nothing_written / gateway_unavailable，零 PATCH；页面映射未测"
+  },
+  "M-65": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "标题逐字「写了 1 张，第 2 张没写进去」，被跳过的 c 不占序号，无「后面 N 张还没写」，调节记录只有 d（成功）、b（失败）"
+  },
+  "M-66": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "A 全成功后「现在」换新数字、去设置与按推荐配置与一句话消失、撤回条「刚刚按推荐配置了 3 张 · 撤回」、入口回到「额度拆借」；B 写了一半后入口「1 张要改」、撤回条 2 张"
+  },
+  "M-67": {
+    "status": "通过",
+    "layer": "真应用+浏览器",
+    "note": "撤回确认单逐张「现在 → 恢复」（b -10 → 0 等），hero 的 B -10 → 0，没有规则句；取消后无写、撤回条仍在"
+  },
+  "M-68": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "撤回三次 PATCH 恢复 0、体只有 name+priority、撤回留记录、撤回条消失后去设置与按推荐配置重新出现、可再按推荐配置；恢复值不同的变体 b 排在 c、d 之后；hero 的 B 写 0。撤回结果页用撤回自己的措辞，见观察 OBS-11"
+  },
+  "M-69": {
+    "status": "r2 通过（接口层）",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "R-2：撤回预览对被改过的卡返回 current_priority=-10、restore_priority=0、status=restore，不再出现「被改成了 —」；结果页 DOM 未重测"
+  },
+  "M-70": {
+    "status": "部分重复测：接口层通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "R-1 在最终二进制上成立，超时不再判 refused；界面结果页与撤回按钮本轮未重跑"
+  },
+  "M-71": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（1 小时真等）+浏览器；保留期清理用后端单测，旧入口提示用浏览器探针",
+    "note": "真实等待 3632.9 秒，11 项通过：到期预览 expired/skipped_expired、执行 409、无写、原数字与三条记录保留、无撤回条。TestRevertRefusesExpiredBatch、TestLendingRevertExpiredAndMissing、TestLendingLifecycleKeepsRevertibleBatches 均过（清理快照但保留记录）；M-71-ui 探针 6 项过：过期预览无确认撤回、确认时 409 有原因不白屏。证据 shots/results-expiry-20261130040223.json、shots/results-probes-20261130045755.json"
+  },
+  "M-72": {
+    "status": "通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "32 项断言通过。手动批次：撤回条在池标题行下，3 张、manual；刷新和重启都在；撤回完消失，再写指向最新、确认单列这次写的卡，现值均被改后不显示。自动批次：托管中不显示，暂停和退出后显示「最近一次调节 · 撤回」（auto）；出错样本里 b 的两次写均被拒，两个入口都还指向之前可撤回的先配好批次。未用这个出错样本证明「循环先成功一张再失败」的批次选择。证据 shots/results-revert-20261130040123.json"
+  },
+  "M-73": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口）+浏览器",
+    "note": "托管中预览与执行都 409 lending_managed_active（带 provider、state running）、没有任何写、撤回条不显示；暂停后撤回条出现、预览 200、执行成功恢复 0；另一环境退出托管后预览 200 并撤回成功。用例写 claude 池，因 Claude 池无建议（已知：C1）改用 commandcode"
+  },
+  "M-74": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口）",
+    "note": "单张保存占着写锁时撤回执行约 5 秒后回 503 write_busy，三张仍是写进去的数、没有恢复；锁释放后并发两个撤回：第二个 409 lending_batch_busy 带第一个的批次号，第一个 success，写日志恰好三次恢复、无重复"
+  },
+  "M-75": {
+    "status": "通过",
+    "layer": "真应用+假 CPA（接口）",
+    "note": "撤回响应带 revert_of_batch_id 与新的批次号；对撤回批次预览与执行都 409 revert_not_allowed；对原批次再预览三张 already_restored、执行 nothing_written 没有 PATCH；不存在的批次预览与执行都 404 lending_batch_not_found"
+  },
+  "M-76": {
+    "status": "部分重复测：接口层通过",
+    "layer": "真应用+假 CPA+浏览器",
+    "note": "R-4 接口层已修（null 合法）；「重试失败的那张」的界面结果文字未测"
+  },
+  "M-158": {
+    "status": "r2 通过（接口层）",
+    "layer": "真应用+假 CPA（接口）+浏览器",
+    "note": "最终二进制 58cda758：字面超时/5xx 均为 HTTP 200 nothing_written、卡 unknown/write_unknown，只发 1 次 PATCH；R-1 已修。R-3 的 K=0 撤回入口经接口验证一致（响应带 revert.available=true）。页面文案与按钮仍需界面层另测"
+  },
+  "M-159": {
+    "status": "r2 通过（接口层）",
+    "layer": "真应用+假 CPA（接口）",
+    "note": "最终二进制：hang/5xx 均落 unknown，不再按读回旧值判 refused；断连、422/400 等其余造法本轮未逐条重跑"
+  },
+  "M-160": {
+    "status": "r2 通过（接口层），界面层未测",
+    "layer": "真应用+假 CPA（接口）+浏览器",
+    "note": "R-1 前提成立（unknown 分类正确）；R-4 显式 null 与 0 在独立环境各跑一次都是 200/applied 且各 1 次 PATCH，字段缺失仍 400。界面点「重试失败的那张」的完整 UI 路径本轮未跑"
+  },
+  "M-161": {
+    "status": "r2 通过（接口层）",
+    "layer": "真应用+假 CPA（接口，无按钮时走撤回接口）",
+    "note": "R-3：仅一张 unknown、applied=0 时响应带 revert{available:true,batch_id,expires_at_ms}，撤回预览 200 得 already_restored；入口按钮的页面显示未测"
+  },
+  "M-162": {
+    "status": "部分重复测：接口层通过",
+    "layer": "真应用+假 CPA（接口）",
+    "note": "R-1 前提在最终二进制上成立；本轮没有重跑 a～g 全部子场景，界面加入托管路径未重测"
+  }
+}
