@@ -144,3 +144,16 @@ summary: "额度拆借二期第二轮本地合并的合并记录与门禁结果�
 - `web/tests/lending-managed-copy.component.test.tsx:151` `does not print braces when a configure-first card cannot be read`：期望加入清单仍列出 `priority_known: false` 的卡（`A 现在 — → 设成 10`），但 `264b016e` 给 `collectJoinCards` 加的 `priority_known` 守卫把这排除了，`LendingManagedJoinDialog` 读的就是这个函数，所以该卡不再出现在对话框里。
 - 判定依据：同一个文件在 `b92194cd` 的 detached worktree 上 5/5 通过，在 `4852fd5f` 上稳定 4 过 1 红（连跑两次同结果）。
 - 这是测试与已收口的算法取舍不一致：`264b016e` 的提交说明写明「读不到优先级的卡一律不进清单」，被测代码行为正确，过时的是这条组件断言。按简报不改别人的断言，留待 S28 改这条用例（预期改为不出现在清单、页面正文仍无 `{}`），或由 PM 裁定。
+
+### 8.6 PM 裁定后的测试更新（源码 HEAD `5c6a23d2`）
+
+PM 裁定（PRD v1.0.5，`d9b1a69d`）：加入托管的确认单**一律不列**「现在数字读不到」的卡；`264b016e` 的 `priority_known` 守卫正确，要改的是 8.5 报出的那条陈旧组件断言。
+
+- 只改 `web/tests/lending-managed-copy.component.test.tsx`，`managedCopy.ts`、`collectJoinCards`、AC-38 与 PRD 均未动。
+- 「does not print braces when a configure-first card cannot be read」改为「leaves a configure-first card out of the list when its priority cannot be read」：断言该卡不出现（`[data-lending-managed-join-card="a1"]` 为 null、`/A 现在/` 查不到）、清单落到「加入后只在先后变了才调」，并保留正文不含 `{`。
+- 新增正向用例「names a known card in the configure-first list with its two numbers」：已知优先级的卡仍列出，文案为 `A 现在 0 → 设成 10`，正文无 `{`。
+- 突变核验：临时去掉 `priority_known` 守卫后，新用例变红（6 过 1 红），恢复后 6/6 绿；说明断言确实钉住了这条行为。
+- 复跑：该文件 6/6、`lending-managed-join` 18/18、`lending-managed-status` 19/19、`pnpm type-check` 0。
+- 二进制重编 `tmp/omc-lending-5c6a23d2.exe`：65,895,424 字节，SHA-256 `57A4DDAC…30F33B`，与 8.1/8.5 相同——本提交只改测试，不进二进制。
+
+按 PM 的归类，8.5 的那条新红记为**测试陈旧**，不计入源码缺陷。
