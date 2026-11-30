@@ -53,6 +53,12 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 		return JoinResult{}, fmt.Errorf("%w: %s", ErrProviderNotManageable, blocked)
 	}
 	pools := poolsForProvider(advice, normalized)
+	// The loop's own rule decides whether this provider can host at all: without
+	// usable advice it would park as idle on the next pass, so a join must not
+	// report it as running now.
+	if !hasUsableAdvice(pools) {
+		return JoinResult{}, fmt.Errorf("%w: %s", ErrProviderNotManageable, noAdviceReason(pools))
+	}
 	if err := validateJoinCards(request.Cards, pools); err != nil {
 		return JoinResult{}, err
 	}
@@ -105,8 +111,10 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 			// The stricter reading of "configured first": every card on the sheet must
 			// end applied or already_applied. The engine calls a batch with skipped
 			// cards a success, each row carrying its own reason, and a skipped card
-			// was not configured.
-			if result.Busy || !allCardsSettled(result.Cards) {
+			// was not configured. A batch the engine flagged for review is not
+			// configured either: its values may sit in CPA while its record does not
+			// prove it, so hosting must not start until a person checks.
+			if result.Busy || result.Result == WriteNeedsReview || !allCardsSettled(result.Cards) {
 				allSuccess = false
 			}
 		}

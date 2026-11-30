@@ -339,19 +339,22 @@ type WriteCounts struct {
 	NotAttempted int `json:"not_attempted"`
 }
 
-// Counts derives the batch counts from the card statuses.
+// Counts derives the batch counts from the card statuses and folds them the way
+// the engine does, so the join response and a single-batch response agree:
+// already_applied is effective, unknown is a failure, and only the three skip
+// statuses count as skipped.
 func (r WriteResult) Counts() WriteCounts {
 	counts := WriteCounts{Requested: len(r.Cards)}
 	for _, card := range r.Cards {
 		switch card.Status {
-		case CardApplied:
+		case CardApplied, CardAlreadyApplied:
 			counts.Applied++
-		case CardRefused, CardReadbackMismatch, CardRecordFailed:
+		case CardRefused, CardReadbackMismatch, CardRecordFailed, CardUnknown:
 			counts.Failed++
+		case CardSkippedChanged, CardSkippedAdvice, CardSkippedNotEligible:
+			counts.Skipped++
 		case CardNotAttempted:
 			counts.NotAttempted++
-		default:
-			counts.Skipped++
 		}
 	}
 	return counts

@@ -168,6 +168,80 @@ func TestJoinRejectsUnmanageableProviders(t *testing.T) {
 	}
 }
 
+// G6: the join response counts what the engine counts. already_applied is
+// effective, unknown is a failure, and only skipped_* is skipped.
+func TestJoinCountsMatchTheEngine(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 0, 10, 1000),
+		needsChangeCard("b", "b.json", 0, 10, 1000),
+		needsChangeCard("c", "c.json", 0, 10, 1000),
+		needsChangeCard("d", "d.json", 0, 10, 1000),
+	))
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		return WriteResult{BatchID: "batch-counts", Result: WritePartial, Cards: []WriteCardResult{
+			{AuthIndex: "a", Name: "a.json", Status: CardApplied, TargetPriority: 10, NewPriority: intPtr(10)},
+			{AuthIndex: "b", Name: "b.json", Status: CardAlreadyApplied, TargetPriority: 10, NewPriority: intPtr(10)},
+			{AuthIndex: "c", Name: "c.json", Status: CardSkippedChanged, TargetPriority: 10},
+			{AuthIndex: "d", Name: "d.json", Status: CardUnknown, TargetPriority: 10},
+		}}, nil
+	}
+
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Applies) != 1 {
+		t.Fatalf("applies = %+v", result.Applies)
+	}
+	counts := result.Applies[0].Counts
+	if counts.Applied != 2 || counts.Failed != 1 || counts.Skipped != 1 || counts.NotAttempted != 0 || counts.Requested != 4 {
+		t.Fatalf("counts = %+v, want applied 2, failed 1, skipped 1, requested 4", counts)
+	}
+}
+
+// G3: a batch the engine flagged for review may have left the target in CPA while
+// its own record does not prove it. The join must not start hosting on that.
+func TestJoinDoesNotStartOnAReviewBatch(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		result := successfulWrite(request, 1)
+		result.Result = WriteNeedsReview
+		result.ReasonCode = "snapshot_not_recorded"
+		return result, nil
+	}
+
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Managed.State != StateNotManaged {
+		t.Fatalf("a needs_review batch must not start hosting: %+v", result.Managed)
+	}
+	if len(result.Applies) != 1 || result.Applies[0].Result != WriteNeedsReview {
+		t.Fatalf("the review result must be reported per pool: %+v", result.Applies)
+	}
+}
+
+// G7: a provider whose pools have no usable advice must not join as if it could
+// host, even when the eligibility verdict accepts it for a different reason.
+func TestJoinRefusesWithoutUsableAdvice(t *testing.T) {
+	env := newTestEnv(t)
+	// One advised pool keeps the provider eligible, but the only pool the join
+	// would write holds no usable advice.
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
+	env.advice.Pools[0].State = quota.LendingStateNoAdvice
+	env.advice.Pools[0].Cards = []quota.LendingCard{holdCard("a", "a.json", quota.LendingReasonReadingStale)}
+
+	if _, err := env.service.Join(context.Background(), "codex", JoinRequest{}); err == nil {
+		t.Fatal("a join without usable advice must be refused")
+	}
+	if env.writer.callCount() != 0 {
+		t.Fatalf("the refused join must not write: calls=%d", env.writer.callCount())
+	}
+}
+
 func TestJoinRequiresTheMasterSwitch(t *testing.T) {
 	env := newTestEnv(t)
 	env.store.settings.WebEnabled = false
