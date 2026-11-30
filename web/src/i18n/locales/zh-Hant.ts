@@ -4404,6 +4404,7 @@ export const ZH_HANT: Readonly<Record<string, string>> = {
   "quota.lending.managed.record_failed": "沒寫進去",
   "quota.lending.managed.record_uncertain": "結果不確定",
   "quota.lending.managed.record_applied": "已生效",
+  "quota.lending.managed.record_in_progress": "寫入中",
   "quota.lending.managed.apply_nothing": "一張都沒寫",
   "quota.lending.managed.action_paused": "已暫停",
   "quota.lending.managed.action_resumed": "已繼續",

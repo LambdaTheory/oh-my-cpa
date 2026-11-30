@@ -138,6 +138,18 @@ describe('the managed adjustment records', () => {
     expect(await screen.findByText('还没有记录')).toBeTruthy();
   });
 
+  it('names an in-flight attempt as still writing', async () => {
+    // F-10: the read projection reports a card whose batch is still running as `in_progress`; the row
+    // needs its own state word instead of running into the reason block with no status.
+    fetchMock.mockResolvedValue(page([
+      item({ id: 1, result: 'in_progress', old_priority: 10, new_priority: 0, reason: 'The recommended order changed' }),
+    ]));
+    const { container } = renderRecords();
+    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(1));
+    const row = container.querySelector('[data-lending-managed-record]') as HTMLElement;
+    expect(row.textContent).toContain('codex-a.json 10 → 0 · 写入中');
+  });
+
   it('offers a retry when the log could not be read', async () => {
     fetchMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(page([item()]));
     const { container } = renderRecords();

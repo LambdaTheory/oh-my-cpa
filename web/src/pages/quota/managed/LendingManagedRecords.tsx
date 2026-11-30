@@ -15,6 +15,7 @@ const RESULT_KEYS: Record<LendingAdjustmentItem['result'], string> = {
   success: 'quota.lending.managed.record_applied',
   uncertain: 'quota.lending.managed.record_uncertain',
   failure: 'quota.lending.managed.record_failed',
+  in_progress: 'quota.lending.managed.record_in_progress',
 };
 
 /**

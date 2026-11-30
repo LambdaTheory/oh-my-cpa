@@ -4404,6 +4404,7 @@ export const MS: Readonly<Record<string, string>> = {
   "quota.lending.managed.record_failed": "Tidak ditulis",
   "quota.lending.managed.record_uncertain": "Keputusan tidak pasti",
   "quota.lending.managed.record_applied": "Berkesan",
+  "quota.lending.managed.record_in_progress": "Sedang menulis",
   "quota.lending.managed.apply_nothing": "Tiada yang ditulis",
   "quota.lending.managed.action_paused": "Dijeda",
   "quota.lending.managed.action_resumed": "Disambung",

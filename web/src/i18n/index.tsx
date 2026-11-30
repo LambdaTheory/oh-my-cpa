@@ -3641,6 +3641,7 @@ const DICT: Record<string, [string, string]> = {
   'quota.lending.managed.record_failed': ['没写进去', 'Not written'],
   'quota.lending.managed.record_uncertain': ['结果不确定', 'Result uncertain'],
   'quota.lending.managed.record_applied': ['已生效', 'Applied'],
+  'quota.lending.managed.record_in_progress': ['写入中', 'Writing'],
   'quota.lending.managed.apply_nothing': ['一张都没写', 'Nothing was written'],
   'quota.lending.managed.action_paused': ['已暂停', 'Paused'],
   'quota.lending.managed.action_resumed': ['已继续', 'Resumed'],
