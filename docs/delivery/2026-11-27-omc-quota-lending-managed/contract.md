@@ -380,7 +380,7 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
   | `error_code` | 场景 | 整句 |
   |---|---|---|
   | `gateway_unavailable` | 连不上 CPA、拿不到凭证列表、建不了客户端 | 「连不上 CPA，没有改动任何卡」 |
-  | `record_unavailable` | 新旧值记录写不进 | 「记录写不进，没有改动任何卡」 |
+  | `record_unavailable` | 新旧值记录写不进（引擎的 `ErrorRecordUnavailable`，逐张 `status = record_failed`；与「连不上 CPA」分开归因） | 「记录写不进，没有改动任何卡」 |
   | `unknown` | 逐张结果不确定（PATCH 超时、5xx、连接中途断开、请求被取消，或读回读不到） | 「{卡名} 没读到现在的数字，请到卡详情核对；已自动再试 1 次」；**只有这一句带「已自动再试 1 次」**，且不得写成「没写进去」 |
   | `refused` | CPA 明确拒绝（4xx、被拒） | 「{卡名} 没写进去，CPA 没有接受」 |
   | `readback_mismatch` | PATCH 回成功但读回来仍是旧数字 | 「{卡名} 没写进去，读回来还是旧数字」 |
@@ -410,7 +410,8 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 }
 ```
 
-- 加入托管一定**先配好**，没有「不先配」的开关：`cards` 是确认单上的清单，先按 2.1 的形状写这个供应商下这些卡，**清单上的每一张都必须是 `applied` 或 `already_applied` 才开启托管**。批次级 `success` 还不够：被写前核对跳过（`skipped_*`）、`refused`、`readback_mismatch`、`unknown`、`record_failed`、`not_attempted` 都算没配上，不开启，已写的保留可撤回，返回 `applies` 结果。清单交给引擎，引擎对着当场重算的建议逐张核对，对不上的卡按 2.3 跳过，不按清单以外自己重算。
+- 加入托管一定**先配好**，没有「不先配」的开关：`cards` 是确认单上的清单，先按 2.1 的形状写这个供应商下这些卡，**清单上的每一张都必须是 `applied` 或 `already_applied` 才开启托管**。批次级 `success` 不够，批次级 `needs_review` 同样不够（那批可能已把数字写进 CPA，但记录证明不了，要人核对）：被写前核对跳过（`skipped_*`）、`refused`、`readback_mismatch`、`unknown`、`record_failed`、`not_attempted` 都算没配上，不开启，已写的保留可撤回，返回 `applies` 结果。清单交给引擎，引擎对着当场重算的建议逐张核对，对不上的卡按 2.3 跳过，不按清单以外自己重算。
+- 加入本身要过一个可用建议的门：`lendingBoard` 给出这个供应商的池之后，**至少一个池有可用建议**才受理，否则 400 `lending_provider_not_manageable`，原因是该池没有可用建议的原因码。受理之后若下一个循环拍算出的建议不可用，它照样会落 `idle`；这个门只是不让一个当场就托管不了的供应商显示成「已托管」。
 - `cards` 与 `/apply` 同形，可以包含多个池的卡；每个池分别成批。空清单表示按当场建议写入全部「要改」的卡。
 - 响应：`{"managed": <状态对象>, "applies": [<批次响应>...]}`。一个供应商可能有多个池，所以这里是**列表**：每个实际尝试的池一条，形状与 2.2 的批次响应相同（含 `revert` 与逐张 `display_name`），另带 `pool_id`、`provider`、`source`；没有要配的卡时 `applies: []`。一个池失败就停止后面的池，`managed.state` 保持 `not_managed`，已写的卡保留可撤回。
 

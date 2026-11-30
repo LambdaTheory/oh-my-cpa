@@ -333,10 +333,10 @@ reason. Once hosted, the loop writes a change only after a second, newer reading
 with it. Before each write it compares every card with the value OMC last set and pauses
 the whole provider when one differs, because that can be an operator edit or a gateway
 restart that lost the write. A write-busy answer is a wait, not a failure. A write the
-loop could not deliver at all - the gateway was unreachable, or the new values could not
-be recorded - changed no card: it is retried once on the next pass, then the provider is
-paused with `error_code` `gateway_unavailable` or `record_unavailable` and the operator is told
-nothing was changed. A card whose write could not be confirmed is retried once by reading
+loop could not deliver at all changed no card: it is retried once on the next pass, then the
+provider is paused and the operator is told nothing was changed. The `error_code` says which
+half gave way: `gateway_unavailable` when the gateway could not be reached, `record_unavailable`
+when the new-value record could not be stored. A card whose write could not be confirmed is retried once by reading
 its live value first: a value already in place is recorded as `already_applied` without a
 second write and without using one of the day's three, an unchanged value is written once
 more, and only a second unconfirmed result pauses with `error_code` `unknown`. A batch

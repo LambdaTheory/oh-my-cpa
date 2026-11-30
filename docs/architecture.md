@@ -2533,9 +2533,12 @@ confirmation and last-set baseline in SQLite, pauses the whole provider when a c
 longer holds the value OMC set, and stops on a repeated write failure. `running` is the
 state for usable advice: waiting for the confirming reading, the pool interval or a busy
 window stays hosted, and `idle` means no pool has usable advice. A write the loop could
-not deliver - the gateway was unreachable, or the new values could not be recorded -
-changed nothing, so it is retried once on the next pass and only then stops hosting with
-`gateway_unavailable` or `record_unavailable`. An unconfirmed card is retried by reading
+not deliver changed nothing, so it is retried once on the next pass and only then stops
+hosting; the `error_code` separates the halves: `gateway_unavailable` when the gateway
+could not be reached, `record_unavailable` when the new-value record could not be stored.
+A join asks the same question the loop does: a provider with no usable advice is refused
+rather than reported as hosting, and a batch the engine flagged `needs_review` does not
+start hosting. An unconfirmed card is retried by reading
 the live value first: a value that already arrived is `already_applied` and uses none of
 the day's writes, and only a second unconfirmed result pauses with `unknown`. An
 unrecorded batch pauses with `needs_review`. An in-pass automatic retry counts only the
