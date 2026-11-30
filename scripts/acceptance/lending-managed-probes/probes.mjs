@@ -77,8 +77,15 @@ export function managedStateScenario(state) {
         !/Last:/.test(withoutLast) && /No earlier than/.test(withoutLast), withoutLast);
       clock.managedOverrides = {};
     } else if (state === 'idle') {
+      // Standing by only happens when every pool has no advice (contract 5.1), so the bar sits on the
+      // no-advice surface; its presence there is the fix for the surface that used to be missing.
+      check('idle: the bar sits on the no-advice surface of every pool',
+        (await page.locator('[data-lending-state="no_advice"]').count()) === 2, text);
       check('idle: the bar says there is no usable advice', /No usable advice right now/.test(text), text);
-      check('idle: pausing is still offered', (await bar.getByRole('button', { name: 'Pause' }).count()) === 1);
+      check('idle: pausing, records and leaving are all reachable',
+        (await bar.getByRole('button', { name: 'Pause' }).count()) === 1
+          && (await bar.getByRole('button', { name: 'Records' }).count()) === 1
+          && (await bar.getByRole('button', { name: 'Leave managed mode' }).count()) === 1);
     } else if (state === 'paused') {
       check('paused: both possible causes of a manual change are stated, with the two numbers',
         /codex-b\.json is now 10, not the 20 OMC last set/.test(text)

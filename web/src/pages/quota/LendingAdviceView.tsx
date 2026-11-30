@@ -495,9 +495,16 @@ function PoolBlock({
   );
 }
 
-/** A pool where no credential could be ranked: one line until the reasons are opened. */
+/**
+ * A pool where no credential could be ranked: one line until the reasons are opened.
+ *
+ * It carries the same two managed hooks as an advised pool. A provider whose pools are all without
+ * advice is exactly where managed mode stands by or a paused / failed provider has no other surface:
+ * without them the join control and the status bar (resume, leave, records) had no way in (AC-30,
+ * AC-39, PRD 6.2 state table row 4).
+ */
 function NoAdvicePool({
-  pool, now, generatedAtMS, writeEnabled, revertCounts, onRevert,
+  pool, now, generatedAtMS, writeEnabled, revertCounts, onRevert, poolHeaderActions, poolStatusBar,
 }: {
   pool: LendingPool;
   now: number;
@@ -505,6 +512,8 @@ function NoAdvicePool({
   writeEnabled: boolean;
   revertCounts?: Record<string, number>;
   onRevert: (batchId: string) => void;
+  poolHeaderActions?: (pool: LendingPool) => React.ReactNode;
+  poolStatusBar?: (pool: LendingPool) => React.ReactNode;
 }) {
   const t = useT();
   return (
@@ -516,11 +525,13 @@ function NoAdvicePool({
             <span className={styles['pool-title']}>{poolLabel(pool, t)}</span>
             <Tag data-lending-pool-verdict="none">{t('quota.lending.pool_no_advice')}</Tag>
             <HoldCountTags pool={pool} />
+            {poolHeaderActions?.(pool)}
           </>
         )}
       >
         <HoldRows pool={pool} now={now} generatedAtMS={generatedAtMS} />
       </Disclosure>
+      {poolStatusBar?.(pool)}
       {writeEnabled && onRevert && pool.revert_available && pool.revert_batch_id && (
         <LendingRevertBar
           poolId={pool.id}
@@ -786,6 +797,8 @@ export function LendingAdviceView({
                 writeEnabled={writeEnabled}
                 revertCounts={revertCounts}
                 onRevert={setRevertBatchId}
+                poolHeaderActions={poolHeaderActions}
+                poolStatusBar={poolStatusBar}
               />
             )
             : (

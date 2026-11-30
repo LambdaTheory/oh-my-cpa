@@ -256,3 +256,28 @@ describe('the join-managed control', () => {
     expect(screen.queryByText('没写成功，没有改动任何卡')).toBeNull();
   });
 });
+
+describe('the join request body', () => {
+  // The real handler decodes with DisallowUnknownFields, so a body carrying any key the contract does
+  // not name is a 400 and the join never starts (contract 5.3). These assertions pin the exact shape
+  // the console sends, so a field the backend rejects cannot pass the suite again.
+  it('carries only cards, each naming its pool and the numbers the sheet showed', async () => {
+    joinMock.mockResolvedValue({ managed: { provider: 'codex', state: 'running' }, applies: [] } as unknown as LendingManagedJoinResponse);
+    const value = pool();
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    await waitFor(() => expect(joinMock).toHaveBeenCalledTimes(1));
+    const [, body] = joinMock.mock.calls[0];
+    expect(body).toEqual({
+      cards: [
+        { pool_id: 'codex:pro', auth_index: 'a1', name: 'codex-a.json', current_priority: 0, target_priority: 10 },
+      ],
+    });
+    // A field the backend does not know is the whole failure mode this test guards: assert absence
+    // explicitly so re-adding any request-level switch turns this red even if the type lets it compile.
+    expect(Object.keys(body).sort()).toEqual(['cards']);
+    expect(Object.keys(body.cards[0]).sort()).toEqual(
+      ['auth_index', 'current_priority', 'name', 'pool_id', 'target_priority'],
+    );
+  });
+});

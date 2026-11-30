@@ -83,7 +83,7 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
   }, [queryClient]);
 
   const mutation = useMutation({
-    mutationFn: () => joinLendingManaged(provider, { configure_first: true, cards }),
+    mutationFn: () => joinLendingManaged(provider, { cards }),
     onSuccess: (response) => {
       // The backend only leaves `not_managed` when every attempted pool wrote in full; a partial
       // run keeps the provider unmanaged and hands back the per-pool batches.

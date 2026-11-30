@@ -65,8 +65,13 @@ export interface LendingManagedListResponse {
   providers: LendingManagedStatus[];
 }
 
-/** One card in a write request; `name` is the CPA file name the gateway addresses, not the display name. */
+/**
+ * One card in a join request; `name` is the CPA file name the gateway addresses, not the display
+ * name. The card names the pool it belongs to because one join covers several pools (contract 5.3);
+ * a join always configures first, so there is no request-level switch for it.
+ */
 export interface LendingManagedCardRequest {
+  pool_id: string;
   auth_index: string;
   name: string;
   current_priority: number | null;
@@ -74,7 +79,6 @@ export interface LendingManagedCardRequest {
 }
 
 export interface LendingManagedJoinRequest {
-  configure_first: boolean;
   cards: LendingManagedCardRequest[];
 }
 
