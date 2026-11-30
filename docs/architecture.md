@@ -2536,9 +2536,11 @@ window stays hosted, and `idle` means no pool has usable advice. A write the loo
 not deliver changed nothing, so it is retried once on the next pass and only then stops
 hosting; the `error_code` separates the halves: `gateway_unavailable` when the gateway
 could not be reached, `record_unavailable` when the new-value record could not be stored.
-A join asks the same question the loop does: a provider with no usable advice is refused
-rather than reported as hosting, and a batch the engine flagged `needs_review` does not
-start hosting. An unconfirmed card is retried by reading
+A join refuses only what AC-39 refuses: a provider with no pool, or one whose cards all
+merely lack a long-window reading. An eligible provider whose readings are temporarily
+incomparable still joins, straight into the loop's own standby state - idle, the loop's
+reason, no next-earliest bound - and writes no card. A batch the engine flagged
+`needs_review` does not start hosting. An unconfirmed card is retried by reading
 the live value first: a value that already arrived is `already_applied` and uses none of
 the day's writes, and only a second unconfirmed result pauses with `unknown`. An
 unrecorded batch pauses with `needs_review`. An in-pass automatic retry counts only the

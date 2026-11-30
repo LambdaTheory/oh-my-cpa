@@ -224,21 +224,64 @@ func TestJoinDoesNotStartOnAReviewBatch(t *testing.T) {
 	}
 }
 
-// G7: a provider whose pools have no usable advice must not join as if it could
-// host, even when the eligibility verdict accepts it for a different reason.
-func TestJoinRefusesWithoutUsableAdvice(t *testing.T) {
+// G7 correction: a provider whose readings are temporarily incomparable is still
+// eligible. It joins into the loop's own standby state instead of being refused,
+// writes nothing, and publishes no "next earliest" bound.
+func TestJoinWithoutUsableAdviceStillStartsIdle(t *testing.T) {
 	env := newTestEnv(t)
-	// One advised pool keeps the provider eligible, but the only pool the join
-	// would write holds no usable advice.
-	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 1000)))
-	env.advice.Pools[0].State = quota.LendingStateNoAdvice
-	env.advice.Pools[0].Cards = []quota.LendingCard{holdCard("a", "a.json", quota.LendingReasonReadingStale)}
+	env.advice = adviceWith(quota.LendingPool{
+		ID: "codex:pro", Provider: "codex", PlanType: "pro", State: quota.LendingStateNoAdvice,
+		Cards: []quota.LendingCard{holdCard("a", "a.json", quota.LendingReasonReadingStale)},
+	})
 
-	if _, err := env.service.Join(context.Background(), "codex", JoinRequest{}); err == nil {
-		t.Fatal("a join without usable advice must be refused")
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{})
+	if err != nil {
+		t.Fatalf("an eligible provider with no usable advice must still join: %v", err)
 	}
-	if env.writer.callCount() != 0 {
-		t.Fatalf("the refused join must not write: calls=%d", env.writer.callCount())
+	if result.Managed.State != StateIdle || result.Managed.ReasonCode != ReasonReadingStale {
+		t.Fatalf("the join must stand by with the loop's reason: %+v", result.Managed)
+	}
+	if result.Managed.NextEarliestMS != nil {
+		t.Fatalf("a standby join publishes no next earliest: %+v", result.Managed)
+	}
+	if env.writer.callCount() != 0 || len(result.Applies) != 0 {
+		t.Fatalf("a standby join writes nothing: calls=%d applies=%d", env.writer.callCount(), len(result.Applies))
+	}
+	stored, found, err := env.store.GetManagedProvider(context.Background(), "codex")
+	if err != nil || !found || stored.State != StateIdle || stored.ReasonCode != ReasonReadingStale {
+		t.Fatalf("the standby state must be the stored one: %+v found=%v err=%v", stored, found, err)
+	}
+}
+
+// AC-38 still holds after the eligibility correction: a confirmation sheet whose
+// advice expired before the write must not start hosting, and the engine's own
+// re-check leaves the stale numbers unwritten.
+func TestJoinWithAConfirmedSheetDoesNotStartWhenAdviceExpired(t *testing.T) {
+	env := newTestEnv(t)
+	env.advice = adviceWith(quota.LendingPool{
+		ID: "codex:pro", Provider: "codex", PlanType: "pro", State: quota.LendingStateNoAdvice,
+		Cards: []quota.LendingCard{holdCard("a", "a.json", quota.LendingReasonReadingStale)},
+	})
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		cards := make([]WriteCardResult, 0, len(request.Cards))
+		for _, card := range request.Cards {
+			cards = append(cards, WriteCardResult{AuthIndex: card.AuthIndex, Name: card.Name,
+				Status: CardSkippedAdvice, TargetPriority: card.TargetPriority, ErrorCode: CardSkippedAdvice})
+		}
+		return WriteResult{BatchID: "batch-expired", Result: WriteNothingWritten, Cards: cards}, nil
+	}
+	current := 0
+	result, err := env.service.Join(context.Background(), "codex", JoinRequest{Cards: []JoinCard{{
+		PoolID: "codex:pro", AuthIndex: "a", Name: "a.json", CurrentPriority: &current, TargetPriority: 10,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Managed.State != StateNotManaged {
+		t.Fatalf("an expired confirmation must not start hosting: %+v", result.Managed)
+	}
+	if _, found, err := env.store.GetManagedProvider(context.Background(), "codex"); err != nil || found {
+		t.Fatalf("hosting was written anyway: found=%v err=%v", found, err)
 	}
 }
 

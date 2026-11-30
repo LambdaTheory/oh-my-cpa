@@ -53,12 +53,6 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 		return JoinResult{}, fmt.Errorf("%w: %s", ErrProviderNotManageable, blocked)
 	}
 	pools := poolsForProvider(advice, normalized)
-	// The loop's own rule decides whether this provider can host at all: without
-	// usable advice it would park as idle on the next pass, so a join must not
-	// report it as running now.
-	if !hasUsableAdvice(pools) {
-		return JoinResult{}, fmt.Errorf("%w: %s", ErrProviderNotManageable, noAdviceReason(pools))
-	}
 	if err := validateJoinCards(request.Cards, pools); err != nil {
 		return JoinResult{}, err
 	}
@@ -199,19 +193,29 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 
 	// Q-7: hosting starts when the projection has usable advice, even when no card
 	// needs a change; idle is reserved for a provider whose advice is unusable.
-	// Join only accepts eligible providers, so a successful join is running.
-	next, err := s.nextEarliestMS(ctx, pools, nowMS)
-	if err != nil {
-		return JoinResult{}, err
-	}
+	// An eligible provider whose readings are temporarily incomparable still joins:
+	// it hosts in the same standby state the loop would put it in on the next pass,
+	// with the loop's own reason, and publishes no "next earliest" bound because
+	// nothing is scheduled. Eligibility (a pool exists, and not every card merely
+	// lacks a long window) is still refused earlier, where no refresh can help.
 	state := ProviderState{
-		Provider:       normalized,
-		State:          StateRunning,
-		ReasonCode:     ReasonJoined,
-		Reason:         reasonText(ReasonJoined),
-		SinceMS:        nowMS,
-		NextEarliestMS: next,
-		UpdatedAtMS:    nowMS,
+		Provider:    normalized,
+		State:       StateRunning,
+		ReasonCode:  ReasonJoined,
+		Reason:      reasonText(ReasonJoined),
+		SinceMS:     nowMS,
+		UpdatedAtMS: nowMS,
+	}
+	if !hasUsableAdvice(pools) {
+		state.State = StateIdle
+		state.ReasonCode = noAdviceReason(pools)
+		state.Reason = reasonText(state.ReasonCode)
+	} else {
+		next, err := s.nextEarliestMS(ctx, pools, nowMS)
+		if err != nil {
+			return JoinResult{}, err
+		}
+		state.NextEarliestMS = next
 	}
 	if len(adjustment) > 0 {
 		state.LastAdjustment = &Adjustment{

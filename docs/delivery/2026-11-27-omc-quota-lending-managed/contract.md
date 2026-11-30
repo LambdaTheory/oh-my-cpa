@@ -57,7 +57,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | 409 | `lending_disabled` | 总开关关着（网页关或部署侧强关）：本功能的一切写入，含撤回，都被拒绝；只允许暂停、全部暂停、退出托管与读取 | 没有 |
 | 409 | `lending_env_forced` | 部署侧强关时改网页设置或通知级别 | 没有 |
 | 409 | `lending_already_managed` | 对一个已在托管的供应商再次加入 | 没有 |
-| 400 | `lending_provider_not_manageable` | 供应商不能出建议（AC-39），或请求里的池 / 卡不属于它 | 没有 |
+| 400 | `lending_provider_not_manageable` | 供应商不符合 AC-39 资格（没有池；或所有卡都只缺长窗口），或请求里的池 / 卡不属于它 | 没有 |
 | 503 | `lending_engine_unavailable` | 写入引擎还没有装配 | 没有 |
 | 503 | `lending_advice_unavailable` | 加入托管时读不到建议 | 没有 |
 | 409 | `lending_managed_active` | 供应商处于 running / idle 时撤回；提示先暂停 | 没有 |
@@ -411,7 +411,7 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 ```
 
 - 加入托管一定**先配好**，没有「不先配」的开关：`cards` 是确认单上的清单，先按 2.1 的形状写这个供应商下这些卡，**清单上的每一张都必须是 `applied` 或 `already_applied` 才开启托管**。批次级 `success` 不够，批次级 `needs_review` 同样不够（那批可能已把数字写进 CPA，但记录证明不了，要人核对）：被写前核对跳过（`skipped_*`）、`refused`、`readback_mismatch`、`unknown`、`record_failed`、`not_attempted` 都算没配上，不开启，已写的保留可撤回，返回 `applies` 结果。清单交给引擎，引擎对着当场重算的建议逐张核对，对不上的卡按 2.3 跳过，不按清单以外自己重算。
-- 加入本身要过一个可用建议的门：`lendingBoard` 给出这个供应商的池之后，**至少一个池有可用建议**才受理，否则 400 `lending_provider_not_manageable`，原因是该池没有可用建议的原因码。受理之后若下一个循环拍算出的建议不可用，它照样会落 `idle`；这个门只是不让一个当场就托管不了的供应商显示成「已托管」。
+- 准入只按 AC-39 判资格，不看这一拍有没有可比读数：没有池、或所有卡都只是缺长窗口（刷新也补不回来）才 400 `lending_provider_not_manageable`。符合资格、只是读数暂时不可比（暂无建议、读数过期、只剩一张能比）的供应商**可以加入**：空确认单时不写任何卡，`managed.state` 直接是 `idle`，原因码复用循环的判定（`no_advice` / `reading_stale` / `pool_too_small`），不填「下次最早」（没有排期）；下一个循环拍会照常把它算成同一状态。有可用建议且没有要改的卡时是 `running`，不受影响。
 - `cards` 与 `/apply` 同形，可以包含多个池的卡；每个池分别成批。空清单表示按当场建议写入全部「要改」的卡。
 - 响应：`{"managed": <状态对象>, "applies": [<批次响应>...]}`。一个供应商可能有多个池，所以这里是**列表**：每个实际尝试的池一条，形状与 2.2 的批次响应相同（含 `revert` 与逐张 `display_name`），另带 `pool_id`、`provider`、`source`；没有要配的卡时 `applies: []`。一个池失败就停止后面的池，`managed.state` 保持 `not_managed`，已写的卡保留可撤回。
 
