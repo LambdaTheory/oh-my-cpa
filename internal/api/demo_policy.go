@@ -271,6 +271,10 @@ var demoPolicy = []demoPolicyRule{
 	{http.MethodGet, "/api/v1/management/quota", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/quota/{authIndex}", demoAllow, ""},
 	{http.MethodPost, "/api/v1/management/quota/refresh", demoAllow, ""},
+	// Managed lending's reads are answered from the demo's own empty state; every
+	// write would need a real gateway credential to act on.
+	{http.MethodGet, "/api/v1/management/quota/lending/managed", demoAllow, ""},
+	{http.MethodGet, "/api/v1/management/quota/lending/settings", demoAllow, ""},
 
 	// Account auto-management. The background loop that would write CPA is never
 	// started in a demo, so these routes only move the demo's own in-memory roster
@@ -404,11 +408,23 @@ var demoPolicy = []demoPolicyRule{
 	{http.MethodPatch, "/api/v1/management/auth-files/excluded-models", demoRefuse, "changing a provider's excluded models is disabled"},
 	{http.MethodPost, "/api/v1/management/quota/reset", demoRefuse, "resetting a credential's quota is disabled"},
 	{http.MethodPost, "/api/v1/management/quota/clear-cooldown", demoRefuse, "changing a credential's cooldown is disabled"},
+	{http.MethodPut, "/api/v1/management/quota/lending/settings", demoRefuse, "managed lending writes to gateway credentials and is disabled in a demo"},
+	{http.MethodPost, "/api/v1/management/quota/lending/managed/providers/{provider}", demoRefuse, "managed lending writes to gateway credentials and is disabled in a demo"},
+	{http.MethodDelete, "/api/v1/management/quota/lending/managed/providers/{provider}", demoRefuse, "managed lending writes to gateway credentials and is disabled in a demo"},
+	{http.MethodPost, "/api/v1/management/quota/lending/managed/providers/{provider}/pause", demoRefuse, "managed lending writes to gateway credentials and is disabled in a demo"},
+	{http.MethodPost, "/api/v1/management/quota/lending/managed/providers/{provider}/resume", demoRefuse, "managed lending writes to gateway credentials and is disabled in a demo"},
+	{http.MethodPost, "/api/v1/management/quota/lending/managed/pause-all", demoRefuse, "managed lending writes to gateway credentials and is disabled in a demo"},
 	{http.MethodGet, "/api/v1/management/quota/warmup/settings", demoAllow, "read warmup settings"},
 	{http.MethodGet, "/api/v1/management/quota/warmup/credentials/{authIndex}", demoAllow, "read credential warmup state"},
 	{http.MethodPut, "/api/v1/management/quota/warmup/settings", demoRefuse, "automatic consuming requests require a real operator"},
 	{http.MethodPut, "/api/v1/management/quota/warmup/credentials/{authIndex}", demoRefuse, "automatic consuming requests require a real operator"},
 	{http.MethodPost, "/api/v1/management/quota/warmup/credentials/{authIndex}/run", demoRefuse, "warmup consumes real subscription entitlement"},
+	// Quota-lending writes change CPA priorities, and the demonstration has no
+	// write path or adjustment history to read back.
+	{http.MethodPost, "/api/v1/management/quota/lending/apply", demoRefuse, "quota lending writes are unavailable in the demonstration"},
+	{http.MethodGet, "/api/v1/management/quota/lending/batches/{batchID}/revert", demoRefuse, "the demonstration has no lending batch to revert"},
+	{http.MethodPost, "/api/v1/management/quota/lending/batches/{batchID}/revert", demoRefuse, "quota lending writes are unavailable in the demonstration"},
+	{http.MethodGet, "/api/v1/management/quota/lending/adjustments", demoRefuse, "the demonstration has no lending adjustment history"},
 	{http.MethodPost, "/api/v1/management/quota/redeem-credit", demoRefuse, "redeeming a reset credit is disabled: it spends a real entitlement"},
 }
 

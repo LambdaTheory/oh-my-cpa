@@ -30,11 +30,12 @@
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { createFakeCpaServer, FAKE_CPA_MANAGEMENT_KEY } from '../fake-cpa.mjs';
+import { createLendingControlServer } from './lending-managed/control.mjs';
+import { restartApplication } from './lending-managed/app-restart.mjs';
 import { isolatedAppEnvironment } from './environment.mjs';
 import { closeBrowser, closeServer, launchBrowser, stopProcess } from './lifecycle.mjs';
 
@@ -45,6 +46,12 @@ const mode = process.argv.includes('--check') ? 'check' : process.argv.includes(
 const HERO = mode === 'run' ? (process.env.OMC_LENDING_FIXTURE?.trim() || 'hero') : 'hero';
 const PASSWORD = FAKE_CPA_MANAGEMENT_KEY;
 const BINARY = path.resolve(root, process.env.OMCPA_BROWSER_BINARY?.trim() || 'tmp/omc-lending.exe');
+// Settings a suite needs the application to see (a faster background loop, its
+// on/off switch) travel as OMCPA_* like any deployment setting. These two name
+// tools of this script, not settings, so they stay out of the application.
+const TOOL_ONLY_ENV = new Set(['OMCPA_BROWSER_BINARY', 'OMCPA_SEED_USAGE_BINARY']);
+const appPassthrough = Object.fromEntries(Object.entries(process.env)
+  .filter(([name]) => /^OMCPA_/i.test(name) && !TOOL_ONLY_ENV.has(name.toUpperCase())));
 
 function port(name, fallback) {
   const raw = process.env[name];
@@ -90,6 +97,29 @@ function assertBinary() {
   }
 }
 
+// The application's own settings. A restart relaunches with exactly this set, so
+// the environment variables are built once and must not depend on run state.
+function applicationEnvironment() {
+  return isolatedAppEnvironment({
+    ...appPassthrough,
+    OMCPA_LISTEN_ADDR: `127.0.0.1:${APP_PORT}`,
+    OMCPA_BASE_PATH: '/omc',
+    OMCPA_DATA_DIR: dataDir,
+    OMCPA_MASTER_KEY: 'fixture-master-key-for-the-lending-experience',
+    OMCPA_CPA_BASE_URL: `http://127.0.0.1:${CPA_PORT}`,
+    OMCPA_CPA_MANAGEMENT_KEY: PASSWORD,
+    OMCPA_CPA_USAGE_ADDR: '',
+    OMCPA_USAGE_INGEST_ENABLED: 'false',
+    OMCPA_UPDATE_CHECK_ENABLED: 'false',
+    OMCPA_UPDATE_CHECK_ON_PAGE_LOAD: 'false',
+    // N4: a caller may point the console at its own public address, which is how
+    // a notification's page link is checked; unset keeps what a deployment gets.
+    OMCPA_PUBLIC_URL: process.env.OMCPA_PUBLIC_URL ?? '',
+    OMCPA_VERSION: 'v0.1.0-lending-experience',
+    TZ: 'Asia/Shanghai',
+  });
+}
+
 async function startEnvironment() {
   assertBinary();
   fs.mkdirSync(dataDir, { recursive: true });
@@ -100,64 +130,74 @@ async function startEnvironment() {
   });
 
   const appLog = fs.createWriteStream(logPath, { flags: 'a' });
-  const appProcess = spawn(BINARY, [], {
-    cwd: root,
-    windowsHide: true,
-    env: isolatedAppEnvironment({
-      OMCPA_LISTEN_ADDR: `127.0.0.1:${APP_PORT}`,
-      OMCPA_BASE_PATH: '/omc',
-      OMCPA_DATA_DIR: dataDir,
-      OMCPA_MASTER_KEY: 'fixture-master-key-for-the-lending-experience',
-      OMCPA_CPA_BASE_URL: `http://127.0.0.1:${CPA_PORT}`,
-      OMCPA_CPA_MANAGEMENT_KEY: PASSWORD,
-      OMCPA_CPA_USAGE_ADDR: '',
-      OMCPA_USAGE_INGEST_ENABLED: 'false',
-      OMCPA_UPDATE_CHECK_ENABLED: 'false',
-      OMCPA_UPDATE_CHECK_ON_PAGE_LOAD: 'false',
-      OMCPA_PUBLIC_URL: '',
-      OMCPA_VERSION: 'v0.1.0-lending-experience',
-      TZ: 'Asia/Shanghai',
-    }),
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  appProcess.stdout.on('data', (chunk) => appLog.write(chunk));
-  appProcess.stderr.on('data', (chunk) => appLog.write(chunk));
-
-  const stopApp = async () => {
-    appLog.end();
-    await stopProcess(appProcess, 5000);
-    await closeServer(fakeCpa.server);
+  const launchApp = () => {
+    const child = spawn(BINARY, [], {
+      cwd: root,
+      windowsHide: true,
+      env: applicationEnvironment(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout.on('data', (chunk) => appLog.write(chunk));
+    child.stderr.on('data', (chunk) => appLog.write(chunk));
+    return child;
   };
-
-  try {
-    await waitFor(appURL);
-    const login = await fetch(`${appURL}/api/auth/login`, {
+  const login = async () => {
+    const response = await fetch(`${appURL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password: PASSWORD }),
     });
-    if (login.status !== 200) throw new Error(`login returned ${login.status}`);
-    const cookie = (login.headers.getSetCookie?.() ?? []).map((entry) => entry.split(';')[0]).join('; ');
-    await fetch(`${appURL}/api/v1/preferences/omc_quota_auto_refresh`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: cookie },
-      body: JSON.stringify({ interval_minutes: 0, refresh_on_reset: false }),
-    });
+    if (response.status !== 200) throw new Error(`login returned ${response.status}`);
+    return (response.headers.getSetCookie?.() ?? []).map((entry) => entry.split(';')[0]).join('; ');
+  };
 
-    const seed = async () => {
+  const environment = {
+    fakeCpa,
+    appProcess: null,
+    cookie: '',
+    async seed() {
       const response = await fetch(`${appURL}/api/v1/management/quota/refresh`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        headers: { 'Content-Type': 'application/json', Cookie: environment.cookie },
         body: JSON.stringify({ auth_indexes: fakeCpa.fixture.lendingAuthIndexes() }),
       });
       if (response.status !== 200) throw new Error(`seed refresh returned ${response.status}: ${await response.text()}`);
       return response.status;
-    };
-    await seed();
+    },
+    // N6: only the application process. The fake CPA, its clock and the data
+    // directory stay untouched; the session is fetched again because a stopped
+    // process can drop the one it issued.
+    async restart() {
+      const restarted = await restartApplication({
+        stop: () => stopProcess(environment.appProcess, 5000),
+        launch: launchApp,
+        waitUntilReady: () => waitFor(appURL),
+        login,
+      });
+      environment.appProcess = restarted.appProcess;
+      environment.cookie = restarted.session;
+      return environment.appProcess.pid;
+    },
+    async stop() {
+      appLog.end();
+      await stopProcess(environment.appProcess, 5000);
+      await closeServer(fakeCpa.server);
+    },
+  };
 
-    return { fakeCpa, appProcess, cookie, seed, stop: stopApp };
+  environment.appProcess = launchApp();
+  try {
+    await waitFor(appURL);
+    environment.cookie = await login();
+    await fetch(`${appURL}/api/v1/preferences/omc_quota_auto_refresh`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: environment.cookie },
+      body: JSON.stringify({ interval_minutes: 0, refresh_on_reset: false }),
+    });
+    await environment.seed();
+    return environment;
   } catch (error) {
-    await stopApp().catch(() => {});
+    await environment.stop().catch(() => {});
     throw error;
   }
 }
@@ -255,15 +295,24 @@ async function checkHero() {
     const poolNode = page.locator('[data-lending-pool]');
     await poolNode.waitFor({ timeout: 20_000 });
     report(check, 'lending page pool state is advised', await poolNode.getAttribute('data-lending-state') === 'advised');
-    const verdict = (await page.locator('[data-lending-pool-verdict]').innerText()).trim();
-    report(check, 'the pool headline says one card needs a change', verdict.includes('1 张要改'), verdict);
+    const verdictCount = await page.locator('[data-lending-pool-verdict]').count();
+    report(check, 'the pool title row carries no verdict tag', verdictCount === 0, `count=${verdictCount}`);
     const sentence = (await page.locator('[data-lending-sentence]').innerText()).replace(/[ ]+/g, ' ').trim();
-    report(check, 'the sentence names B at -10 and leaves A alone',
-      sentence.includes('codex-demo-b') && /-10|−10/.test(sentence) && sentence.includes('codex-demo-a') && sentence.includes('不用动'), sentence);
+    report(check, 'the sentence names only B at -10',
+      sentence.includes('codex-demo-b') && /-10|−10/.test(sentence) && !sentence.includes('codex-demo-a'), sentence);
     const rowA = await page.locator('[data-lending-card="auth-lend-hero-a"]').innerText();
     const rowB = await page.locator('[data-lending-card="auth-lend-hero-b"]').innerText();
-    report(check, 'A row says no change', rowA.includes('不用改') && !rowA.includes('要改'), rowA.replace(/[ ]+/g, ' ').trim());
-    report(check, 'B row says now 0, suggests -10 and needs a change', rowB.includes('0') && /-10|−10/.test(rowB) && rowB.includes('要改'), rowB.replace(/[ ]+/g, ' ').trim());
+    report(check, 'A row carries no change tag and no way to the field',
+      !rowA.includes('不用改') && !rowA.includes('要改') && (await page.locator('[data-lending-card="auth-lend-hero-a"] [data-lending-go]').count()) === 0,
+      rowA.replace(/[ ]+/g, ' ').trim());
+    report(check, 'B row says now 0, suggests -10 and offers the field',
+      rowB.includes('0') && /-10|−10/.test(rowB) && !rowB.includes('要改')
+        && (await page.locator('[data-lending-card="auth-lend-hero-b"] [data-lending-go]').count()) === 1,
+      rowB.replace(/[ ]+/g, ' ').trim());
+    // This environment runs a backend that does not send `write_enabled` yet, so the advice must
+    // render without either write control (AC-50).
+    report(check, 'a backend without write_enabled offers no write control',
+      (await page.locator('[data-lending-apply]').count()) === 0 && (await page.locator('[data-lending-revert-bar]').count()) === 0);
     const goLink = page.locator('[data-lending-card="auth-lend-hero-b"] [data-lending-go="page"]');
     const goHref = (await goLink.getAttribute('href')) || '';
     report(check, 'B offers the way to the field without a number', (await goLink.count()) === 1 && goHref.includes('auth-lend-hero-b') && !goHref.includes('10'), goHref);
@@ -311,49 +360,6 @@ async function reseed() {
 }
 async function run() {
   const environment = await startEnvironment();
-  const control = http.createServer(async (request, response) => {
-    if (request.method === 'POST' && request.url === '/reseed') {
-      try {
-        environment.fakeCpa.fixture.setLendingFixture(HERO);
-        const status = await environment.seed();
-        response.writeHead(200, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ ok: true, seedStatus: status, seededAt: new Date().toISOString() }));
-      } catch (error) {
-        response.writeHead(500, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ ok: false, error: String(error?.message ?? error) }));
-      }
-      return;
-    }
-    if (request.method === 'GET' && request.url === '/requests') {
-      response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({
-        requests: environment.fakeCpa.requests.map(({ method, path, query }) => ({ method, path, query })),
-      }));
-      return;
-    }
-    if (request.method === 'GET' && request.url === '/status') {
-      response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ ok: true, url: pageURL, lendingUrl: lendingURL }));
-      return;
-    }
-    response.writeHead(404, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ error: 'not found' }));
-  });  await new Promise((resolve, reject) => {
-    control.once('error', reject);
-    control.listen(CONTROL_PORT, '127.0.0.1', resolve);
-  });
-
-  let stopping = false;
-  const stop = async (code = 0) => {
-    if (stopping) return;
-    stopping = true;
-    await new Promise((resolve) => control.close(resolve));
-    await environment.stop().catch(() => {});
-    process.exit(code);
-  };
-  process.on('SIGINT', () => { void stop(0); });
-  process.on('SIGTERM', () => { void stop(0); });
-
   const state = {
     url: pageURL,
     lendingUrl: lendingURL,
@@ -367,14 +373,70 @@ async function run() {
     appPid: environment.appProcess.pid,
     startedAt: new Date().toISOString(),
   };
-  fs.mkdirSync(path.dirname(statePath), { recursive: true });
-  fs.writeFileSync(statePath, JSON.stringify(state, null, 2) + String.fromCharCode(10));  console.log('lending experience environment ready');
+  const writeState = () => {
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(statePath, JSON.stringify(state, null, 2) + String.fromCharCode(10));
+  };
+  // The fake CPA's controls (clock, injected failures, direct edits, restart) come
+  // from the shared module so a suite can drive this environment and an
+  // in-process fixture through the same client. The host adds the two routes that
+  // need the application.
+  const control = createLendingControlServer({
+    fakeCpa: environment.fakeCpa,
+    extraRoutes: {
+      'POST /reseed': async () => {
+        environment.fakeCpa.fixture.setLendingFixture(HERO);
+        const seedStatus = await environment.seed();
+        return { payload: { ok: true, seedStatus, seededAt: new Date().toISOString() } };
+      },
+      // N6: the application alone restarts; the fake CPA and the data directory
+      // keep their state, and the recorded PID moves with the new process.
+      'POST /app/restart': async () => {
+        const appPid = await environment.restart();
+        state.appPid = appPid;
+        state.restartedAt = new Date().toISOString();
+        writeState();
+        return { payload: { ok: true, appPid } };
+      },
+      'GET /status': async () => ({
+        payload: {
+          ok: true,
+          url: pageURL,
+          lendingUrl: lendingURL,
+          clockMS: environment.fakeCpa.fixture.now(),
+        },
+      }),
+    },
+  });
+  await new Promise((resolve, reject) => {
+    control.once('error', reject);
+    control.listen(CONTROL_PORT, '127.0.0.1', resolve);
+  });
+
+  let stopping = false;
+  const stop = async (code = 0) => {
+    if (stopping) return;
+    stopping = true;
+    await closeServer(control).catch(() => {});
+    await environment.stop().catch(() => {});
+    process.exit(code);
+  };
+  process.on('SIGINT', () => { void stop(0); });
+  process.on('SIGTERM', () => { void stop(0); });
+
+  writeState();
+  console.log('lending experience environment ready');
   console.log(`URL:       ${pageURL}`);
   console.log(`lending:   ${lendingURL}`);
   console.log(`password:  ${PASSWORD}`);
   console.log(`fake CPA:  http://127.0.0.1:${CPA_PORT}`);
+  console.log(`control:   http://127.0.0.1:${CONTROL_PORT}`);
   console.log(`state:     ${path.relative(root, statePath)}`);
   console.log(`log:       ${path.relative(root, logPath)}`);
+  console.log('write controls: inject failures/delays (`POST /write-rules`), edit a card (`POST /priority`),');
+  console.log('                refill a window (`POST /refill`), advance the clock (`POST /clock`),');
+  console.log('                simulate a gateway restart (`POST /restart`), restart only the');
+  console.log('                application (`POST /app/restart`); inspect calls at `GET /requests`.');
   console.log('reseed:    node scripts/acceptance/lending-experience-env.mjs --reseed');
   console.log(`stop:      stop this node process (PID ${process.pid}); the app (PID ${environment.appProcess.pid}) stops with it`);
 

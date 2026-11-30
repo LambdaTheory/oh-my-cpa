@@ -562,6 +562,7 @@ func lendingBoard(kinds map[string][]int, analyses []lendingCardAnalysis) (strin
 	bestKind := ""
 	bestCount := 0
 	var bestReset int64
+	found := false
 	for kind, indexes := range kinds {
 		reset := int64(math.MaxInt64)
 		for _, index := range indexes {
@@ -570,16 +571,19 @@ func lendingBoard(kinds map[string][]int, analyses []lendingCardAnalysis) (strin
 			}
 		}
 		better := len(indexes) > bestCount
-		if len(indexes) == bestCount && bestKind != "" {
+		if len(indexes) == bestCount && found {
 			better = reset < bestReset || (reset == bestReset && kind < bestKind)
 		}
 		if better {
 			bestKind = kind
 			bestCount = len(indexes)
 			bestReset = reset
+			found = true
 		}
 	}
-	if bestKind == "" {
+	// Claude numbers its windows only by ID and leaves Kind empty, so the empty
+	// string is a valid board kind and cannot double as "no board".
+	if !found {
 		return "", nil
 	}
 	return bestKind, kinds[bestKind]

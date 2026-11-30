@@ -70,6 +70,13 @@ import { touchErgonomics } from './probes/touchErgonomics.mjs';
 import { scrollSmoothing } from './probes/scrollSmoothing.mjs';
 import { requestListTouch } from './probes/requestListTouch.mjs';
 import { oauthWindowWarmup, oauthManagement, oauthVertexImport, oauthModelRules, oauthTokenCapacity, oauthAuthorizationOutcomes, oauthWorkspaceScale, oauthPluginConnections, quotaLending, oauthManagementFixtures, oauthManagementProbeRoutes } from './probes/oauthManagement.mjs';
+import {
+  managedEntryScenario,
+  managedNarrowScenario,
+  managedSettingsScenario,
+  managedStateScenario,
+} from './lending-managed-probes/probes.mjs';
+import { managedFixtures } from './lending-managed-probes/fixtures.mjs';
 import { customIconLibrary, customIconProbeRoutes, iconPickerStacking, pickerCatalog, pickerProvider, providerIconPick, providerModelPicker } from './probes/providerConsole.mjs';
 import { routePreloading } from './probes/routePreloading.mjs';
 import { systemInformationNarrow, systemInformationPage, systemVersionFeedback, systemHealthAnomalies, systemUpdateIndicator, systemFixtures } from './probes/systemInformation.mjs';
@@ -112,6 +119,13 @@ const pricingBookWrites = [];
 const configBackupsLog = [];
 /** The live routing scenario's fixture, which the probe tells when a request is stored. */
 const routingLive = routingFixtures();
+const managedEntry = managedEntryScenario();
+const managedSettings = managedSettingsScenario();
+const managedRunning = managedStateScenario('running');
+const managedIdle = managedStateScenario('idle');
+const managedPaused = managedStateScenario('paused');
+const managedFailed = managedStateScenario('failed');
+const managedNarrow = managedNarrowScenario();
 
 const routeErrorFixtures = () => [
   [(url) => url.pathname.endsWith('/dashboard'), () => chartDashboard],
@@ -295,9 +309,62 @@ export const SCENARIOS = [
   },
   {
     id: 'quota-lending',
-    name: 'the OAuth entry stays inline and the lending page carries the complete advice',
-    options: { viewport: { width: 1440, height: 900 }, routes: oauthManagementProbeRoutes() },
+    name: 'the OAuth entry names only a count and the lending page applies, reads back and undoes its advice',
+    options: {
+      viewport: { width: 1440, height: 900 },
+      // The page always reads the managed list so the header can offer "pause all";
+      // no provider is managed in this scenario.
+      routes: [
+        ...oauthManagementProbeRoutes(),
+        [
+          (url, method) => method === 'GET' && url.pathname.endsWith('/management/quota/lending/managed'),
+          () => ({ providers: [] }),
+        ],
+      ],
+    },
     run: quotaLending,
+  },
+  {
+    id: 'quota-lending-managed-entry',
+    name: 'the OAuth entry counts what to change and adds one light marker while a provider is managed',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedEntry.clock) },
+    run: managedEntry.run,
+  },
+  {
+    id: 'quota-lending-managed-settings',
+    name: 'the managed-lending switch and its notification level persist, and a deployment force-off wins',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedSettings.clock) },
+    run: managedSettings.run,
+  },
+  {
+    id: 'quota-lending-managed-running',
+    name: 'the running bar reads the same on every pool of one provider, with only the actions that state allows',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedRunning.clock) },
+    run: managedRunning.run,
+  },
+  {
+    id: 'quota-lending-managed-idle',
+    name: 'the idle bar reads the same on every pool of one provider, with only the actions that state allows',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedIdle.clock) },
+    run: managedIdle.run,
+  },
+  {
+    id: 'quota-lending-managed-paused',
+    name: 'the paused bar reads the same on every pool of one provider, with only the actions that state allows',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedPaused.clock) },
+    run: managedPaused.run,
+  },
+  {
+    id: 'quota-lending-managed-failed',
+    name: 'the failed bar reads the same on every pool of one provider, with only the actions that state allows',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedFailed.clock) },
+    run: managedFailed.run,
+  },
+  {
+    id: 'quota-lending-managed-narrow',
+    name: 'the managed bar fits a phone, its records stack, and the leave confirmation takes the width',
+    options: { viewport: { width: 320, height: 850 }, routes: managedFixtures(managedNarrow.clock) },
+    run: managedNarrow.run,
   },
   { id: 'oauth-window-warmup', name: 'OAuth window warmup settings and guarded phone editor', options: { routes: oauthManagementProbeRoutes() }, run: oauthWindowWarmup },
   { id: 'oauth-vertex-import', name: 'Vertex import file lifecycle', options: {routes: oauthManagementProbeRoutes()}, run: oauthVertexImport },

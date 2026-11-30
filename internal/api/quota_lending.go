@@ -18,31 +18,42 @@ type lendingOverviewDTO struct {
 	Pools         []lendingPoolDTO     `json:"pools"`
 	UnpooledCount int                  `json:"unpooled_count"`
 	Unpooled      []lendingUnpooledDTO `json:"unpooled"`
+	WriteEnabled  bool                 `json:"write_enabled"`
 }
 
 type lendingDetailDTO struct {
 	GeneratedAtMS       int64           `json:"generated_at_ms"`
 	Pool                *lendingPoolDTO `json:"pool"`
 	UnpooledReasonCodes []string        `json:"unpooled_reason_codes"`
+	WriteEnabled        bool            `json:"write_enabled"`
 }
 
 type lendingPoolDTO struct {
-	ID               string                  `json:"id"`
-	Provider         string                  `json:"provider"`
-	PlanType         string                  `json:"plan_type"`
-	PlanLabel        string                  `json:"plan_label,omitempty"`
-	WindowKind       string                  `json:"window_kind,omitempty"`
-	State            string                  `json:"state"`
-	ValidUntilMS     *int64                  `json:"valid_until_ms,omitempty"`
-	ObservedAtMS     *int64                  `json:"observed_at_ms,omitempty"`
-	FreshUntilMS     *int64                  `json:"fresh_until_ms,omitempty"`
-	IsReference      bool                    `json:"is_reference"`
-	IsBalanced       bool                    `json:"is_balanced"`
-	NeedsChangeCount int                     `json:"needs_change_count"`
-	HoldCount        int                     `json:"hold_count"`
-	ReasonCodes      []string                `json:"reason_codes"`
-	Cards            []lendingCardDTO        `json:"cards"`
-	OutsideCards     []lendingOutsideCardDTO `json:"outside_cards"`
+	ID                       string                  `json:"id"`
+	Provider                 string                  `json:"provider"`
+	PlanType                 string                  `json:"plan_type"`
+	PlanLabel                string                  `json:"plan_label,omitempty"`
+	WindowKind               string                  `json:"window_kind,omitempty"`
+	State                    string                  `json:"state"`
+	ValidUntilMS             *int64                  `json:"valid_until_ms,omitempty"`
+	ObservedAtMS             *int64                  `json:"observed_at_ms,omitempty"`
+	FreshUntilMS             *int64                  `json:"fresh_until_ms,omitempty"`
+	IsReference              bool                    `json:"is_reference"`
+	IsBalanced               bool                    `json:"is_balanced"`
+	NeedsChangeCount         int                     `json:"needs_change_count"`
+	HoldCount                int                     `json:"hold_count"`
+	ReasonCodes              []string                `json:"reason_codes"`
+	Cards                    []lendingCardDTO        `json:"cards"`
+	OutsideCards             []lendingOutsideCardDTO `json:"outside_cards"`
+	ManagedState             string                  `json:"managed_state"`
+	ManagedReasonCode        string                  `json:"managed_reason_code,omitempty"`
+	ManagedEligible          bool                    `json:"managed_eligible"`
+	ManagedEligibilityReason string                  `json:"managed_eligibility_reason,omitempty"`
+	RevertBatchID            string                  `json:"revert_batch_id,omitempty"`
+	RevertExpiresAtMS        *int64                  `json:"revert_expires_at_ms,omitempty"`
+	RevertCardCount          *int                    `json:"revert_card_count,omitempty"`
+	RevertSource             string                  `json:"revert_source,omitempty"`
+	RevertAvailable          bool                    `json:"revert_available"`
 }
 
 type lendingCardDTO struct {

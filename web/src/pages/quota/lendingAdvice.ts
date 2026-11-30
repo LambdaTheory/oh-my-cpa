@@ -18,7 +18,7 @@ import type {
  * reset instants.
  */
 
-export type LendingEntryKind = 'change' | 'keep' | 'plain';
+export type LendingEntryKind = 'change' | 'plain';
 
 /** The name-bearing part of a pool card or an outside card. */
 export interface LendingNamedCard {
@@ -42,17 +42,16 @@ export interface LendingEntryState {
 }
 
 /**
- * The OAuth header entry's three states from the backend's own counts.
+ * The OAuth header entry's two labels from the backend's own counts.
  *
- * Any pool with a card to change wins; otherwise a pool that did produce a ranking means there is
- * advice and none of it asks for action; only pools without a ranking at all fall back to the
- * plain label.
+ * Any pool with a card to change names the count; everything else reads the plain label. A pool
+ * with nothing to change has no control beside the entry, so a separate "no change" label would
+ * only restate the missing count (AC-14b, AC-47).
  */
 export function lendingEntryState(lending: LendingOverview | null | undefined): LendingEntryState | null {
   if (!lending) return null;
   const changeCount = lending.pools.reduce((sum, pool) => sum + pool.needs_change_count, 0);
   if (changeCount > 0) return { kind: 'change', changeCount };
-  if (lending.pools.some((pool) => pool.state === 'advised')) return { kind: 'keep', changeCount: 0 };
   return { kind: 'plain', changeCount: 0 };
 }
 
@@ -88,77 +87,26 @@ export function lendingDetailFor(
   };
 }
 
-/**
- * The instant the page's advice is grounded in: the oldest pool reading it shows, or the
- * overview's own generation time when no pool carries one.
- */
-export function lendingBasisMS(lending: LendingOverview): number {
-  const observed = lending.pools
-    .map((pool) => pool.observed_at_ms)
-    .filter((value): value is number => value != null)
-    .sort((left, right) => left - right)[0];
-  return observed ?? lending.generated_at_ms;
-}
-
 /** A priority as the integer an operator would type into the CPA field. */
 export function lendingPriorityText(value: number | undefined): string {
   return value == null ? '—' : String(value);
 }
 
-/** The pool header's right-hand verdict. */
-export function lendingPoolHeadline(pool: LendingPool, t: TFunc): string {
-  if (pool.state === 'no_advice') return t('quota.lending.pool_no_advice');
-  return pool.needs_change_count > 0
-    ? t('quota.lending.pool_change', { n: pool.needs_change_count })
-    : t('quota.lending.pool_keep');
-}
-
-export interface LendingSentence {
-  text: string;
-  /** A second, smaller line under the sentence; absent when there is nothing to add. */
-  note?: string;
-}
-
 /**
- * The pool's one sentence: who to set to what, and who to leave alone.
+ * The pool's one sentence: who to set to what, and nothing else.
  *
  * It is assembled only from the rows the cards already show, so a reader can check it against the
- * numbers without opening the evidence. A card whose current priority is unreadable is never
- * named as "no change needed": that judgment was not made.
+ * numbers without opening the evidence. It is absent when no card needs a change: a card without
+ * "set it" already says the rest, and a sentence about leaving things alone repeated it (AC-21).
+ * A card whose current priority is unreadable is never named: that judgment was not made.
  */
-export function lendingPoolSentence(pool: LendingPool, t: TFunc): LendingSentence {
+export function lendingPoolSentence(pool: LendingPool, t: TFunc): string | null {
   const changed = pool.cards.filter((card) => card.role === 'suggested' && card.needs_change === true);
-  const kept = pool.cards.filter((card) => card.role === 'suggested' && card.needs_change === false);
-  let text: string;
-  if (changed.length > 0) {
-    const separator = t('quota.lending.list_separator');
-    const pairs = changed
-      .map((card) => t('quota.lending.say_pair', { name: lendingCardName(card), n: lendingPriorityText(card.suggested_priority) }))
-      .join(separator);
-    const setPart = t('quota.lending.say_set', { pairs });
-    if (kept.length === 1) {
-      text = t('quota.lending.say_with_keep', { set: setPart, keep: lendingCardName(kept[0]) });
-    } else if (kept.length > 1) {
-      text = t('quota.lending.say_with_rest', {
-        set: setPart,
-        names: kept.map((card) => lendingCardName(card)).join(separator),
-      });
-    } else {
-      text = setPart;
-    }
-  } else if (pool.is_balanced) {
-    text = t(pool.cards.length === 2 ? 'quota.lending.say_balanced_pair' : 'quota.lending.say_balanced_other', {
-      n: pool.cards.length,
-    });
-  } else {
-    text = t('quota.lending.say_keep');
-  }
-  const note = pool.is_balanced
-    ? t('quota.lending.say_balanced_note')
-    : pool.hold_count > 0
-      ? t('quota.lending.say_hold_suffix', { n: pool.hold_count })
-      : undefined;
-  return { text, note };
+  if (changed.length === 0) return null;
+  const pairs = changed
+    .map((card) => t('quota.lending.say_pair', { name: lendingCardName(card), n: lendingPriorityText(card.suggested_priority) }))
+    .join(t('quota.lending.list_separator'));
+  return t('quota.lending.say_set', { pairs });
 }
 
 export interface LendingHoldCount {

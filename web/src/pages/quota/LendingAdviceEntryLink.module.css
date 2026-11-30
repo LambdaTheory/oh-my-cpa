@@ -15,8 +15,12 @@
 }
 
 .change { color: var(--accent); }
-.keep { color: var(--fg-2); }
 .plain { color: var(--meta); }
+
+/* The managed marker is an annotation, not a second link: it stays inline and takes the state's
+   hue, with its words carrying the state so the colour is never the only signal. */
+.managed { color: var(--fg-2); }
+.managed-paused { color: var(--warn); }
 
 .dot {
   width: 6px;

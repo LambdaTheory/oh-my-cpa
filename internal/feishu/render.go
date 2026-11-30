@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/lending"
 )
 
 // KindQuery marks an on-demand status reply (the @-mention / private-chat query
@@ -33,6 +35,10 @@ var defaultTitles = map[string]string{
 	KindSummary:             "额度汇总",
 	KindMorning:             "额度早报",
 	KindAlertBatch:          "异常提醒",
+	KindLendingAdjusted:     "托管 · 已调节",
+	KindLendingPaused:       "托管 · 已暂停",
+	KindLendingFailed:       "托管 · 出错",
+	KindLendingBatch:        "托管 · 夜间汇总",
 }
 
 // Message is the channel-agnostic view model both the text reply and the card are
@@ -61,6 +67,10 @@ type Message struct {
 	// channels. They are display-only.
 	Pending []PendingItem
 	Tight   []TightChannel
+	// Lending carries managed-lending events. Their times use Location, which is
+	// the console's effective zone rather than the bot's display setting.
+	Lending  []lending.NotifyEvent
+	Location *time.Location
 	// Omitted counts findings the payload limit kept out of Alerts.
 	Omitted int
 	// GeneratedAt is caller context (report aggregation or notification creation),
@@ -137,6 +147,9 @@ func (r *PlainReportRenderer) Title(msg Message) string {
 
 // Text renders the plain-text form.
 func (r *PlainReportRenderer) Text(msg Message) string {
+	if len(msg.Lending) > 0 {
+		return r.lendingText(msg)
+	}
 	var b strings.Builder
 	b.WriteString("【" + r.Title(msg) + "】")
 	if msg.Freshness != "" {

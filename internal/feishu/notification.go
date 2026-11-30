@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/lending"
 )
 
 // Notification delivery states. A closed row is actually delivered only when
@@ -24,6 +26,10 @@ type Notification struct {
 	Alerts  []Alert
 	Pending []PendingItem
 	Tight   []TightChannel
+	// Lending carries managed-lending lifecycle events. Their card is rendered
+	// from the stored event, not re-derived from the quota report, so a queued
+	// night of adjustments still says exactly what happened.
+	Lending []lending.NotifyEvent
 	// Omitted counts findings kept out of Alerts by the payload limit.
 	Omitted       int
 	State         string
@@ -41,13 +47,15 @@ type Dispatcher struct {
 	source                  ReportSource
 	// Prediction delivery re-reads the stored roster, including on every retry.
 	predictionSource PredictionSource
-	store            Store
-	sender           Sender
-	renderer         ReportRenderer
-	logger           *slog.Logger
-	now              func() time.Time
-	backoffBase      time.Duration
-	backoffMax       time.Duration
+	// lendingLocation is the console's effective time zone for lending cards.
+	lendingLocation func() *time.Location
+	store           Store
+	sender          Sender
+	renderer        ReportRenderer
+	logger          *slog.Logger
+	now             func() time.Time
+	backoffBase     time.Duration
+	backoffMax      time.Duration
 }
 
 func NewDispatcher(sender Sender, renderer ReportRenderer, logger *slog.Logger) *Dispatcher {
@@ -108,6 +116,18 @@ func discardNotification(notification *Notification) {
 }
 
 func (d *Dispatcher) deliveryMessage(ctx context.Context, notification *Notification) (Message, bool, error) {
+	// Lending events are complete records of what the engine did. They are not
+	// report findings, so they bypass the evidence re-qualification that a quota
+	// alert needs: re-reading the roster could only drop the event, never
+	// improve it.
+	if len(notification.Lending) > 0 {
+		msg := Message{Kind: notification.Kind, Lending: notification.Lending,
+			GeneratedAt: notification.OccurredAt, EvaluatedAt: d.now()}
+		if d.lendingLocation != nil {
+			msg.Location = d.lendingLocation()
+		}
+		return msg, true, nil
+	}
 	if d.predictionSource != nil && strings.HasPrefix(notification.Kind, predictionKindPrefix) {
 		alerts, err := d.currentPredictionAlerts(ctx, notification.Alerts)
 		if err != nil {

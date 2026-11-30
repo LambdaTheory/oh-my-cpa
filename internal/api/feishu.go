@@ -102,7 +102,10 @@ func (h *Handler) BuildFeishuAPI(ctx context.Context, source feishu.ReportSource
 	api.service = feishu.NewService(feishu.Options{
 		ConsoleURL: feishu.ConsoleAddress(h.cfg.PublicURL, h.cfg.BasePath),
 		Web:        web, Overlay: overlay, Store: feishuStore{repo: h.repo}, Source: source,
-		Logger: h.logger, Now: h.now,
+		// Managed-lending times follow the console's effective zone, not the bot's
+		// own display setting, so the card and the page agree.
+		LendingLocation: func() *time.Location { return h.repo.Timezone().Location() },
+		Logger:          h.logger, Now: h.now,
 	})
 	h.buildReauthService(api.service)
 	api.prediction = feishu.NewPredictionJob(api.service, api.readPrediction)
@@ -647,6 +650,7 @@ func feishuRuntimeFrom(state *feishu.State) repository.FeishuRuntime {
 			AlertsJSON:      marshalJSON(notification.Alerts),
 			PendingJSON:     marshalJSON(notification.Pending),
 			TightJSON:       marshalJSON(notification.Tight),
+			LendingJSON:     marshalJSON(notification.Lending),
 			State:           notification.State,
 			Attempts:        notification.Attempts,
 			NextAttemptAtMS: msOf(notification.NextAttemptAt),
@@ -689,6 +693,7 @@ func feishuNotificationFrom(notification repository.FeishuNotification) feishu.N
 	_ = json.Unmarshal([]byte(notification.AlertsJSON), &out.Alerts)
 	_ = json.Unmarshal([]byte(notification.PendingJSON), &out.Pending)
 	_ = json.Unmarshal([]byte(notification.TightJSON), &out.Tight)
+	_ = json.Unmarshal([]byte(notification.LendingJSON), &out.Lending)
 	return out
 }
 

@@ -95,10 +95,15 @@ beforeEach(() => {
 });
 
 function stubOverview(body: Record<string, unknown>) {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  })));
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    // The page also reads the managed list for its emergency stop; an older gateway has none.
+    const payload = url.includes('/management/quota/lending/managed') ? { providers: [] } : body;
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }));
 }
 
 describe('quota lending page with a degraded payload', () => {

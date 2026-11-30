@@ -16,6 +16,7 @@ import { ConfirmAction } from '../../components/common/ConfirmAction';
 import { verifiedQuotaCredits } from '../../utils/quotaCredits';
 import { ResetAdviceView } from './ResetAdviceView';
 import { LendingAdviceView } from './LendingAdviceView';
+import { LendingManagedTag } from './managed/LendingManagedTag';
 
 interface CredentialQuotaBodyProps {
   item: QuotaItem;
@@ -173,6 +174,7 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
           authIndex={item.auth_index}
           nowMS={nowMS}
           onEditPriority={onEditPriority}
+          detailTitleExtra={(pool) => <LendingManagedTag state={pool.managed_state} />}
         />
       )}
       {item.error && (
