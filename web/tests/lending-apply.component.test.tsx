@@ -555,7 +555,7 @@ describe('set from advice', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Write' }));
 
     expect(await screen.findByText('Nothing was written; no credential changed')).toBeTruthy();
-    expect(screen.getByText("CPA's credential list could not be read; nothing was written.")).toBeTruthy();
+    expect(screen.getByText("CPA's credential list could not be read.")).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     expect(within(document.querySelector('.ant-modal-footer') as HTMLElement).getByRole('button', { name: 'Close' })).toBeTruthy();
     expectNoPlaceholders();
@@ -580,14 +580,14 @@ describe('set from advice', () => {
 
   it('maps every refusal code to its own notice without a blank screen', async () => {
     const cases: Array<[unknown, string, boolean]> = [
-      [new ApiError('busy', 503, { code: 'write_busy' }), 'OMC is busy; try again shortly. Nothing was written.', true],
+      [new ApiError('busy', 503, { code: 'write_busy' }), 'OMC is busy; try again shortly.', true],
       [new ApiError('pool busy', 409, { code: 'lending_batch_busy' }), 'This pool is already writing; try again shortly.', true],
       [new ApiError('off', 409, { code: 'lending_disabled' }), 'The master switch is off', false],
       [new ApiError('managed', 409, { code: 'lending_managed_active' }), 'Pause managed hosting before undoing', false],
-      [new ApiError('record', 500, { code: 'lending_record_failed' }), 'The record could not be saved; nothing was written.', true],
+      [new ApiError('record', 500, { code: 'lending_record_failed' }), 'The record could not be saved.', true],
       [new ApiError('expired', 409, { code: 'revert_expired' }), 'The undo window has passed; the record remains', false],
       [new ApiError('gone', 404, { code: 'lending_batch_not_found' }), 'That batch no longer exists', false],
-      [new ApiError('invalid', 400, { code: 'invalid_request' }), 'The request was invalid; nothing was written', false],
+      [new ApiError('invalid', 400, { code: 'invalid_request' }), 'The request was invalid', false],
       // F-9: a transport failure or an unclassified status may have reached the server, so the notice
       // says the result is unknown rather than claiming nothing was written.
       [new Error('socket closed'), 'The result could not be confirmed; refresh and check the credential detail', true],

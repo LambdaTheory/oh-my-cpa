@@ -75,7 +75,9 @@ describe('the managed adjustment records', () => {
     });
     expect(rows[0].textContent).toContain('11/27 09:00 · 自动');
     expect(rows[0].textContent).toContain('codex-a.json 0 → 10 · 已生效');
-    expect(rows[0].textContent).toContain('原因：推荐的先后顺序变了');
+    // O-4: the row's position already says this is the reason, so the prefix is gone.
+    expect(rows[0].textContent).toContain('推荐的先后顺序变了');
+    expect(rows[0].textContent).not.toContain('原因：');
     expect(rows[1].textContent).toContain('11/27 09:00 · 手动');
     // F-5: an unset original number is 0; the dash is only for a read-back number that is null.
     expect(rows[1].textContent).toContain('codex-b.json 0 → 20 · 没写进去');
@@ -108,7 +110,7 @@ describe('the managed adjustment records', () => {
     expect(rows[0].textContent).toContain('结果不确定');
     expect(rows[0].textContent).not.toContain('没写进去');
     expect(rows[1].textContent).toContain('手动');
-    expect(rows[1].textContent).toContain('原因：撤回');
+    expect(rows[1].textContent).toContain('撤回');
     expect(rows[2].textContent).toContain('没写进去');
   });
 
@@ -124,11 +126,12 @@ describe('the managed adjustment records', () => {
     const { container } = renderRecords();
     await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(6));
     const text = container.textContent ?? '';
-    expect(text).toContain('原因：按推荐配置');
-    expect(text).toContain('原因：撤回');
-    expect(text).toContain('原因：推荐的先后顺序变了');
-    expect(text).toContain('原因：加入托管，先按推荐配好');
-    expect(text).toContain('原因：重试时读到已是 7');
+    expect(text).toContain('按推荐配置');
+    expect(text).toContain('撤回');
+    expect(text).toContain('推荐的先后顺序变了');
+    expect(text).toContain('加入托管，先按推荐配好');
+    expect(text).toContain('重试时读到已是 7');
+    expect(text).not.toContain('原因：');
     expect(text).not.toContain('a sentence the console does not know');
   });
 
