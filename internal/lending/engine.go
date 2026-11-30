@@ -587,9 +587,11 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 				failureReason = ReasonRefused
 				continue
 			}
-			// A timeout, a 5xx or a connection lost mid-request may have left CPA
-			// with the new value. Mark the snapshot uncertain before anything
-			// else, then let one readback decide what is true now.
+			// A timeout, a 5xx, a connection lost mid-request or a cancelled
+			// request may have left CPA with the new value, and a late write can
+			// still land after this readback. Only the target value proves the
+			// write took effect; anything else - the old value, a third value or
+			// no answer - stays unknown rather than claiming CPA refused it.
 			recordSnapshot(plan, SnapshotUncertain)
 			live, known := e.readLivePriority(ctx, session, plan)
 			switch {
@@ -599,17 +601,6 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 				cards[plan.index].Status = CardApplied
 				cards[plan.index].NewPriority = intPointer(plan.target)
 				counts.Applied++
-				continue
-			case known && live == priorityOrZero(plan.oldPriority):
-				// The readback proves CPA still holds the old number.
-				recordSnapshot(plan, SnapshotPending)
-				e.completeAdjustment(ctx, adjustmentID, "failure", ErrorCPARejected, session, &result)
-				cards[plan.index].Status = CardRefused
-				cards[plan.index].ErrorCode = ErrorCPARejected
-				cards[plan.index].Message = "CPA 没有接受这次修改"
-				counts.Failed++
-				stopped = true
-				failureReason = ReasonRefused
 				continue
 			default:
 				if known {

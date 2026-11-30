@@ -2573,10 +2573,11 @@ For each card the engine stores the value-level adjustment row and its audit att
 transaction before the PATCH; if that record cannot be written, the card is not written and
 the batch stops. The PATCH body carries only `name` and `priority`. The engine then re-reads
 the roster and requires the new value. A clear 4xx refusal is "definitely not written"; a
-timeout, a 5xx, a connection lost mid-request or an unavailable readback is "uncertain":
-the snapshot is marked `uncertain`, one readback decides between applied and refused when it
-can, and otherwise the card reports `unknown` - as does a card the readback roster no longer
-lists. An uncertain card counts as a failure and stops the batch; later cards are
+timeout, a 5xx, a connection lost mid-request, a cancelled request or an unavailable readback
+is "uncertain": the snapshot is marked `uncertain`, and only a readback that shows the target
+turns the card applied. Any other answer - the pre-write value, a third value or no answer -
+reports `unknown`, because a late write can still land; a card the readback roster no longer
+lists is `unknown` too. An uncertain card counts as a failure and stops the batch; later cards are
 `not_attempted`. Cards already written keep their value, their snapshot and their baseline
 entry, and the batch is summarized (success, partial, nothing written, needs_review) with a
 stable reason code in the same pass. A card whose retry finds the target already in place is
@@ -2588,8 +2589,7 @@ Every outcome record - snapshot state, adjustment result, batch summary - is wri
 context detached from the request, so a client that disconnects mid-batch cannot leave a
 written card without the snapshot that makes it revertible. When the snapshot still cannot
 be stored after one retry and the card ended `applied` or `unknown`, the batch becomes
-`needs_review`; a card the readback proved refused or unchanged keeps the batch's definite
-result. A `needs_review` revert still compares the live value. `RecoverInterrupted` closes
+`needs_review`; a card a 4xx refused keeps the batch's definite result. A `needs_review` revert still compares the live value. `RecoverInterrupted` closes
 batches a restarted process left `running` as `interrupted`, turns their unresolved
 snapshots into `uncertain`, and fails their attempt rows; the managed loop calls it once at
 startup.

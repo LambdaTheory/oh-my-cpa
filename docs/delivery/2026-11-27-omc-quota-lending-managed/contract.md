@@ -175,7 +175,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 | `refused` | 第一张就被 CPA 拒绝 |
 | `readback_mismatch` | 第一张写完读回不一致 |
 | `record_unavailable` | 第一张的新旧值记录写不进 |
-| `unknown` | 第一张结果不确定，读回也读不到；后面的卡没写 |
+| `unknown` | 第一张结果不确定（超时 / 5xx / 断开 / 取消），读回是写前值、第三个数或读不到；后面的卡没写 |
 | `batch_timeout` | 到 `OMCPA_LENDING_BATCH_TIMEOUT` 时还有卡没写完；在途那张 `unknown`，后面的 `not_attempted` |
 
 `requested` 是本批次的工作集：`/apply` 是请求卡数，撤回是可恢复卡数（不可恢复的卡只计 `skipped`，不计入 `requested`）。`partial` 只看失败与没轮到，不看跳过：有已写、有写前跳过、没有失败的批次是 `success`，页面按逐张结果展示跳过原因。
@@ -192,7 +192,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 6. 每张写之前，先把「新旧值记录 + 审计 attempt」写进库；写不进就不写这一张，并停止。
 7. PATCH 体**只有 `name` 与 `priority`**；身份核对用 `auth_index`，不放进 PATCH 体。
 8. 写完读回一次凭证列表，核对这张卡是本批目标。读回是新数字 → `applied`；读回是别的确定值 → `readback_mismatch`；读回读不到、或列表里已经没有这张卡 → `unknown`（结果不确定）。
-9. PATCH 报错要分两类。**确定没写**：CPA 明确 4xx 拒绝（408 除外）或连接根本没发出 → `refused`。**不确定**：超时、5xx、连接中途断开、请求被取消 → 快照立刻记 `uncertain`，再尽力读回一次：现值等于目标 → 当作 `applied`（快照转 `written`），现值等于写前值 → `refused`，读回也读不到 → `unknown`。`unknown` 的调节记录与审计记 `uncertain`，不记 `failure`。
+9. PATCH 报错要分两类。**确定没写**：CPA 明确 4xx 拒绝（408 除外）或连接根本没发出 → `refused`。**不确定**：超时、5xx、连接中途断开、请求被取消 → 快照立刻记 `uncertain`，再尽力读回一次：只有现值等于目标才当作 `applied`（快照转 `written`）；其余一律 `unknown`（现值等于写前值、现值是第三个数、读回读不到都一样），快照保持 `uncertain`，因为请求可能还在路上、迟到的写入随后会落地。`unknown` 的调节记录与审计记 `uncertain`，不记 `failure`。
 10. 一张 `refused` / `readback_mismatch` / `record_failed` / `unknown`，后面的卡一律 `not_attempted`；已写的保留。`unknown` 也算这张没成。
 11. 记账（快照状态、调节结果、批次汇总）用与请求取消无关的上下文：客户端断开不能让已写的卡失去撤回。快照标不上就重试一次；仍不上时，只有这张卡最终是 `applied` 或 `unknown`（已写成或可能已写成）才把批次记为 `needs_review`，`refused` / `readback_mismatch` 是确定没写、批次结果不变。撤回仍按现值判断。
 12. 整批释放写锁；写批次汇总与审计。响应里的 `warnings` 只放稳定代码，错误原文进日志。
