@@ -536,3 +536,100 @@ func TestLoopStandstillWhenTheAdviceReadIsIncomplete(t *testing.T) {
 		t.Fatalf("an incomplete read must leave the state alone: %+v -> %+v", before, status)
 	}
 }
+
+// G1: a PATCH that landed while its readback was lost comes back as unknown, and
+// the loop retries on the same reading. The retry reads the value already in
+// place; that settlement still proves the card is at the target, so the engine
+// records the baseline and a later pass must not call OMC's own write an operator
+// edit.
+func TestManagedRetryAlreadyAppliedRecordsTheBaseline(t *testing.T) {
+	f := startManagedEngineFixture(t)
+	ctx := context.Background()
+	f.enable(t)
+	if _, err := f.service.Join(ctx, "codex", managed.JoinRequest{}); err != nil {
+		t.Fatalf("join: %v", err)
+	}
+
+	// A newer reading makes codex-a the card that should move.
+	resetA := lendingContractNowMS + int64(2.2727*float64(lendingContractDayMS))
+	resetB := lendingContractNowMS + int64(3.9*float64(lendingContractDayMS))
+	seedSnapshotAt(t, f.repo, "codex-a", 40, resetA, lendingContractNowMS+60_000)
+	seedSnapshotAt(t, f.repo, "codex-b", 88, resetB, lendingContractNowMS+60_000)
+	f.clock.Advance(2 * time.Minute)
+
+	advice, err := f.handler.LendingAdvice(ctx)
+	if err != nil {
+		t.Fatalf("advice: %v", err)
+	}
+	var poolID string
+	var current, target int
+	found := false
+	for _, pool := range advice.Pools {
+		for _, card := range pool.Cards {
+			if card.AuthIndex != "codex-a" || card.Role != quota.LendingRoleSuggested ||
+				card.NeedsChange == nil || !*card.NeedsChange || card.SuggestedPriority == nil || card.Priority == nil {
+				continue
+			}
+			poolID = pool.ID
+			current = *card.Priority
+			target = *card.SuggestedPriority
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the reading no longer asks codex-a to move; the fixture changed")
+	}
+	if target == current {
+		t.Fatalf("fixture target %d equals current %d", target, current)
+	}
+
+	writer := f.handler.BuildManagedWriter(f.handler.lending)
+	request := managed.WriteRequest{
+		PoolID:   poolID,
+		Provider: "codex",
+		Source:   lending.SourceAuto,
+		Reason:   "test",
+		Cards: []managed.WriteCard{{
+			AuthIndex:       "codex-a",
+			Name:            "codex-a.json",
+			CurrentPriority: &current,
+			TargetPriority:  target,
+		}},
+	}
+
+	// The PATCH lands but both readbacks fail, so the card is unknown.
+	f.mu.Lock()
+	f.failRosterAfterPatch = 2
+	f.mu.Unlock()
+	result, err := writer.ApplyPool(ctx, request)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if len(result.Cards) != 1 || result.Cards[0].Status != managed.CardUnknown {
+		t.Fatalf("cards = %+v, want one unknown card", result.Cards)
+	}
+
+	// This is the loop's same-reading retry: the number is already in place.
+	result, err = writer.ApplyPool(ctx, request)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if len(result.Cards) != 1 || result.Cards[0].Status != managed.CardAlreadyApplied {
+		t.Fatalf("retry cards = %+v, want one already_applied card", result.Cards)
+	}
+	if value, ok, err := writer.LastSet(ctx, "codex-a"); err != nil || !ok || value != target {
+		t.Fatalf("baseline after already_applied = %d/%v/%v, want %d", value, ok, err, target)
+	}
+
+	// The next pass still has work, but codex-a now sits at the value OMC set.
+	// Comparing it with the pre-join baseline would pause it as an operator edit.
+	f.clock.Advance(2 * time.Minute)
+	f.service.RunOnce(ctx)
+	status, err := f.service.Status(ctx, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State == managed.StatePaused && status.ReasonCode == managed.ReasonManualChange {
+		t.Fatalf("OMC's own write was reported as an operator edit: %+v", status)
+	}
+}

@@ -123,7 +123,8 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 		return JoinResult{Managed: ProviderStatus{Provider: normalized, State: StateNotManaged}, Applies: applies}, nil
 	}
 
-	// Every applied card already carries its baseline from the engine; cards that
+	// Every card that ended applied or already_applied carries its baseline from
+	// the engine; cards that
 	// were not written are adopted at their current value, so a later manual edit
 	// to any of them is detected. Adopting after the writes avoids overwriting a
 	// just-written baseline with the pre-write value.
@@ -133,6 +134,14 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 	appliedPools := make(map[string]string)
 	for _, apply := range applies {
 		for _, card := range apply.Cards {
+			switch card.Status {
+			case CardApplied, CardAlreadyApplied:
+			default:
+				continue
+			}
+			// Both end at the target and carry the engine baseline: the adoption loop
+			// below must not overwrite it with the value read before the join.
+			written[card.AuthIndex] = struct{}{}
 			if card.Status != CardApplied {
 				continue
 			}
@@ -140,7 +149,6 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 			if card.NewPriority != nil {
 				value = *card.NewPriority
 			}
-			written[card.AuthIndex] = struct{}{}
 			appliedPools[apply.PoolID] = apply.BatchID
 			lastBatchID = apply.BatchID
 			adjustment = append(adjustment, AdjustmentCard{AuthIndex: card.AuthIndex, Name: displayResultName(card), OldPriority: card.OldPriority, NewPriority: value})
@@ -152,7 +160,7 @@ func (s *Service) Join(ctx context.Context, provider string, request JoinRequest
 				continue
 			}
 			if _, ok := written[card.AuthIndex]; ok {
-				// The engine recorded this card's baseline with the batch that wrote it.
+				// The engine recorded this card's baseline, with or without a write.
 				continue
 			}
 			value := *card.Priority

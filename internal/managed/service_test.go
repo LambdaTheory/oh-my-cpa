@@ -50,6 +50,33 @@ func TestJoinWritesThenStartsManagement(t *testing.T) {
 	}
 }
 
+// G1: a card the configure batch found already in place still records its
+// baseline at the target. Adopting it from the older projection instead would
+// make the next pass read OMC's own write as an operator edit.
+func TestJoinKeepsTheBaselineOfAnAlreadyAppliedCard(t *testing.T) {
+	env := newTestEnv(t)
+	// The projection is one reading old: it still says 0, while the engine
+	// re-reads the roster and finds the card already at the target.
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 0, 10, 1000),
+		balancedCard("b", "b.json", 10),
+	))
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		result := successfulWrite(request, 1)
+		for i := range result.Cards {
+			result.Cards[i].Status = CardAlreadyApplied
+		}
+		return result, nil
+	}
+
+	if _, err := env.service.Join(context.Background(), "codex", JoinRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if baseline := env.store.baselines["a"]; baseline.Priority != 10 {
+		t.Fatalf("an already_applied card must keep the engine baseline at the target: %+v", baseline)
+	}
+}
+
 // Q-7: usable advice is hosting even when every card already sits at its target.
 // Idle means "no usable advice", not "nothing to change right now".
 // F9: the join response's applies[] carries the same revert pointer as a single
