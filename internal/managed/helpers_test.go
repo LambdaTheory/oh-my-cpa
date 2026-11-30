@@ -183,6 +183,9 @@ type testEnv struct {
 	options   *Options
 	auditMu   sync.Mutex
 	audits    []auditEvent
+	// loops fires whenever the loop reads advice, so a test can wait for a pass
+	// to happen instead of sleeping for one.
+	loops chan struct{}
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -195,6 +198,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		clock:    &testClock{now: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)},
 		enabled:  func(webEnabled bool) bool { return webEnabled },
 		source:   func(bool) string { return "web" },
+		loops:    make(chan struct{}, 32),
 	}
 	env.store.settings.WebEnabled = true
 	env.service = env.build()
@@ -235,7 +239,13 @@ func (e *testEnv) build() *Service {
 		Writer:        e.writer,
 		Notifier:      e.notifier,
 		Audit:         e.recordAudit,
-		Advice:        func(context.Context) (quota.LendingResult, error) { return e.advice, e.adviceErr },
+		Advice: func(context.Context) (quota.LendingResult, error) {
+			select {
+			case e.loops <- struct{}{}:
+			default:
+			}
+			return e.advice, e.adviceErr
+		},
 		Now:           e.clock.Now,
 		Location:      func() *time.Location { return time.UTC },
 		Enabled:       func(webEnabled bool) bool { return e.enabled(webEnabled) },

@@ -476,12 +476,21 @@ func TestStateSurvivesANewServiceInstance(t *testing.T) {
 
 func TestManagerStopsWithItsContext(t *testing.T) {
 	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
 	env.advice = adviceWith(codexPool(balancedCard("a", "a.json", 10)))
 	manager := &Manager{Service: env.service, Interval: 5 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- manager.Run(ctx) }()
-	time.Sleep(20 * time.Millisecond)
+	// Wait for a pass to actually run before cancelling, so the test proves the
+	// loop starts and then stops rather than racing a sleep.
+	select {
+	case <-env.loops:
+	case err := <-done:
+		t.Fatalf("the manager stopped before its first pass: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("the manager did not run a pass")
+	}
 	cancel()
 	select {
 	case err := <-done:
