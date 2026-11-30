@@ -554,6 +554,20 @@ describe('lending advice page', () => {
     });
     expect(paused.container.querySelector('[data-lending-apply]')).toBeTruthy();
     paused.unmount();
+
+    // T-1: mirrored on the other side - a handle without the backend's "available" verdict, or a
+    // verdict with no batch id, has no bar to open.
+    for (const overrides of [
+      { revert_batch_id: 'batch-1', revert_available: false },
+      { revert_available: true },
+    ] as Array<Partial<LendingPool>>) {
+      const { container, unmount } = renderView({
+        lending: { ...overview([{ ...changeOnePool(), ...overrides }]), write_enabled: true },
+        nowMS: NOW,
+      });
+      expect(container.querySelector('[data-lending-revert-bar]')).toBeNull();
+      unmount();
+    }
   });
 
   it('names the count the pool carries, and drops the number only when the payload has none', () => {
