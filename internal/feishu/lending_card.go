@@ -236,14 +236,26 @@ func pauseReason(event lending.NotifyEvent) string {
 	case "write_failed":
 		return "写入失败"
 	case "daily_limit":
-		// The cap is configurable, so the sentence carries the count the event
-		// reported; a count the sender did not supply falls back to the wording
-		// without a number rather than inventing one.
+		// The cap is configurable, so the sentence carries the count and the cap
+		// the event reported. A value the sender did not supply falls back to the
+		// wording without a number rather than inventing one; that can only be an
+		// event stored before the cap travelled with it.
 		name := ""
 		if len(event.Cards) > 0 {
 			name = strings.TrimSpace(event.Cards[0].Name)
 		}
+		if event.DailyCount > 0 && event.DailyLimit > 0 {
+			if name != "" {
+				return "「" + name + "」今天已被调节 " + strconv.Itoa(event.DailyCount) + " 次，到了上限 " +
+					strconv.Itoa(event.DailyLimit) + "，明天再调"
+			}
+			return "今天已被调节 " + strconv.Itoa(event.DailyCount) + " 次，到了上限 " +
+				strconv.Itoa(event.DailyLimit) + "，明天再调"
+		}
 		if event.DailyCount > 0 {
+			// A count without the cap is a record from before the cap was carried
+			// with the pause; keep the older sentence instead of printing a limit
+			// this build only knows as a default.
 			if name != "" {
 				return "「" + name + "」今天已被调节 " + strconv.Itoa(event.DailyCount) + " 次，到了上限"
 			}

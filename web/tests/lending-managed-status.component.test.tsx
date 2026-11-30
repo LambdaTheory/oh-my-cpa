@@ -234,15 +234,36 @@ describe('the managed status bar', () => {
     expect(screen.getByText('上次写到一半，请到卡详情核对后再继续')).toBeTruthy();
   });
 
-  it('reaches the daily limit with the card and how many times it was adjusted today', async () => {
+  it('reaches the daily limit with the card, the count and the configured cap', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'paused',
+      reason_code: 'daily_limit',
+      reason_values: { card_name: 'codex-b.json', daily_count: 3, daily_limit: 3 },
+    })] });
+    const { container } = renderBar(pool({ managed_state: 'paused', managed_reason_code: 'daily_limit' }));
+    expect(await screen.findByText('codex-b.json 今天已被调节 3 次，到了上限 3，明天再调')).toBeTruthy();
+    expect(container.textContent).not.toContain('下次最早');
+  });
+
+  it('names the cap this deployment configured, not the default', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'paused',
+      reason_code: 'daily_limit',
+      reason_values: { card_name: 'codex-b.json', daily_count: 5, daily_limit: 5 },
+    })] });
+    renderBar(pool({ managed_state: 'paused', managed_reason_code: 'daily_limit' }));
+    expect(await screen.findByText('codex-b.json 今天已被调节 5 次，到了上限 5，明天再调')).toBeTruthy();
+    expect(screen.queryByText(/到了上限 3/)).toBeNull();
+  });
+
+  it('keeps the older daily-limit sentence for a pause stored without the cap', async () => {
     managedMock.mockResolvedValue({ providers: [status({
       state: 'paused',
       reason_code: 'daily_limit',
       reason_values: { card_name: 'codex-b.json', daily_count: 3 },
     })] });
-    const { container } = renderBar(pool({ managed_state: 'paused', managed_reason_code: 'daily_limit' }));
+    renderBar(pool({ managed_state: 'paused', managed_reason_code: 'daily_limit' }));
     expect(await screen.findByText('codex-b.json 今天已被调节 3 次，到了上限，明天再调')).toBeTruthy();
-    expect(container.textContent).not.toContain('下次最早');
   });
 
   it('offers retry and leave after a definite failed write, naming the card', async () => {

@@ -267,7 +267,7 @@ func TestLendingPauseCopyForRestartAndDailyLimit(t *testing.T) {
 		pause := lending.NotifyEvent{
 			ID: "pause-daily", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: now.UnixMilli(),
 			Source: lending.SourceAuto, ReasonCode: "daily_limit",
-			Cards: []lending.NotifyCard{{Name: "卡 A"}}, DailyCount: 7,
+			Cards: []lending.NotifyCard{{Name: "卡 A"}}, DailyCount: 7, DailyLimit: 7,
 		}
 		if err := env.service.Notify(context.Background(), pause); err != nil {
 			t.Fatal(err)
@@ -275,9 +275,9 @@ func TestLendingPauseCopyForRestartAndDailyLimit(t *testing.T) {
 		if !waitSignal(t, env.sender.signal) {
 			t.Fatal("expected a pause message")
 		}
-		// The cap is configurable, so the sentence must carry the count the event
-		// reported instead of a fixed default.
-		assertCardContains(t, env.sender.lastCard(), "Codex 已暂停", "「卡 A」今天已被调节 7 次，到了上限")
+		// The cap is configurable, so the sentence must carry the count and the cap
+		// the event reported instead of a fixed default.
+		assertCardContains(t, env.sender.lastCard(), "Codex 已暂停", "「卡 A」今天已被调节 7 次，到了上限 7，明天再调")
 
 		// The same reason does not announce again while the episode lasts, even
 		// with a fresh event id.
@@ -312,7 +312,7 @@ func TestLendingQuietHoursHoldAndMergeAdjustmentsPerProvider(t *testing.T) {
 	env.setClock(pausedAt)
 	if err := service.Notify(context.Background(), lending.NotifyEvent{
 		ID: "codex-pause", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: pausedAt.UnixMilli(),
-		Source: lending.SourceAuto, ReasonCode: "daily_limit", DailyCount: 3,
+		Source: lending.SourceAuto, ReasonCode: "daily_limit", DailyCount: 3, DailyLimit: 3,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestLendingQuietHoursHoldAndMergeAdjustmentsPerProvider(t *testing.T) {
 	}
 	findCardText(t, env, "Claude 已调节 1 张卡")
 	findCardText(t, env, "Codex 已暂停")
-	findCardText(t, env, "原因：今天已被调节 3 次，到了上限")
+	findCardText(t, env, "原因：今天已被调节 3 次，到了上限 3，明天再调")
 	state, _ = env.store.Load(context.Background())
 	if queued := countState(state.Outbox, NotifyQueued); queued != 0 {
 		t.Fatalf("queued events should be promoted, got %+v", state.Outbox)
@@ -597,13 +597,36 @@ func TestLendingPauseCopyCoversEveryReasonCode(t *testing.T) {
 			t.Errorf("pauseReason(%q) = %q, want %q", tc.code, got, tc.want)
 		}
 	}
-	named := pauseReason(lending.NotifyEvent{ReasonCode: "daily_limit", Cards: []lending.NotifyCard{{Name: "卡 A"}}, DailyCount: 7})
-	if named != "「卡 A」今天已被调节 7 次，到了上限" {
+	named := pauseReason(lending.NotifyEvent{ReasonCode: "daily_limit", Cards: []lending.NotifyCard{{Name: "卡 A"}}, DailyCount: 7, DailyLimit: 7})
+	if named != "「卡 A」今天已被调节 7 次，到了上限 7，明天再调" {
 		t.Errorf("daily limit with a card = %q", named)
 	}
-	counted := pauseReason(lending.NotifyEvent{ReasonCode: "daily_limit", DailyCount: 5})
-	if counted != "今天已被调节 5 次，到了上限" {
+	counted := pauseReason(lending.NotifyEvent{ReasonCode: "daily_limit", DailyCount: 5, DailyLimit: 5})
+	if counted != "今天已被调节 5 次，到了上限 5，明天再调" {
 		t.Errorf("daily limit with a count but no card = %q", counted)
+	}
+}
+
+// The sentence names the cap in force, not this build's default: a deployment
+// that raised the limit must not be told "3" because the code once assumed it.
+func TestDailyLimitCopyNamesTheConfiguredCap(t *testing.T) {
+	raised := pauseReason(lending.NotifyEvent{
+		ReasonCode: "daily_limit", Cards: []lending.NotifyCard{{Name: "卡 A"}}, DailyCount: 5, DailyLimit: 5,
+	})
+	if raised != "「卡 A」今天已被调节 5 次，到了上限 5，明天再调" {
+		t.Fatalf("a raised cap must read 5: %q", raised)
+	}
+	if strings.Contains(raised, "上限 3") {
+		t.Fatalf("the sentence kept the default cap: %q", raised)
+	}
+
+	// A pause stored before the cap travelled with it keeps the older sentence
+	// instead of printing a limit this build only knows as a default.
+	legacy := pauseReason(lending.NotifyEvent{
+		ReasonCode: "daily_limit", Cards: []lending.NotifyCard{{Name: "卡 A"}}, DailyCount: 5,
+	})
+	if legacy != "「卡 A」今天已被调节 5 次，到了上限" {
+		t.Fatalf("a payload without the cap must keep the older sentence: %q", legacy)
 	}
 }
 

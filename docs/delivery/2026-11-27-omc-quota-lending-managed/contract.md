@@ -357,7 +357,7 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 | `state` | string | `not_managed` / `running` / `idle` / `paused` / `failed` |
 | `reason_code` | string | 稳定枚举，见 5.2 |
 | `reason` | string | 可展示的补充说明；不用它做判断 |
-| `reason_values` | object | 翻译原因需要的数字：`card_name`、`auth_index`、`current_priority`、`last_set_priority`、`target_priority`、`daily_count`、`error_code`；没有的字段省略 |
+| `reason_values` | object | 翻译原因需要的数字：`card_name`、`auth_index`、`current_priority`、`last_set_priority`、`target_priority`、`daily_count`、`daily_limit`、`error_code`；没有的字段省略 |
 | `since_ms` | int64 | 进入当前状态的时刻 |
 | `last_adjustment` | object \| null | 最近一次自动或手动调节；含 `batch_id`、`source`（`manual` / `auto`）、`reason` 与逐张 `cards`；没有为 `null` |
 | `next_earliest_ms` | int64 \| null | 下次最早可能调节的时刻，只是**下界**：取「上次调节时间 + 同池最小间隔」与「现在 + 一个读数间隔」中较晚的那个；没有上次调节时只取后者。待命 / 暂停 / 出错时为 `null` |
@@ -373,7 +373,7 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 
 暂停 / 出错的 `reason_code` 必须是稳定枚举；状态条把 `reason_code` 翻成文案，`reason` 只作补充。
 
-- `daily_limit`：每卡每日上限可配（`OMCPA_LENDING_CARD_DAILY_LIMIT`，0～100），文案里的次数取 `reason_values.daily_count` 与通知事件里的 `daily_count`，不写死默认值。
+- `daily_limit`：每卡每日上限可配（`OMCPA_LENDING_CARD_DAILY_LIMIT`，0～100），文案里的次数取 `reason_values.daily_count` 与通知事件里的 `daily_count`，上限取 `reason_values.daily_limit` 与通知事件里的 `daily_limit`（暂停那一刻生效的配置值），两个数都不写死默认值。
 - `restart_unverified`：启动时发现上次进程停在一个写到一半的批次上；先暂停，等人核对，不接着写。
 - `write_failed` 是唯一的出错原因码，`reason_values.error_code` 是**封闭集合**，区分七种情形（状态条与飞书按它选整句）。循环按逐张结果的状态把引擎的卡级错误码归一成下表的名字：引擎自己的 `cpa_rejected`、`write_unknown`、`identity_changed`、`interrupted` 不会出现在状态条或通知里（HTTP 响应里逐张的 `error_code` 保持引擎原值，见 2.2）。
 
@@ -482,6 +482,7 @@ type NotifyEvent struct {
     Retried        int          // 仅 failed：自动重试次数
     BatchID        string       // adjusted / failed：相关批次
     DailyCount     int          // 仅 paused 的 daily_limit：这张卡今天已经被调节的次数
+    DailyLimit     int          // 仅 paused 的 daily_limit：暂停那一刻生效的每卡每日上限
 }
 
 type Notifier interface {

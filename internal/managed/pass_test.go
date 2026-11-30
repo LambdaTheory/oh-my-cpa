@@ -152,6 +152,42 @@ func TestDailyLimitWaitsForTheConfirmationBeforePausing(t *testing.T) {
 	if state.State != StatePaused || state.ReasonCode != ReasonDailyLimit || state.ReasonValues.DailyCount != 3 {
 		t.Fatalf("expected paused daily_limit: %+v", state)
 	}
+	// The cap is carried with the pause so both surfaces can name it.
+	if state.ReasonValues.DailyLimit != 3 {
+		t.Fatalf("the pause must carry the configured cap: %+v", state.ReasonValues)
+	}
+}
+
+// The cap that reaches the status bar and Feishu is the value configured for this
+// deployment, not the default: with the limit set to 5, a fifth adjustment is
+// allowed and the sixth attempt pauses with "5", never "3".
+func TestDailyLimitCarriesTheConfiguredCap(t *testing.T) {
+	env := newTestEnv(t)
+	options := DefaultOptions()
+	options.CardDailyLimit = 5
+	env.options = &options
+	env.service = env.build()
+	env.seedProvider(StateRunning)
+	env.store.counts["a|2026-11-27"] = 5
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+
+	ctx := context.Background()
+	env.service.RunOnce(ctx)
+	if env.writer.callCount() != 0 {
+		t.Fatalf("a card at its configured cap must not be written, wrote %d", env.writer.callCount())
+	}
+	state := providerState(t, env)
+	if state.State != StatePaused || state.ReasonCode != ReasonDailyLimit {
+		t.Fatalf("expected paused at the configured cap: %+v", state)
+	}
+	if state.ReasonValues.DailyCount != 5 || state.ReasonValues.DailyLimit != 5 {
+		t.Fatalf("the pause must name the count and the configured cap (5, not 3): %+v", state.ReasonValues)
+	}
+	events := env.notifier.snapshot()
+	if len(events) != 1 || events[0].DailyCount != 5 || events[0].DailyLimit != 5 {
+		t.Fatalf("the announcement must carry the configured cap: %+v", events)
+	}
 }
 
 // Q-8: the cap counts completed adjustments, so the third one of the day still
@@ -195,6 +231,9 @@ func TestDailyLimitLetsTheThirdAdjustmentFinish(t *testing.T) {
 	state := providerState(t, env)
 	if state.State != StatePaused || state.ReasonCode != ReasonDailyLimit || state.ReasonValues.DailyCount != 3 {
 		t.Fatalf("the attempt at a fourth adjustment must pause: %+v", state)
+	}
+	if state.ReasonValues.DailyLimit != 3 {
+		t.Fatalf("the pause must carry the configured cap: %+v", state.ReasonValues)
 	}
 	if state.LastAdjustment == nil {
 		t.Fatal("the pause must keep the last adjustment")
