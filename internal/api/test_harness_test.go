@@ -92,8 +92,30 @@ func testHarnessCipher(t *testing.T) *crypto.Cipher {
 	return cipher
 }
 
+// startDashboardTestServerWithWriteTimeout is startDashboardTestServer over a real
+// net/http server whose own write deadline is writeTimeout.
+func startDashboardTestServerWithWriteTimeout(t *testing.T, writeTimeout time.Duration, handler func(http.ResponseWriter, *http.Request), hooks ...func(*Handler)) (*http.Client, string, *repository.Repository) {
+	t.Helper()
+	cipher := testHarnessCipher(t)
+	db, err := repository.Open(context.Background(), dashboardMemoryDSN("dashboard"), repository.WithCipher(cipher))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return startDashboardTestServerOnWithWriteTimeout(t, db, cipher, "config-version: 8\n", writeTimeout, handler, hooks...)
+}
+
 // startDashboardTestServerOn serves the router over an already open database.
 func startDashboardTestServerOn(t *testing.T, db *repository.DB, cipher *crypto.Cipher, storedYAML string, handler func(http.ResponseWriter, *http.Request), hooks ...func(*Handler)) (*http.Client, string, *repository.Repository) {
+	t.Helper()
+	return startDashboardTestServerOnWithWriteTimeout(t, db, cipher, storedYAML, 0, handler, hooks...)
+}
+
+// startDashboardTestServerOnWithWriteTimeout serves the router over an already
+// open database and a real net/http server that carries writeTimeout, so a test
+// can prove a handler outlives the server-wide deadline it replaced. Zero keeps
+// net/http's own value.
+func startDashboardTestServerOnWithWriteTimeout(t *testing.T, db *repository.DB, cipher *crypto.Cipher, storedYAML string, writeTimeout time.Duration, handler func(http.ResponseWriter, *http.Request), hooks ...func(*Handler)) (*http.Client, string, *repository.Repository) {
 	t.Helper()
 	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") != "Bearer management-secret-value" {
@@ -144,7 +166,11 @@ func startDashboardTestServerOn(t *testing.T, db *repository.DB, cipher *crypto.
 	for _, hook := range hooks {
 		hook(appHandler)
 	}
-	server := httptest.NewServer(appHandler.Router())
+	server := httptest.NewUnstartedServer(appHandler.Router())
+	if writeTimeout > 0 {
+		server.Config.WriteTimeout = writeTimeout
+	}
+	server.Start()
 	t.Cleanup(server.Close)
 
 	jar, err := cookiejar.New(nil)

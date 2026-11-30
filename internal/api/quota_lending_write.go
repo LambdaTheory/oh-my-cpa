@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -25,7 +26,28 @@ const maxLendingApplyBody = 256 << 10
 
 var errLendingAdviceIncomplete = errors.New("lending advice is incomplete")
 
+// lendingWriteGrace covers what a batch still does after its budget is spent:
+// record the batch summary, each card's snapshot and each adjustment, and read
+// one live value back. Each of those is bounded by the engine's five-second
+// record timeout, and the response can only be built once they finish.
+const lendingWriteGrace = 30 * time.Second
+
+// extendLendingWriteDeadline replaces the server-wide 30-second write deadline on
+// the routes that run a batch. The budget alone can be two minutes, and the
+// shortest allowed budget equals the server default: without this, a batch that
+// runs out of its budget at 30 seconds is cut off at the connection before the
+// per-card outcome - the whole result page - can be sent. The extension is scoped
+// to these handlers; every other route keeps the server's deadline.
+func (h *Handler) extendLendingWriteDeadline(writer http.ResponseWriter) {
+	budget := h.cfg.Lending.BatchTimeout
+	if budget <= 0 {
+		budget = lending.DefaultBatchTimeout
+	}
+	_ = http.NewResponseController(writer).SetWriteDeadline(time.Now().Add(budget + lendingWriteGrace))
+}
+
 func (h *Handler) postQuotaLendingApply(writer http.ResponseWriter, request *http.Request) {
+	h.extendLendingWriteDeadline(writer)
 	engine := h.lendingEngineOrError(writer)
 	if engine == nil {
 		return
@@ -71,6 +93,7 @@ func (h *Handler) getQuotaLendingRevertPreview(writer http.ResponseWriter, reque
 }
 
 func (h *Handler) postQuotaLendingRevert(writer http.ResponseWriter, request *http.Request) {
+	h.extendLendingWriteDeadline(writer)
 	engine := h.lendingEngineOrError(writer)
 	if engine == nil {
 		return

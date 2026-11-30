@@ -196,7 +196,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 10. 一张 `refused` / `readback_mismatch` / `record_failed` / `unknown`，后面的卡一律 `not_attempted`；已写的保留。`unknown` 也算这张没成。
 11. 记账（快照状态、调节结果、批次汇总）用与请求取消无关的上下文：客户端断开不能让已写的卡失去撤回。快照标不上就重试一次；仍不上时，只有这张卡最终是 `applied` 或 `unknown`（已写成或可能已写成）才把批次记为 `needs_review`，`refused` / `readback_mismatch` 是确定没写、批次结果不变。撤回仍按现值判断。
 12. 整批释放写锁；写批次汇总与审计。响应里的 `warnings` 只放稳定代码，错误原文进日志。
-13. 整批有总时限 `OMCPA_LENDING_BATCH_TIMEOUT`（默认 2 分钟）。时限只约束写卡，不约束收尾记账；到时限时在途那张 `unknown`、后面 `not_attempted`，批次 `reason_code = batch_timeout`。
+13. 整批有总时限 `OMCPA_LENDING_BATCH_TIMEOUT`（默认 2 分钟）。时限只约束写卡，不约束收尾记账；到时限时在途那张 `unknown`、后面 `not_attempted`，批次 `reason_code = batch_timeout`。这条路由的 HTTP 写期限不是服务的 30 秒默认值，而是「批次时限 + 收尾余量」：预算耗尽后还要逐张记账、读回并返回结果页，期限早于预算就会让客户端在约 30 秒收到断连、拿不到任何逐张结果（R-5）。其余路由仍用服务的默认写期限；客户端断开仍然立即停止这一批。
 14. 重试：只带这一张重新 `/apply`。写前先读现值——现值已是本批要设的数 → `already_applied`，不写、不发 PATCH，补一条 `success` 调节记录（原因「重试时读到已是 X」）；现值仍是清单上的「现在」→ 写；两者都不是 → `skipped_changed`。
 15. 撤回执行里「这一批没写这张」与预览同名：`skipped_not_written`；不确定的卡按 3.1 的现值规则恢复或跳过。
 
@@ -709,7 +709,7 @@ PM 在派发里补的规则，S8 按此实现：
 | `OMCPA_LENDING_CARD_DAILY_LIMIT` | `3` | 0～100（0 = 不限） | 每张卡每天最多被**自动**调节的次数（S10）；人工写入不计 |
 | `OMCPA_LENDING_WRITE_RETRY` | `1` | 0～5 | 写失败自动再试次数（S10） |
 | `OMCPA_LENDING_LOOP_INTERVAL` | `30s` | 5s～10m | 托管后台循环拍长；测试可缩到秒级 |
-| `OMCPA_LENDING_BATCH_TIMEOUT` | `2m` | 30s～10m | 一整批写卡的总时限；只约束写卡，不约束收尾记账。到时限时在途那张 `unknown`、后面 `not_attempted`、批次 `reason_code = batch_timeout` |
+| `OMCPA_LENDING_BATCH_TIMEOUT` | `2m` | 30s～10m | 一整批写卡的总时限；只约束写卡，不约束收尾记账。到时限时在途那张 `unknown`、后面 `not_attempted`、批次 `reason_code = batch_timeout`。写卡路由的 HTTP 写期限跟着这个值放宽（加收尾余量），见 2.3 第 13 条 |
 | `OMCPA_LENDING_ENABLED` | 未设 | `true` / `false` / 未设 | 部署侧总开关：未设跟随网页；`true` 强开；`false` 强关（S10） |
 
 - 每日上限只统计 `source = 'auto'` 且成功的写入；人工点「按推荐配置」不占托管预算。同池「最近一次调节」则统计**所有**成功写过卡的批次（手动、自动、撤回都算），托管循环据此判断 1 小时间隔，人刚改完不会马上再写。

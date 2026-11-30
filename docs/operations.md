@@ -272,7 +272,7 @@ live value.
 | `OMCPA_LENDING_LOOP_INTERVAL` | `30s` | 5s-10m | Background pass cadence |
 | `OMCPA_LENDING_REVERT_RETENTION` | `168h` | 1h-720h | How long a written batch stays revertible |
 | `OMCPA_LENDING_SNAPSHOT_RETENTION` | `720h` | 24h-8760h | How long batch headers and snapshots are kept before the hourly rolling lifecycle deletes them; must be at least the revert retention; adjustments are kept |
-| `OMCPA_LENDING_BATCH_TIMEOUT` | `2m` | 30s-10m | Total write phase of one batch. At the limit the card in flight is `unknown`, the rest `not_attempted`, and the batch reports `batch_timeout`; bookkeeping is not bounded by it |
+| `OMCPA_LENDING_BATCH_TIMEOUT` | `2m` | 30s-10m | Total write phase of one batch. At the limit the card in flight is `unknown`, the rest `not_attempted`, and the batch reports `batch_timeout`; bookkeeping is not bounded by it, and the batch routes raise their own write deadline to this budget plus a bookkeeping grace so the per-card result still reaches the browser |
 
 The write path owns `quota_lending_write_batches`, `quota_lending_write_snapshots`,
 `quota_lending_adjustments` and `quota_lending_priority_baseline` (migration 069; the snapshot

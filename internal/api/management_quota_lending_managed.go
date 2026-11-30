@@ -134,6 +134,7 @@ func (h *Handler) getManagedLending(writer http.ResponseWriter, request *http.Re
 }
 
 func (h *Handler) postManagedLendingJoin(writer http.ResponseWriter, request *http.Request) {
+	h.extendLendingWriteDeadline(writer)
 	var payload managedJoinRequest
 	if err := decodeManagedLendingJSON(writer, request, &payload); err != nil {
 		return
