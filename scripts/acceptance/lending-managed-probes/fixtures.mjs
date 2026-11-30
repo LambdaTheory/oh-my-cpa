@@ -12,6 +12,53 @@ import { oauthManagementFixtures } from '../probes/oauthManagement.mjs';
 export const MANAGED_PROVIDER = 'codex';
 const HOUR = 3_600_000;
 
+/**
+ * The fields a join request may carry, per contract 5.3. The real handler decodes with
+ * DisallowUnknownFields, so any extra key is a 400; the stub reproduces that so a body that only the
+ * frontend believes is valid cannot pass here (the `configure_first` regression the review found was
+ * invisible to every test because the stub never read the body).
+ */
+const JOIN_REQUEST_FIELDS = new Set(['cards']);
+const JOIN_CARD_FIELDS = new Set(['pool_id', 'auth_index', 'name', 'current_priority', 'target_priority']);
+
+/** The unknown keys a flat object carries, or the keys outside an allowlist. */
+function unknownKeys(value, allowed) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return Object.keys(value).filter((key) => !allowed.has(key));
+}
+
+/**
+ * Decode a join body the way the backend does and answer per contract 5.3, or reject it the way the
+ * decoder does. On success each pool named on the sheet gets one `applies[]` entry; an empty sheet
+ * answers `applies: []` because nothing needed configuring.
+ */
+function respondJoin(request, now, clock) {
+  let body;
+  try {
+    body = JSON.parse(request.postData() ?? '{}');
+  } catch {
+    return { status: 400, json: { error: 'invalid request body', code: 'invalid_request' } };
+  }
+  const extraTop = unknownKeys(body, JOIN_REQUEST_FIELDS);
+  if (extraTop === null || extraTop.length > 0) {
+    return {
+      status: 400,
+      json: { error: `invalid request body: unknown field "${extraTop?.[0] ?? 'body'}"`, code: 'invalid_request' },
+    };
+  }
+  for (const card of body.cards ?? []) {
+    const extraCard = unknownKeys(card, JOIN_CARD_FIELDS);
+    if (extraCard === null || extraCard.length > 0) {
+      return {
+        status: 400,
+        json: { error: `invalid request body: unknown field "${extraCard?.[0] ?? 'card'}"`, code: 'invalid_request' },
+      };
+    }
+  }
+  clock.writes.push('join');
+  return { managed: managedStatus('running', now), applies: [] };
+}
+
 /** The reason code each state's bar is expected to translate, per contract 5.2. */
 export const STATE_REASON = {
   running: 'joined',
@@ -252,10 +299,7 @@ export function managedFixtures(clock) {
     ],
     [
       (url, method) => method === 'POST' && /\/management\/quota\/lending\/managed\/providers\/[^/]+$/.test(url.pathname),
-      () => {
-        clock.writes.push('join');
-        return { managed: managedStatus('running', now), applies: [] };
-      },
+      (url, method, request) => respondJoin(request, now, clock),
     ],
     [
       (url, method) => method === 'POST' && /\/management\/quota\/lending\/managed\/providers\/[^/]+\/pause$/.test(url.pathname),

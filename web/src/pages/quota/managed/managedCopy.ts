@@ -224,6 +224,7 @@ export function collectJoinCards(pools: LendingPool[]): LendingManagedCardReques
       && card.suggested_priority !== undefined
     ))
     .map((card) => ({
+      pool_id: pool.id,
       auth_index: card.auth_index,
       name: card.name,
       current_priority: card.priority_known ? (card.priority ?? null) : null,
