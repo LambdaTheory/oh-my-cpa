@@ -41,6 +41,7 @@ type NotifyEvent struct {
 	Retried        int          // failed only: how many automatic retries were made
 	BatchID        string       // adjusted and failed: the batch involved
 	DailyCount     int          // paused daily_limit only: adjustments that card already has today
+	DailyLimit     int          // paused daily_limit only: the configured cap that stopped it
 }
 
 // Notifier receives events. Notify must return quickly (enqueue, do not send inline) and

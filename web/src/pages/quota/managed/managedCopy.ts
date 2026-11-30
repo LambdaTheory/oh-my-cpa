@@ -135,8 +135,20 @@ export function managedReasonText(
       last: lendingPriorityText(values.last_set_priority),
     });
   }
-  if (reasonCode === 'daily_limit' && values?.card_name != null && values.daily_count != null) {
+  if (reasonCode === 'daily_limit'
+    && values?.card_name != null && values.daily_count != null && values.daily_limit != null) {
+    // The cap is a deployment setting, so the sentence names the one this pause recorded, and it is
+    // the same sentence Feishu sends. A payload without the cap predates it travelling with the
+    // pause and keeps the older wording below rather than inventing a limit.
     return t('quota.lending.managed.reason.daily_limit_card', {
+      name: values.card_name,
+      count: values.daily_count,
+      limit: values.daily_limit,
+    });
+  }
+  if (reasonCode === 'daily_limit' && values?.card_name != null && values.daily_count != null) {
+    // Only a pause stored before the cap travelled with it reaches this branch.
+    return t('quota.lending.managed.reason.daily_limit_card_no_limit', {
       name: values.card_name,
       count: values.daily_count,
     });

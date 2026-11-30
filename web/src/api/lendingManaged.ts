@@ -45,6 +45,8 @@ export interface LendingManagedReasonValues {
   last_set_priority?: number | null;
   target_priority?: number | null;
   daily_count?: number;
+  /** `daily_limit` only: the configured cap that stopped the card, omitted by a payload stored before it travelled with the pause. */
+  daily_limit?: number;
   error_code?: string;
 }
 
