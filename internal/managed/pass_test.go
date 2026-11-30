@@ -217,6 +217,10 @@ func TestDailyLimitNoticeIsNotRepeatedAfterResume(t *testing.T) {
 	}
 	if events := env.notifier.snapshot(); len(events) != 1 || events[0].ReasonCode != ReasonDailyLimit {
 		t.Fatalf("the cap must be announced once: %+v", events)
+	} else if events[0].DailyCount != 3 {
+		// The cap is configurable: the notification must carry the real count, not
+		// a fixed default the receiver would render as if it were the limit.
+		t.Fatalf("the announcement must carry the card's daily count: %+v", events[0])
 	}
 
 	if _, err := env.service.Resume(ctx, "codex"); err != nil {

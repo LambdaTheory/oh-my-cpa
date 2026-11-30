@@ -373,6 +373,7 @@ S10 已按本节实现。下面这些名字与取值是定稿：前端按此开�
 
 暂停 / 出错的 `reason_code` 必须是稳定枚举；状态条把 `reason_code` 翻成文案，`reason` 只作补充。
 
+- `daily_limit`：每卡每日上限可配（`OMCPA_LENDING_CARD_DAILY_LIMIT`，0～100），文案里的次数取 `reason_values.daily_count` 与通知事件里的 `daily_count`，不写死默认值。
 - `restart_unverified`：启动时发现上次进程停在一个写到一半的批次上；先暂停，等人核对，不接着写。
 - `write_failed` 是唯一的出错原因码，`reason_values.error_code` 是**封闭集合**，区分七种情形（状态条与飞书按它选整句）。循环按逐张结果的状态把引擎的卡级错误码归一成下表的名字：引擎自己的 `cpa_rejected`、`write_unknown`、`identity_changed`、`interrupted` 不会出现在状态条或通知里（HTTP 响应里逐张的 `error_code` 保持引擎原值，见 2.2）。
 
@@ -479,6 +480,7 @@ type NotifyEvent struct {
     ErrorCode      string       // 仅 failed：最终失败卡的稳定结果码
     Retried        int          // 仅 failed：自动重试次数
     BatchID        string       // adjusted / failed：相关批次
+    DailyCount     int          // 仅 paused 的 daily_limit：这张卡今天已经被调节的次数
 }
 
 type Notifier interface {

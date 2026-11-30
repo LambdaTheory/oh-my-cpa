@@ -3,6 +3,7 @@ package feishu
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -235,14 +236,22 @@ func pauseReason(event lending.NotifyEvent) string {
 	case "write_failed":
 		return "写入失败"
 	case "daily_limit":
-		// The engine's default limit is three writes per card per day; the PRD
-		// fixes that number in the copy an operator reads.
+		// The cap is configurable, so the sentence carries the count the event
+		// reported; a count the sender did not supply falls back to the wording
+		// without a number rather than inventing one.
+		name := ""
 		if len(event.Cards) > 0 {
-			if name := strings.TrimSpace(event.Cards[0].Name); name != "" {
-				return "「" + name + "」今天已被调节 3 次，到了上限"
-			}
+			name = strings.TrimSpace(event.Cards[0].Name)
 		}
-		return "今天已被调节 3 次，到了上限"
+		if event.DailyCount > 0 {
+			if name != "" {
+				return "「" + name + "」今天已被调节 " + strconv.Itoa(event.DailyCount) + " 次，到了上限"
+			}
+			return "今天已被调节 " + strconv.Itoa(event.DailyCount) + " 次，到了上限"
+		}
+		// Without a count, reuse the status bar's sentence for the same reason code
+		// so the two surfaces cannot word the same pause differently.
+		return "到了每张卡每天的上限"
 	case "restart_unverified":
 		return "上次写到一半，请到卡详情核对后再继续"
 	case "no_advice":

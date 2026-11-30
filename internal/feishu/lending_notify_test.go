@@ -261,7 +261,7 @@ func TestLendingPauseCopyForRestartAndDailyLimit(t *testing.T) {
 		pause := lending.NotifyEvent{
 			ID: "pause-daily", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: now.UnixMilli(),
 			Source: lending.SourceAuto, ReasonCode: "daily_limit",
-			Cards: []lending.NotifyCard{{Name: "卡 A"}},
+			Cards: []lending.NotifyCard{{Name: "卡 A"}}, DailyCount: 7,
 		}
 		if err := env.service.Notify(context.Background(), pause); err != nil {
 			t.Fatal(err)
@@ -269,7 +269,9 @@ func TestLendingPauseCopyForRestartAndDailyLimit(t *testing.T) {
 		if !waitSignal(t, env.sender.signal) {
 			t.Fatal("expected a pause message")
 		}
-		assertCardContains(t, env.sender.lastCard(), "Codex 已暂停", "「卡 A」今天已被调节 3 次，到了上限")
+		// The cap is configurable, so the sentence must carry the count the event
+		// reported instead of a fixed default.
+		assertCardContains(t, env.sender.lastCard(), "Codex 已暂停", "「卡 A」今天已被调节 7 次，到了上限")
 
 		// The same reason does not announce again while the episode lasts, even
 		// with a fresh event id.
@@ -304,7 +306,7 @@ func TestLendingQuietHoursHoldAndMergeAdjustmentsPerProvider(t *testing.T) {
 	env.setClock(pausedAt)
 	if err := service.Notify(context.Background(), lending.NotifyEvent{
 		ID: "codex-pause", Kind: lending.NotifyPaused, Provider: "codex", OccurredAtMS: pausedAt.UnixMilli(),
-		Source: lending.SourceAuto, ReasonCode: "daily_limit",
+		Source: lending.SourceAuto, ReasonCode: "daily_limit", DailyCount: 3,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +569,7 @@ func TestLendingPauseCopyCoversEveryReasonCode(t *testing.T) {
 		{"operator_pause_all", "点了全部暂停"},
 		{"master_switch_off", "总开关已关"},
 		{"write_failed", "写入失败"},
-		{"daily_limit", "今天已被调节 3 次，到了上限"},
+		{"daily_limit", "到了每张卡每天的上限"},
 		{"restart_unverified", "上次写到一半，请到卡详情核对后再继续"},
 		{"no_advice", "暂时没有建议"},
 		{"reading_stale", "读数过期"},
@@ -584,9 +586,13 @@ func TestLendingPauseCopyCoversEveryReasonCode(t *testing.T) {
 			t.Errorf("pauseReason(%q) = %q, want %q", tc.code, got, tc.want)
 		}
 	}
-	named := pauseReason(lending.NotifyEvent{ReasonCode: "daily_limit", Cards: []lending.NotifyCard{{Name: "卡 A"}}})
-	if named != "「卡 A」今天已被调节 3 次，到了上限" {
+	named := pauseReason(lending.NotifyEvent{ReasonCode: "daily_limit", Cards: []lending.NotifyCard{{Name: "卡 A"}}, DailyCount: 7})
+	if named != "「卡 A」今天已被调节 7 次，到了上限" {
 		t.Errorf("daily limit with a card = %q", named)
+	}
+	counted := pauseReason(lending.NotifyEvent{ReasonCode: "daily_limit", DailyCount: 5})
+	if counted != "今天已被调节 5 次，到了上限" {
+		t.Errorf("daily limit with a count but no card = %q", counted)
 	}
 }
 
