@@ -168,6 +168,52 @@ func TestManagedLendingRoutes(t *testing.T) {
 	}
 }
 
+// The daily-limit cap is part of the reason sentence, so it has to cross the
+// allowlist: a console that reads only `daily_count` cannot name the limit. The
+// field is omitted when a pause predates it, never emitted as a zero.
+func TestManagedStatusCarriesTheDailyLimitCap(t *testing.T) {
+	paused := projectManagedStatus(managed.ProviderStatus{
+		Provider:   "codex",
+		State:      managed.StatePaused,
+		ReasonCode: managed.ReasonDailyLimit,
+		ReasonValues: managed.ReasonValues{
+			CardName:   "卡 A",
+			DailyCount: 5,
+			DailyLimit: 5,
+		},
+	})
+	values := reasonValuesOnTheWire(t, paused)
+	if values["daily_count"] != float64(5) || values["daily_limit"] != float64(5) {
+		t.Fatalf("the status must carry the count and the cap: %+v", values)
+	}
+
+	legacy := projectManagedStatus(managed.ProviderStatus{
+		Provider:     "codex",
+		State:        managed.StatePaused,
+		ReasonCode:   managed.ReasonDailyLimit,
+		ReasonValues: managed.ReasonValues{CardName: "卡 A", DailyCount: 5},
+	})
+	values = reasonValuesOnTheWire(t, legacy)
+	if _, sent := values["daily_limit"]; sent {
+		t.Fatalf("a cap-less pause must omit daily_limit rather than send 0: %+v", values)
+	}
+}
+
+func reasonValuesOnTheWire(t *testing.T, status managedStatusDTO) map[string]any {
+	t.Helper()
+	payload, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		ReasonValues map[string]any `json:"reason_values"`
+	}
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	return decoded.ReasonValues
+}
+
 func TestManagedLendingRejectsUnknownBodyFields(t *testing.T) {
 	contract, _ := startManagedLendingContract(t)
 	base := contract.baseURL + "/omc/api/v1/management/quota/lending"

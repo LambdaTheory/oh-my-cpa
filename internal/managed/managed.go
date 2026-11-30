@@ -152,7 +152,7 @@ type ReasonValues struct {
 	// happened. The console and Feishu print it with the count so the sentence
 	// names the limit the operator actually has, not this build's default.
 	DailyLimit int    `json:"daily_limit,omitempty"`
-	ErrorCode       string `json:"error_code,omitempty"`
+	ErrorCode  string `json:"error_code,omitempty"`
 }
 
 // AdjustmentCard is one card's old -> new in the last adjustment summary.
