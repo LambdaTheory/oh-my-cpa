@@ -87,6 +87,9 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
   const [revertBatchId, setRevertBatchId] = React.useState<string | null>(null);
   const cards = React.useMemo(() => collectJoinCards(pools), [pools]);
   const applyMutation = useLendingApplyMutation();
+  // A ref, not `isPending`: two clicks can land before the first mutation's state reaches a render,
+  // and the second request would be refused as already-managed with an error toast (F-16).
+  const isJoiningRef = React.useRef(false);
 
   const invalidate = React.useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['management-quota'] });
@@ -95,6 +98,9 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
 
   const mutation = useMutation({
     mutationFn: () => joinLendingManaged(provider, { cards }),
+    onSettled: () => {
+      isJoiningRef.current = false;
+    },
     onSuccess: (response) => {
       // The backend only leaves `not_managed` when every attempted pool wrote in full; a partial
       // run keeps the provider unmanaged and hands back the per-pool batches.
@@ -132,6 +138,11 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
   });
 
   const isWriting = mutation.isPending || applyMutation.isPending;
+  const join = () => {
+    if (isJoiningRef.current) return;
+    isJoiningRef.current = true;
+    mutation.mutate();
+  };
   const close = () => {
     if (isWriting) return;
     setResult(null);
@@ -188,7 +199,9 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
           <Button
             block={isNarrow}
             type="primary"
-            onClick={() => mutation.mutate()}
+            loading={mutation.isPending}
+            disabled={mutation.isPending}
+            onClick={join}
             data-lending-managed-join-confirm="true"
           >
             {t('quota.lending.managed.join_confirm')}

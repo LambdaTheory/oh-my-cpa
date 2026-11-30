@@ -209,6 +209,23 @@ describe('the join-managed control', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
+  it('sends one join request when the confirm button is double-clicked', async () => {
+    // F-16: a second request would be refused as already-managed and could raise an error toast, so
+    // the confirm control stops accepting clicks the moment the first one is in flight.
+    let resolveJoin: (value: LendingManagedJoinResponse) => void = () => {};
+    joinMock.mockReturnValue(new Promise((resolve) => { resolveJoin = resolve; }));
+    const value = pool();
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={() => {}} />);
+    const confirm = screen.getByRole('button', { name: '加入托管' });
+    // Two presses in the same frame, before the first request's pending state reaches a render: this
+    // is the window the guard covers, and the second join would be refused as already-managed.
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(joinMock).toHaveBeenCalled());
+    expect(joinMock).toHaveBeenCalledTimes(1);
+    resolveJoin({ managed: { provider: 'codex', state: 'running' }, applies: [] } as unknown as LendingManagedJoinResponse);
+  });
+
   it('keeps managed mode off and states the per-card outcome when the write left skipped cards', async () => {
     const onClose = vi.fn();
     const value = pool();
