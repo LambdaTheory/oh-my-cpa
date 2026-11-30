@@ -283,6 +283,40 @@ func TestLendingApplyRejectsUnlistedFields(t *testing.T) {
 	}
 }
 
+// R-4: current_priority is required, but its value may be an explicit null for a
+// card with no priority set. A *json.RawMessage cannot tell null from absent, so
+// the page's null used to be rejected as a malformed sheet even though the
+// contract (2.1: int | null) allows it. Null is compared as 0, like the engine.
+func TestLendingApplyAcceptsAnExplicitNullCurrentPriority(t *testing.T) {
+	fixture := startLendingWriteFixture(t, true)
+	response, payload := fixture.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply",
+		`{"pool_id":"codex:pro","cards":[{"auth_index":"codex-b","name":"codex-b.json","current_priority":null,"target_priority":-10}]}`)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d body = %s, want an explicit null accepted", response.StatusCode, payload)
+	}
+	var result lendingApplyResultDTO
+	if err := json.Unmarshal(payload, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Result != "success" || result.Counts.Applied != 1 {
+		t.Fatalf("result = %s counts = %+v, want one applied card", result.Result, result.Counts)
+	}
+	card := result.Cards[0]
+	if card.Status != "applied" || card.OldPriority != nil {
+		t.Fatalf("card = %+v, want applied with the unset side left null", card)
+	}
+	patches := fixture.patchBodies()
+	if len(patches) != 1 || patches[0]["name"] != "codex-b.json" || patches[0]["priority"] != float64(-10) {
+		t.Fatalf("PATCH bodies = %v, want codex-b at -10", patches)
+	}
+
+	response, payload = fixture.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply",
+		`{"pool_id":"codex:pro","cards":[{"auth_index":"codex-b","name":"codex-b.json","current_priority":"x","target_priority":-10}]}`)
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), `"code":"invalid_request"`) {
+		t.Fatalf("status = %d body = %s, want 400 for a non-integer current_priority", response.StatusCode, payload)
+	}
+}
+
 func TestLendingApplyRejectsUnknownCardField(t *testing.T) {
 	fixture := startLendingWriteFixture(t, true)
 	response, payload := fixture.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply",

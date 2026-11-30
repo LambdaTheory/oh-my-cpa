@@ -27,28 +27,30 @@ type lendingApplyCardDTO struct {
 
 // UnmarshalJSON keeps `current_priority` required while still allowing an
 // explicit null: absent is a malformed confirmation sheet, null is "not set".
+// The field is a non-pointer RawMessage because a pointer cannot tell those two
+// apart - encoding/json leaves a pointer nil for a JSON null.
 func (c *lendingApplyCardDTO) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		AuthIndex       *string          `json:"auth_index"`
-		Name            *string          `json:"name"`
-		CurrentPriority *json.RawMessage `json:"current_priority"`
-		TargetPriority  *int             `json:"target_priority"`
+		AuthIndex       *string         `json:"auth_index"`
+		Name            *string         `json:"name"`
+		CurrentPriority json.RawMessage `json:"current_priority"`
+		TargetPriority  *int            `json:"target_priority"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&raw); err != nil {
 		return err
 	}
-	if raw.AuthIndex == nil || raw.Name == nil || raw.TargetPriority == nil || raw.CurrentPriority == nil {
+	if raw.AuthIndex == nil || raw.Name == nil || raw.TargetPriority == nil || len(raw.CurrentPriority) == 0 {
 		return errors.New("auth_index, name, current_priority and target_priority are required")
 	}
 	c.AuthIndex = *raw.AuthIndex
 	c.Name = *raw.Name
 	c.TargetPriority = *raw.TargetPriority
 	c.CurrentPriority = nil
-	if !bytes.Equal(bytes.TrimSpace(*raw.CurrentPriority), []byte("null")) {
+	if !bytes.Equal(bytes.TrimSpace(raw.CurrentPriority), []byte("null")) {
 		var value int
-		if err := json.Unmarshal(*raw.CurrentPriority, &value); err != nil {
+		if err := json.Unmarshal(raw.CurrentPriority, &value); err != nil {
 			return fmt.Errorf("current_priority must be an integer or null: %w", err)
 		}
 		c.CurrentPriority = &value
