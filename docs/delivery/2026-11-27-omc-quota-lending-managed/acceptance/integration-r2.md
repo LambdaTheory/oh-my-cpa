@@ -157,3 +157,20 @@ PM 裁定（PRD v1.0.5，`d9b1a69d`）：加入托管的确认单**一律不列*
 - 二进制重编 `tmp/omc-lending-5c6a23d2.exe`：65,895,424 字节，SHA-256 `57A4DDAC…30F33B`，与 8.1/8.5 相同——本提交只改测试，不进二进制。
 
 按 PM 的归类，8.5 的那条新红记为**测试陈旧**，不计入源码缺陷。
+
+### 8.7 check:ui 两条红：探针陈旧（源码 HEAD `060b8121`）
+
+PM 裁定为探针陈旧：记录无条件列出撤回行（PRD v1.0.5「记录只列写入、包含撤回」），`data-lending-managed-record={item.id}` 仍是每行一个，折三行的结构断言不变。
+
+改动只在 `scripts/acceptance/lending-managed-probes/`：
+
+| 场景 | 旧断言 | 新断言 |
+| --- | --- | --- |
+| `quota-lending-managed-running` | `until(count() === 3)`；`rows.nth(2)` 索引取「结果不确定」 | `until(count() >= 3)`；按内容找不确定行（`filter({hasText:'Result uncertain'})`，仍核 `data-lending-managed-record==='3'` 与 `credential-03`）；新增「撤回行在列且写的是 `10 → 0 · Applied`」，同样按内容找，不用下标 |
+| `quota-lending-managed-narrow` | `until(count() === 3)` | `until(count() >= 1)`，随后仍断言首行三行堆叠（`tops.length === 3` 不变） |
+
+- 顺带修夹具两条原因串：`a card refilled and the order flipped` → `The recommended order changed`、`undone from the revert bar` → `撤回`。前端自 F-4 起只渲染后端真实写入的固定串，旧夹具写的是英文自由文本，页面上本来就不会出现，`running` 的第一条断言也因此一直靠旧探针的下标侥幸成立。
+- 未新增 `sleep`、未调大超时、未删除断言。
+- 突变核验：把撤回行的内容过滤改成永不匹配 → `the log carries the undo as its own row beside the change it undid` 变红；恢复后通过。
+- 单跑：`node scripts/check-ui.mjs --scenario quota-lending-managed-running` → `1 scenario(s) passed in 7.7s`；`node scripts/check-ui.mjs --scenario quota-lending-managed-narrow` → `1 scenario(s) passed in 5.2s`。
+- 二进制不需要重编：探针只在 `scripts/acceptance/`，Go 二进制只嵌 `internal/web/dist`；`tmp/omc-lending-5c6a23d2.exe`（同字节 SHA-256 `57A4DDAC…30F33B`）仍是本轮构建产物。
