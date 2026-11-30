@@ -245,6 +245,12 @@ export function defaultRoutes() {
     [(url, method) => method === 'GET' && url.pathname.endsWith('/management/auth-files'), () => ({ files: [], total: 0 })],
     [(url, method) => method === 'GET' && url.pathname.endsWith('/management/quota'), () => ({ summary: { total_credentials: 0, healthy_count: 0, warning_count: 0, exhausted_count: 0, cooldown_count: 0, attention_count: 0 }, quotas: [], total: 0 })],
     [(url, method) => method === 'GET' && url.pathname.endsWith('/management/quota/reset-announcements'), () => ({ items: [], total: 0 })],
+    // The OMC settings page renders the managed-lending switch, so every scenario that visits
+    // that page reads this setting too, not only the managed scenarios. A web switch that is off
+    // is the honest default: `enabled_source` is where the stored choice lives (there is no unset
+    // state), and the migration starts every deployment at the 'all' notification level.
+    [(url, method) => method === 'GET' && url.pathname.endsWith('/management/quota/lending/settings'),
+      () => ({ enabled: false, enabled_source: 'web', web_enabled: false, notification_level: 'all' })],
     [(url, method) => method === 'GET' && url.pathname.endsWith('/management/providers'), () => ({ providers: [], total: 0 })],
     [(url, method) => method === 'GET' && url.pathname.endsWith('/health'), () => ({ cpa_connected: true, version: 'probe', status: 'ok' })],
     [(url, method) => method === 'GET' && url.pathname === '/omc/api/healthz', () => ({ cpa_connected: true, version: 'probe', status: 'ok' })],
