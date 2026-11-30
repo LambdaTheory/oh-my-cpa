@@ -10,6 +10,16 @@ import { LendingManagedJoinDialog } from '../src/pages/quota/managed/LendingMana
 import type { LendingApplyResponse, LendingManagedJoinResponse } from '../src/api/lendingManaged';
 import type { LendingCard, LendingOverview, LendingPool } from '../src/types/quota';
 
+const { applyMock } = vi.hoisted(() => ({ applyMock: vi.fn() }));
+
+vi.mock('../src/api/lendingWrite', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/api/lendingWrite')>();
+  return {
+    ...actual,
+    useLendingApplyMutation: () => ({ mutateAsync: applyMock, isPending: false }),
+  };
+});
+
 vi.mock('../src/api/lendingManaged', () => ({
   joinLendingManaged: vi.fn(),
 }));
@@ -123,6 +133,7 @@ beforeEach(() => {
     dispatchEvent: () => false,
   }));
   joinMock.mockReset();
+  applyMock.mockReset();
 });
 
 describe('the join-managed control', () => {
@@ -254,6 +265,80 @@ describe('the join-managed control', () => {
     expect(await screen.findByText('第 1 张结果不确定')).toBeTruthy();
     expect(screen.getByText(/结果不确定\s*没读到现在的数字，请到卡详情核对/)).toBeTruthy();
     expect(screen.queryByText('没写成功，没有改动任何卡')).toBeNull();
+  });
+});
+
+describe('the join result page', () => {
+  // AC-38 says the result reads in the same five classes as AC-33, so it must also offer that
+  // page's next steps. A retry is a plain apply (PRD 6.3): it must never turn managed mode on.
+  it('offers the apply actions and retries through the apply interface', async () => {
+    const onClose = vi.fn();
+    const value = pool();
+    joinMock.mockResolvedValue({
+      managed: { provider: 'codex', state: 'not_managed' },
+      applies: [apply({
+        result: 'partial',
+        counts: { requested: 2, applied: 1, failed: 1, skipped: 0, not_attempted: 0 },
+        cards: [
+          {
+            auth_index: 'a1',
+            name: 'codex-a.json',
+            status: 'applied',
+            old_priority: 0,
+            target_priority: 10,
+            new_priority: 10,
+            error_code: '',
+            message: '',
+          },
+          {
+            auth_index: 'a2',
+            name: 'codex-b.json',
+            status: 'refused',
+            old_priority: 20,
+            target_priority: 10,
+            new_priority: 20,
+            error_code: 'refused',
+            message: '',
+          },
+        ],
+        revert: { available: true, batch_id: 'batch-1', expires_at_ms: NOW + 7 * 86_400_000 },
+      })],
+    } as unknown as LendingManagedJoinResponse);
+    applyMock.mockResolvedValue(apply({
+      batch_id: 'batch-2',
+      result: 'success',
+      counts: { requested: 1, applied: 1, failed: 0, skipped: 0, not_attempted: 0 },
+      cards: [{
+        auth_index: 'a2',
+        name: 'codex-b.json',
+        status: 'applied',
+        old_priority: 20,
+        target_priority: 10,
+        new_priority: 10,
+        error_code: '',
+        message: '',
+      }],
+      revert: undefined,
+    }));
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    expect(await screen.findByText('托管没有开启，请重新看清单后再点加入托管')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '先放着' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '撤回已写的' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '重新看清单' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '重试失败的那张' }));
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1));
+    expect(applyMock.mock.calls[0][0]).toEqual({
+      pool_id: 'codex:pro',
+      cards: [{ auth_index: 'a2', name: 'codex-b.json', current_priority: 20, target_priority: 10 }],
+    });
+    // The retry must not join again: only the retried pool's block changes, and managed stays off.
+    expect(joinMock).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('写好了')).toBeTruthy();
+    expect(screen.getByText('托管没有开启，请重新看清单后再点加入托管')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '重试失败的那张' })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 
