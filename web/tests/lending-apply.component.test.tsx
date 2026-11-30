@@ -588,8 +588,10 @@ describe('set from advice', () => {
       [new ApiError('expired', 409, { code: 'revert_expired' }), 'The undo window has passed; the record remains', false],
       [new ApiError('gone', 404, { code: 'lending_batch_not_found' }), 'That batch no longer exists', false],
       [new ApiError('invalid', 400, { code: 'invalid_request' }), 'The request was invalid; nothing was written', false],
-      [new Error('socket closed'), 'The backend could not be reached; nothing was written', true],
-      [new ApiError('odd', 418, { code: 'unheard_of' }), 'Nothing was written', true],
+      // F-9: a transport failure or an unclassified status may have reached the server, so the notice
+      // says the result is unknown rather than claiming nothing was written.
+      [new Error('socket closed'), 'The result could not be confirmed; refresh and check the credential detail', true],
+      [new ApiError('odd', 418, { code: 'unheard_of' }), 'The result could not be confirmed; refresh and check the credential detail', true],
     ];
     for (const [error, copy, canRetry] of cases) {
       applyMock.mockRejectedValueOnce(error);
