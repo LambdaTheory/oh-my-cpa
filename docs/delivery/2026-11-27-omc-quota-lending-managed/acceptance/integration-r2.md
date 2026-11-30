@@ -190,3 +190,43 @@ PM 裁定为探针陈旧：记录无条件列出撤回行（PRD v1.0.5「记录�
 若最终结论或发版说明要提到配平顺序，只写这一句：**配平顺序仍在修订，暂不要开启托管写优先级。**
 
 这条不压缩其它收口：R-5（`8806280e`）、C1（`1007780c`）、前端修复与复测按原节奏继续。`prd.md`、`contract.md`、`requirements.md` 由 S30 与 S19 各自同步，本轮未动。
+
+## 10. 补合轮：S32 每日上限值（源码 HEAD `58cda758`）
+
+按精确提交号 `--no-ff` 合入 S32（`Newoahil/11-30-t7-s12-codex`，5 个提交 2e6ee652 / 850a0ada / 514890af / c0cb643d / 32426eba），合并提交 `58cda758`，无冲突，来源分支未动、未推送、未合 `dev`。
+
+合前只读核对：`git log --oneline 6b22f15b..32426eba` 恰为这 5 个；`git diff --stat 6b22f15b 32426eba` 为 17 个文件，全在 `internal/managed`、`internal/api`、`internal/feishu`、`internal/lending/notify.go`、`web/src/`、`contract.md`、`deploy/cloudflare/data/provenance.json`，没有范围外改动。
+
+改动要点：`daily_limit` 暂停在 `ReasonValues`、`NotifyEvent`、DTO 白名单三处带上暂停那一刻生效的配置上限；状态条与飞书用同一条句子（含上限值 + 「明天再调」）；缺 `daily_limit` 只可能是本次改动前存下的暂停，退回不带上限的旧句，不按默认值补数。
+
+### 10.1 二进制
+
+- `pnpm build` 低优先级通过，`web/dist` 与 `internal/web/dist` 同步（`index.html` 同为 `C94C4E75…CBB6`）。
+- `tmp/omc-lending-58cda758.exe`：65,895,936 字节，SHA-256 `73969937808CD29092B7260412563A67434979A0D9E015CF94075DDEA8B58672`。钉版 `golang:1.27.1`、`CGO_ENABLED=0 GOOS=windows GOARCH=amd64`、`-trimpath -tags timetzdata`、原卷、`--network none`、容器 `heavy-s17` 限 6 核。旧 `omc-lending.exe`、`-69bd063a`、`-b92194cd`、`-226ac296`、`-4852fd5f`、`-5c6a23d2` 均未覆盖。
+
+### 10.2 本轮重跑（都在 `58cda758` 上）
+
+| 检查 | 结果 |
+| --- | --- |
+| `go test -count=1 ./internal/managed ./internal/lending ./internal/feishu` | ok 0.031s / 0.067s / 20.268s |
+| `go test -count=1 ./internal/api` | ok 191.654s |
+| `go vet` 四个受影响包 | 退出 0 |
+| `gofmt -l` 本轮 9 个 Go 文件 | 空 |
+| `pnpm type-check` | 0 |
+| `web/tests/lending-managed-status.component.test.tsx` | 21/21 |
+| `web/tests/lending-managed-copy.component.test.tsx` | 6/6 |
+| `pnpm check-i18n` | 4547 键（新增 `daily_limit_card_no_limit`） |
+| `pnpm check:demo` | 通过，157 响应 / 20 条路由 |
+
+`check-i18n` 的键数从 4546 增至 4547 是本轮新增的回退文案键，不是缺口。
+
+### 10.3 复用而不是重跑的
+
+- `internal/quota` 的 `TZ=UTC` 结果、`test:self` 的 10 条基线红、`check-docs` 9+22：本轮没有触碰这些包的输入，沿用第 4–5 节的结论。
+- `check:ui` 的其余托管/拆借场景未整轮重跑；`quota-lending-managed-running`/`narrow` 在第 8.7 节刚核过。因为本轮改了 `daily_limit` 文案，额外补跑了有该文案断言的 `quota-lending-managed-paused`：`1 scenario(s) passed in 6.5s`（夹具不带 `daily_limit`，走的是旧句回退分支）。其余场景的最终复测仍建议跑一整轮。
+- 二进制不覆盖旧产物，本轮只新增一个文件。
+
+### 10.4 状态
+
+- **S29-1 已修**（每日上限句带上限值，状态条与飞书一致），**待 S29 复核**。
+- 第 9 节的发布条件不变：总开关仍默认关，配平顺序仍在修订、暂不要开启托管写优先级，只读页面照常发。
