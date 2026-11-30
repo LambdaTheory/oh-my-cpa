@@ -81,7 +81,6 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
   // The managed list is per provider, the pool carries the same state; preferring the list keeps
   // every pool of one provider saying the same thing even if a pool payload lagged a refresh.
   const state = status?.state ?? managedStateOf(pool);
-  if (!isManagedState(state)) return null;
 
   const mutation = useMutation({
     mutationFn: (action: ManagedAction) => {
@@ -112,6 +111,10 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
       toast.error(t('quota.lending.managed.action_failed'), { error });
     },
   });
+
+  // Every hook runs before this point: the bar's visibility follows the state, but a conditional
+  // return above the mutation would change the hook order when a provider drops out of the list.
+  if (!isManagedState(state)) return null;
 
   const isBusy = mutation.isPending;
   const last = status?.last_adjustment;

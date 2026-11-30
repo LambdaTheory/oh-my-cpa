@@ -141,9 +141,6 @@ export function managedReasonText(
       count: values.daily_count,
     });
   }
-  if (reasonCode === 'needs_review') {
-    return t('quota.lending.managed.reason.needs_review');
-  }
   if (reasonCode === 'write_failed') {
     const code = values?.error_code ?? '';
     const noWrite = NO_WRITE_ERROR_COPY[code];
