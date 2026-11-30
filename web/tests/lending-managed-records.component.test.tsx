@@ -34,7 +34,7 @@ function item(overrides: Partial<LendingAdjustmentItem> = {}): LendingAdjustment
     name: 'codex-a.json',
     old_priority: 0,
     new_priority: 10,
-    reason: '卡 B 回满，先后翻了',
+    reason: 'The recommended order changed',
     result: 'success',
     error_code: '',
     batch_id: 'batch-1',
@@ -75,7 +75,7 @@ describe('the managed adjustment records', () => {
     });
     expect(rows[0].textContent).toContain('11/27 09:00 · 自动');
     expect(rows[0].textContent).toContain('codex-a.json 0 → 10 · 已生效');
-    expect(rows[0].textContent).toContain('原因：卡 B 回满，先后翻了');
+    expect(rows[0].textContent).toContain('原因：推荐的先后顺序变了');
     expect(rows[1].textContent).toContain('11/27 09:00 · 手动');
     // F-5: an unset original number is 0; the dash is only for a read-back number that is null.
     expect(rows[1].textContent).toContain('codex-b.json 0 → 20 · 没写进去');
@@ -107,6 +107,26 @@ describe('the managed adjustment records', () => {
     expect(rows[0].textContent).toContain('结果不确定');
     expect(rows[0].textContent).not.toContain('没写进去');
     expect(rows[1].textContent).toContain('没写进去');
+  });
+
+  it('maps the backend reason strings exactly and shows nothing for an unknown one', async () => {
+    fetchMock.mockResolvedValue(page([
+      item({ id: 1, reason: '按推荐配置' }),
+      item({ id: 2, reason: '撤回', source: 'manual' }),
+      item({ id: 3, reason: 'The recommended order changed' }),
+      item({ id: 4, reason: 'Joining managed hosting', source: 'auto' }),
+      item({ id: 5, reason: '重试时读到已是 7', result: 'success' }),
+      item({ id: 6, reason: 'a sentence the console does not know' }),
+    ]));
+    const { container } = renderRecords();
+    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(6));
+    const text = container.textContent ?? '';
+    expect(text).toContain('原因：按推荐配置');
+    expect(text).toContain('原因：撤回');
+    expect(text).toContain('原因：推荐的先后顺序变了');
+    expect(text).toContain('原因：加入托管，先按推荐配好');
+    expect(text).toContain('原因：重试时读到已是 7');
+    expect(text).not.toContain('a sentence the console does not know');
   });
 
   it('states an empty log instead of an empty box', async () => {

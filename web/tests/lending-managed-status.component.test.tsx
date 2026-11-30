@@ -251,17 +251,40 @@ describe('the managed status bar', () => {
     expect(container.textContent).not.toContain('已自动再试');
   });
 
-  it('states the backend sentence for a code outside the closed set', async () => {
+  it('keeps the generic sentence for a code outside the closed set and never shows the backend text', async () => {
     managedMock.mockResolvedValue({ providers: [status({
       state: 'failed',
       reason_code: 'write_failed',
       reason: 'the engine rejected the write before CPA saw it',
       reason_values: { card_name: 'codex-a.json', error_code: 'cpa_rejected' },
     })] });
-    const { container } = renderBar(pool({ managed_state: 'failed', managed_reason_code: 'write_failed' }));
-    expect(await screen.findByText('the engine rejected the write before CPA saw it')).toBeTruthy();
-    expect(container.textContent).not.toContain('没写进去');
+    const { container } = renderBar(pool({ managed_state: 'failed' }));
+    expect(await screen.findByText('有卡没写进去，读回来还是旧数字')).toBeTruthy();
+    expect(container.textContent).not.toContain('the engine rejected the write before CPA saw it');
     expect(container.textContent).not.toContain('结果不确定');
+  });
+
+  it('states the internal_error sentence and never the backend English', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'failed',
+      reason_code: 'write_failed',
+      reason: 'The managed pass stopped unexpectedly',
+      reason_values: { error_code: 'internal_error' },
+    })] });
+    const { container } = renderBar(pool({ managed_state: 'failed' }));
+    expect(await screen.findByText('托管停了，没有继续写，请到卡详情核对')).toBeTruthy();
+    expect(container.textContent).not.toContain('The managed pass stopped unexpectedly');
+  });
+
+  it('does not append the backend reason to a known reason code', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'paused',
+      reason_code: 'operator_paused',
+      reason: 'Paused by the operator',
+    })] });
+    const { container } = renderBar(pool({ managed_state: 'paused' }));
+    expect(await screen.findByText('点了暂停')).toBeTruthy();
+    expect(container.textContent).not.toContain('Paused by the operator');
   });
 
   it('says a connector outage changed no card, and a record failure likewise', async () => {

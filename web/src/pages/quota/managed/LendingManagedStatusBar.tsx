@@ -117,7 +117,7 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
   const last = status?.last_adjustment;
   const reasonCode = status?.reason_code ?? pool.managed_reason_code;
   const reasonText = isHaltedState(state) || (state === 'running' && RUNNING_REASON_CODES.has(reasonCode ?? ''))
-    ? managedReasonText(reasonCode, status?.reason, status?.reason_values, writeEnabled, t)
+    ? managedReasonText(reasonCode, status?.reason_values, writeEnabled, t)
     : undefined;
   // The newest reading is the bar's answer to "what did it last change". Before the first
   // adjustment there is no such answer, and an empty "Last: none" row would be noise (PRD 6.4).
