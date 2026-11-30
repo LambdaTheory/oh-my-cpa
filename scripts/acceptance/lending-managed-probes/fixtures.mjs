@@ -133,21 +133,30 @@ function secondPool(pool) {
 }
 
 /**
+ * A pool with no usable advice, the only shape "standing by" occurs in (contract 5.1: idle is used
+ * only when every pool under the provider has no advice). It reuses the shared no-advice pool so the
+ * hold cards and their reasons stay the real projection; the old fixture reused an advised pool,
+ * which is why managed-idle never showed the no-advice surface the status bar has to sit on (O-7).
+ */
+function standbyPool(now) {
+  return probeLending('noAdvice', now).pools[0];
+}
+
+/**
  * The advice body for one managed state.
  *
  * Two pools under one provider by default: the status bar is a per-provider claim, so both have to
  * read the same state. `poolCount: 1` is for scenarios that only need the OAuth entry.
  */
 export function managedOverview(state, { now = Date.now(), poolCount = 2, writeEnabled = true } = {}) {
-  const base = probeLending('base', now);
   const first = {
-    ...base.pools[0],
+    ...(state === 'idle' ? standbyPool(now) : probeLending('base', now).pools[0]),
     managed_state: state,
     managed_reason_code: STATE_REASON[state] ?? '',
     managed_eligible: true,
   };
   const pools = poolCount === 1 ? [first] : [first, secondPool(first)];
-  return { ...base, write_enabled: writeEnabled, pools };
+  return { generated_at_ms: now, pools, unpooled_count: 0, unpooled: [], write_enabled: writeEnabled };
 }
 
 export function managedAdjustments(now = Date.now()) {
