@@ -143,6 +143,16 @@ describe('the join-managed control', () => {
     expect(screen.queryByRole('button', { name: '加入托管' })).toBeNull();
   });
 
+  it('is absent on a payload that does not carry the switch at all', () => {
+    // T-4 / AC-39: the switch is optional on the wire because a gateway that predates the feature
+    // sends nothing. "Not stated" is not "on", so the control is absent rather than enabled.
+    const value = pool();
+    const withoutSwitch = { ...lending([value]) };
+    delete (withoutSwitch as { write_enabled?: boolean }).write_enabled;
+    wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={withoutSwitch} />);
+    expect(screen.queryByRole('button', { name: '加入托管' })).toBeNull();
+  });
+
   it('is absent once the provider is managed', () => {
     const value = pool({ managed_state: 'running' });
     wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={lending([value])} />);

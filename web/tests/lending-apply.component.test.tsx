@@ -542,6 +542,35 @@ describe('set from advice', () => {
     expectNoPlaceholders();
   });
 
+  it('numbers the failed card in a needs-review batch as the card after the written ones', async () => {
+    // T-4: `needs_review` says the batch's record was not fully saved; it does not say the batch is
+    // complete. A card that also failed keeps its number, so the title counts it the same way a
+    // plain half-written batch does and the reader is not told the record was the only problem.
+    applyMock.mockResolvedValue({
+      ...success({ result: 'needs_review' }),
+      counts: { requested: 2, applied: 1, failed: 1, skipped: 0, not_attempted: 0 },
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'applied', old_priority: 0, target_priority: -10, new_priority: -10, error_code: '', message: '' },
+        { auth_index: 'third', name: 'synthetic-third', status: 'refused', old_priority: 0, target_priority: -20, new_priority: null, error_code: '', message: '' },
+      ],
+    });
+    const { container } = renderView({
+      lending: overview([pool([
+        card({ auth_index: 'primary', name: 'synthetic-primary', tier: 1 }),
+        card({ auth_index: 'secondary', name: 'synthetic-secondary', tier: 2, suggested_priority: -10, needs_change: true }),
+        card({ auth_index: 'third', name: 'synthetic-third', tier: 3, suggested_priority: -20, needs_change: true }),
+      ])]),
+      nowMS: NOW,
+    });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Wrote 1; number 2 failed')).toBeTruthy();
+    expect(screen.getByText("This batch's record was not fully saved; check the credential detail for the current numbers")).toBeTruthy();
+    expect(document.querySelector('[data-lending-apply-needs-review="true"]')).toBeTruthy();
+    expectNoPlaceholders();
+  });
+
   it('reports a batch that wrote nothing and keeps the retry', async () => {
     applyMock.mockResolvedValue({
       ...success({ result: 'nothing_written', reason_code: 'gateway_unavailable', revert: null }),
