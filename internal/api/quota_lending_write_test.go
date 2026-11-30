@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -35,11 +37,31 @@ type lendingWriteFixture struct {
 	// failRosterAfterPatch makes the next N roster reads fail once a PATCH has
 	// landed, which models a write whose readback is lost.
 	failRosterAfterPatch int
+	// hangPatchAfterLanded makes every PATCH wait once this many have landed,
+	// which models a card whose request runs past the batch budget.
+	hangPatches          bool
+	hangPatchAfterLanded int
+	// batchTimeout overrides the engine's budget for this fixture.
+	batchTimeout time.Duration
+	// writeTimeout is the real server's own deadline; zero leaves net/http's.
+	writeTimeout time.Duration
 }
 
 func startLendingWriteFixture(t *testing.T, enabled bool) *lendingWriteFixture {
 	t.Helper()
 	return startLendingWriteServerAt(t, &enabled, 0)
+}
+
+// startLendingWriteFixtureWith lets one test set up the fixture before the engine
+// is built, for the windows that are read at construction time.
+func startLendingWriteFixtureWith(t *testing.T, configure func(*lendingWriteFixture)) *lendingWriteFixture {
+	t.Helper()
+	fixture := &lendingWriteFixture{}
+	if configure != nil {
+		configure(fixture)
+	}
+	enabled := true
+	return startLendingWriteServerOn(t, fixture, &enabled, 0)
 }
 
 // startLendingWriteServerAt wires the real handler, engine, adapter and managed
@@ -53,6 +75,17 @@ func startLendingWriteServerAt(t *testing.T, deployment *bool, upgradedFrom int)
 		"codex-a.json": 0,
 		"codex-b.json": 0,
 	}}
+	return startLendingWriteServerOn(t, fixture, deployment, upgradedFrom)
+}
+
+func startLendingWriteServerOn(t *testing.T, fixture *lendingWriteFixture, deployment *bool, upgradedFrom int) *lendingWriteFixture {
+	t.Helper()
+	if fixture.priorities == nil {
+		fixture.priorities = map[string]int{
+			"codex-a.json": 0,
+			"codex-b.json": 0,
+		}
+	}
 	now := time.UnixMilli(lendingContractNowMS).UTC()
 	hook := func(appHandler *Handler) {
 		appHandler.nowFn = func() time.Time { return now }
@@ -60,6 +93,9 @@ func startLendingWriteServerAt(t *testing.T, deployment *bool, upgradedFrom int)
 		// console refuses a write.
 		appHandler.providerWrites.acquireTimeout = 20 * time.Millisecond
 		appHandler.cfg.Lending.Enabled = deployment
+		if fixture.batchTimeout > 0 {
+			appHandler.cfg.Lending.BatchTimeout = fixture.batchTimeout
+		}
 		engine := appHandler.BuildLendingEngine()
 		appHandler.SetLendingEngine(engine)
 		// The master switch is one judgment: the settings table combined with the
@@ -83,7 +119,7 @@ func startLendingWriteServerAt(t *testing.T, deployment *bool, upgradedFrom int)
 	if upgradedFrom > 0 {
 		client, baseURL, repo = startDashboardTestServerUpgraded(t, upgradedFrom, fixture.serve, hook)
 	} else {
-		client, baseURL, repo = startDashboardTestServer(t, fixture.serve, hook)
+		client, baseURL, repo = startDashboardTestServerWithWriteTimeout(t, fixture.writeTimeout, fixture.serve, hook)
 	}
 	fixture.client = client
 	fixture.baseURL = baseURL
@@ -133,6 +169,13 @@ func (f *lendingWriteFixture) serve(writer http.ResponseWriter, request *http.Re
 			return
 		}
 		f.mu.Lock()
+		// A hanging card waits instead of answering, so the engine's own deadline
+		// fires and the card is reported unknown instead of applied.
+		if f.hangPatches && len(f.patches) >= f.hangPatchAfterLanded {
+			f.mu.Unlock()
+			<-request.Context().Done()
+			return
+		}
 		f.patches = append(f.patches, body)
 		if name, ok := body["name"].(string); ok {
 			if priority, ok := body["priority"].(float64); ok {
@@ -214,6 +257,109 @@ func (f *lendingWriteFixture) applyBody(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return string(encoded)
+}
+
+// R-5: the batch budget can equal the server's own 30-second write deadline, and
+// the engine still has to record and read back after the budget is spent. The
+// connection must stay open long enough for the per-card outcome to arrive; a
+// client that gets a dead socket instead has no result page at all.
+func TestLendingApplySendsTheCardOutcomesWhenTheBatchBudgetRunsOut(t *testing.T) {
+	fixture := startLendingWriteFixtureWith(t, func(fixture *lendingWriteFixture) {
+		// The fixture's own seed, with b lifted above its -10 suggestion: both
+		// cards need a write, b's lands first and a's hangs past the budget.
+		fixture.priorities = map[string]int{"codex-a.json": 0, "codex-b.json": 20}
+		// Only the first PATCH (b) is served; every later one hangs.
+		fixture.hangPatchAfterLanded = 1
+		fixture.hangPatches = true
+		// Enough for the first card's PATCH and readback, not the second's hang.
+		fixture.batchTimeout = 3 * time.Second
+		// The server's own deadline is shorter than the batch budget: the old
+		// server-wide cut-off is exactly the collision this test pins.
+		fixture.writeTimeout = 1 * time.Second
+	})
+	body := fixture.applyBody(t)
+
+	startedAt := time.Now()
+	response, payload := fixture.do(t, http.MethodPost, "/omc/api/v1/management/quota/lending/apply", body)
+	// The engine's own deadline, not the connection's, ends the card in flight.
+	if elapsed := time.Since(startedAt); elapsed < fixture.batchTimeout {
+		t.Fatalf("the request returned in %v, before the batch budget was spent", elapsed)
+	}
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("apply status = %d: %s", response.StatusCode, payload)
+	}
+	var result lendingApplyResultDTO
+	if err := json.Unmarshal(payload, &result); err != nil {
+		t.Fatalf("decode apply: %v", err)
+	}
+	if result.Result != "partial" || result.ReasonCode != "batch_timeout" {
+		t.Fatalf("result = %s/%s, want partial/batch_timeout", result.Result, result.ReasonCode)
+	}
+	statuses := map[string]string{}
+	for _, card := range result.Cards {
+		statuses[card.Name] = card.Status
+	}
+	if len(statuses) != 2 || statuses["codex-b.json"] != "applied" || statuses["codex-a.json"] != "unknown" {
+		t.Fatalf("per-card outcomes = %+v, want the whole sheet back", statuses)
+	}
+}
+
+// The extension is scoped to the batch handlers: a route that runs no batch keeps
+// the server's own deadline.
+func TestOrdinaryRoutesKeepTheirWriteDeadline(t *testing.T) {
+	handler := testHandler(t, "")
+	handler.cfg.Lending.BatchTimeout = 2 * time.Minute
+	writer := &quotaDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	startedAt := time.Now()
+	handler.getLendingSettings(writer, httptest.NewRequest(http.MethodGet, "/api/v1/management/quota/lending/settings", nil))
+	if !writer.writeDeadline.IsZero() {
+		t.Fatalf("an ordinary route moved the write deadline to %v (in %v); it must stay the server's",
+			writer.writeDeadline, writer.writeDeadline.Sub(startedAt))
+	}
+}
+
+// Extending the deadline does not outlive the client: a request the client
+// abandons still returns, and the batch it started is not left writing.
+func TestLendingApplyKeepsClientCancellation(t *testing.T) {
+	fixture := startLendingWriteFixture(t, true)
+	body := fixture.applyBody(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseRoster := func() { releaseOnce.Do(func() { close(release) }) }
+	fixture.blockNextRoster = true
+	fixture.rosterEntered = entered
+	fixture.rosterRelease = release
+	t.Cleanup(releaseRoster)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		fixture.baseURL+"/omc/api/v1/management/quota/lending/apply", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", fixture.baseURL)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if response, err := fixture.client.Do(request); err == nil {
+			response.Body.Close()
+		}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the apply never reached the gateway")
+	}
+	cancel()
+	releaseRoster()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a cancelled apply did not return; the extended deadline outlived the client")
+	}
 }
 
 func TestLendingApplyWritesOnlyThePriorityField(t *testing.T) {
