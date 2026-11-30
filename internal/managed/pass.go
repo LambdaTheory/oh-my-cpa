@@ -216,7 +216,14 @@ func (s *Service) processProvider(ctx context.Context, state *ProviderState, res
 		if card, count, reached, err := s.dailyLimitReached(ctx, []poolWork{work}, day); err != nil {
 			return err
 		} else if reached {
-			values := ReasonValues{CardName: displayWorkCardName(card), AuthIndex: card.authIndex, DailyCount: count}
+			// The cap is configurable, so the pause carries the value in force now
+			// rather than letting each surface print this build's default.
+			values := ReasonValues{
+				CardName:   displayWorkCardName(card),
+				AuthIndex:  card.authIndex,
+				DailyCount: count,
+				DailyLimit: s.options.CardDailyLimit,
+			}
 			state.DailyLimitReached = true
 			return s.pauseLocked(ctx, state, ReasonDailyLimit, reasonText(ReasonDailyLimit), values, lending.SourceAuto, poolLabels(pools), nowMS)
 		}

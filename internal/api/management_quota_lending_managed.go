@@ -28,6 +28,7 @@ type managedReasonValuesDTO struct {
 	LastSetPriority *int   `json:"last_set_priority,omitempty"`
 	TargetPriority  *int   `json:"target_priority,omitempty"`
 	DailyCount      int    `json:"daily_count,omitempty"`
+	DailyLimit      int    `json:"daily_limit,omitempty"`
 	ErrorCode       string `json:"error_code,omitempty"`
 }
 
@@ -327,6 +328,7 @@ func projectManagedReasonValues(values managed.ReasonValues) managedReasonValues
 		LastSetPriority: values.LastSetPriority,
 		TargetPriority:  values.TargetPriority,
 		DailyCount:      values.DailyCount,
+		DailyLimit:      values.DailyLimit,
 		ErrorCode:       values.ErrorCode,
 	}
 }

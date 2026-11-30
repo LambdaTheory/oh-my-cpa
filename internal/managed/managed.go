@@ -148,6 +148,10 @@ type ReasonValues struct {
 	LastSetPriority *int   `json:"last_set_priority,omitempty"`
 	TargetPriority  *int   `json:"target_priority,omitempty"`
 	DailyCount      int    `json:"daily_count,omitempty"`
+	// DailyLimit is the cap that stopped the card, as configured when the pause
+	// happened. The console and Feishu print it with the count so the sentence
+	// names the limit the operator actually has, not this build's default.
+	DailyLimit int    `json:"daily_limit,omitempty"`
 	ErrorCode       string `json:"error_code,omitempty"`
 }
 
