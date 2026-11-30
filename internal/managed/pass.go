@@ -333,6 +333,15 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 			}
 			for _, card := range result.Cards {
 				if _, known := final[card.AuthIndex]; known {
+					// A retry only settles a card that ended applied or already_applied.
+					// The engine recomputes the target against the group maximum the
+					// first write changed, so a refused card can come back "no longer
+					// eligible" as a skip without ever being written. Keeping the
+					// original failure makes the pass pause and report it instead of
+					// drifting the pool.
+					if attempt > 0 && !retrySettled(card.Status) {
+						continue
+					}
 					final[card.AuthIndex] = card
 				}
 			}
@@ -523,6 +532,13 @@ func (s *Service) markBusy(ctx context.Context, state *ProviderState, nowMS int6
 		return writeOutcome{}, err
 	}
 	return writeOutcome{busy: true, reason: ReasonWriteBusy}, nil
+}
+
+// retrySettled reports whether a retried card actually ended at its target. A
+// skipped answer is not success: after the first write changed the group maximum
+// the engine can recompute the refused card as already satisfied and skip it.
+func retrySettled(status string) bool {
+	return status == CardApplied || status == CardAlreadyApplied
 }
 
 func retryableCards(cards []workCard, final map[string]WriteCardResult) []workCard {
@@ -839,6 +855,17 @@ func (s *Service) nextEarliestMS(ctx context.Context, pools []quota.LendingPool,
 		floor = *earliest
 	}
 	return &floor, nil
+}
+
+// noAdviceReason is the loop's standby reason for a provider whose pools have no
+// usable advice, so the join and the pass name it the same way.
+func noAdviceReason(pools []quota.LendingPool) string {
+	for _, pool := range pools {
+		if pool.State != quota.LendingStateAdvised {
+			return poolNoAdviceReason(pool)
+		}
+	}
+	return ReasonNoAdvice
 }
 
 func collectWork(pools []quota.LendingPool) ([]poolWork, string) {

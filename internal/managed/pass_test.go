@@ -487,3 +487,142 @@ func refusedWrite(request WriteRequest, code string) WriteResult {
 }
 
 func intPtr(value int) *int { return &value }
+
+// exchangeWrite models a swap: the first card lowers (and changes the group
+// maximum), the second is refused. Every retry answers skipped because the engine
+// recomputes the refused card as no longer needing a change.
+func exchangeWrite(request WriteRequest, index int) (WriteResult, error) {
+	if index > 1 {
+		cards := make([]WriteCardResult, 0, len(request.Cards))
+		for _, card := range request.Cards {
+			cards = append(cards, WriteCardResult{
+				AuthIndex:      card.AuthIndex,
+				Name:           card.Name,
+				Status:         CardSkippedNotEligible,
+				OldPriority:    card.CurrentPriority,
+				TargetPriority: card.TargetPriority,
+			})
+		}
+		return WriteResult{Result: WriteNothingWritten, ReasonCode: "none_eligible", Cards: cards}, nil
+	}
+	cards := make([]WriteCardResult, 0, len(request.Cards))
+	for i, card := range request.Cards {
+		status := CardApplied
+		if i > 0 {
+			status = CardRefused
+		}
+		cards = append(cards, WriteCardResult{
+			AuthIndex:      card.AuthIndex,
+			Name:           card.Name,
+			Status:         status,
+			OldPriority:    card.CurrentPriority,
+			TargetPriority: card.TargetPriority,
+			ErrorCode:      "refused",
+		})
+	}
+	return WriteResult{BatchID: "batch-exchange", Result: WritePartial, ReasonCode: "refused", Cards: cards}, nil
+}
+
+// C2: a swap whose second card is refused must not look successful just because
+// the retry skipped it. The pass pauses and reports the real failure.
+func TestExchangeRetrySkippedCardStillPauses(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 10, 10, 1000),
+		needsChangeCard("b", "b.json", 20, 10, 1000),
+	))
+	env.writer.respond = exchangeWrite
+
+	env.service.RunOnce(context.Background())
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 10, 10, 2000),
+		needsChangeCard("b", "b.json", 20, 10, 2000),
+	))
+	env.service.RunOnce(context.Background())
+
+	if env.writer.callCount() < 2 {
+		t.Fatalf("the swapped write must attempt a retry, calls=%d", env.writer.callCount())
+	}
+	state := providerState(t, env)
+	if state.State != StateFailed || state.ReasonCode != ReasonWriteFailed {
+		t.Fatalf("a skipped retry must pause as failed: %+v", state)
+	}
+	if state.ReasonValues.ErrorCode != ErrorCodeRefused {
+		t.Fatalf("the pause must carry the original failure code, got %q", state.ReasonValues.ErrorCode)
+	}
+	notified := false
+	for _, event := range env.notifier.snapshot() {
+		if event.Kind == lending.NotifyFailed {
+			notified = true
+		}
+	}
+	if !notified {
+		t.Fatal("a skipped retry must notify the operator")
+	}
+}
+
+// C2 (uncertain variant): the refused card comes back unknown and the retry skips
+// it; the pass still pauses.
+func TestExchangeRetrySkippedUnknownCardStillPauses(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 10, 10, 1000),
+		needsChangeCard("b", "b.json", 20, 10, 1000),
+	))
+	env.writer.respond = func(request WriteRequest, index int) (WriteResult, error) {
+		if index > 1 {
+			return exchangeWrite(request, index)
+		}
+		cards := []WriteCardResult{
+			{AuthIndex: "a", Name: "a.json", Status: CardApplied, TargetPriority: 10, NewPriority: intPtr(10)},
+			{AuthIndex: "b", Name: "b.json", Status: CardUnknown, TargetPriority: 10, ErrorCode: "unknown"},
+		}
+		return WriteResult{BatchID: "batch-uncertain", Result: WritePartial, ReasonCode: "unknown", Cards: cards}, nil
+	}
+
+	env.service.RunOnce(context.Background())
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 10, 10, 2000),
+		needsChangeCard("b", "b.json", 20, 10, 2000),
+	))
+	env.service.RunOnce(context.Background())
+
+	state := providerState(t, env)
+	if state.State != StateFailed || state.ReasonCode != ReasonWriteFailed {
+		t.Fatalf("a skipped uncertain retry must pause as failed: %+v", state)
+	}
+	if state.ReasonValues.ErrorCode != ErrorCodeUnknown {
+		t.Fatalf("the pause must carry the unknown code, got %q", state.ReasonValues.ErrorCode)
+	}
+}
+
+// C2 (control): a retry that truly writes or reads the value already in place
+// still continues without pausing.
+func TestExchangeRetryAppliedStillContinues(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 10, 10, 1000),
+		needsChangeCard("b", "b.json", 20, 10, 1000),
+	))
+	env.writer.respond = func(request WriteRequest, index int) (WriteResult, error) {
+		if index == 1 {
+			return exchangeWrite(request, index)
+		}
+		return successfulWrite(request, index), nil
+	}
+
+	env.service.RunOnce(context.Background())
+	env.advice = adviceWith(codexPool(
+		needsChangeCard("a", "a.json", 10, 10, 2000),
+		needsChangeCard("b", "b.json", 20, 10, 2000),
+	))
+	env.service.RunOnce(context.Background())
+
+	state := providerState(t, env)
+	if state.State == StateFailed {
+		t.Fatalf("a retry that wrote the card must not pause: %+v", state)
+	}
+}

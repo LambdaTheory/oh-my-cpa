@@ -74,11 +74,13 @@ func (w *fakeWriter) ApplyPool(ctx context.Context, request WriteRequest) (Write
 			result.Cards[i].DisplayName = display(result.Cards[i].AuthIndex)
 		}
 	}
-	// The real engine records the baseline of every card it wrote; the fake does
-	// the same so the loop reads it back through LastSet, not from its own write.
+	// The real engine records the baseline of every card it wrote or found already
+	// in place; the fake does the same so the loop reads it back through LastSet.
 	if err == nil && store != nil {
 		for _, card := range result.Cards {
-			if card.Status != CardApplied {
+			switch card.Status {
+			case CardApplied, CardAlreadyApplied:
+			default:
 				continue
 			}
 			value := card.TargetPriority

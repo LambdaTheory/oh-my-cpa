@@ -817,6 +817,25 @@ func (e *Engine) recordSettlements(ctx context.Context, session Session, batchID
 			e.logger().Error("lending settlement not recorded", "batch_id", batchID,
 				"auth_index", plan.result.AuthIndex, "error", err)
 		}
+		// A retry that read the target already in place still proves the card is at
+		// the value OMC wanted. Recording the baseline here keeps the next pass from
+		// reporting OMC's own write as an operator edit.
+		recCtx, cancel = e.recordContext(ctx)
+		err = e.store.UpsertBaseline(recCtx, Baseline{
+			AuthIndex:   plan.result.AuthIndex,
+			Name:        plan.result.Name,
+			Provider:    provider,
+			Priority:    target,
+			Source:      source,
+			BatchID:     batchID,
+			UpdatedAtMS: e.now().UnixMilli(),
+		})
+		cancel()
+		if err != nil {
+			warnings = append(warnings, WarningBaselineNotUpdated)
+			e.logger().Error("lending settlement baseline not updated", "batch_id", batchID,
+				"auth_index", plan.result.AuthIndex, "error", err)
+		}
 	}
 	return warnings
 }

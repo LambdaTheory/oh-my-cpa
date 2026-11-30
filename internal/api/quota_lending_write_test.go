@@ -32,6 +32,9 @@ type lendingWriteFixture struct {
 	blockNextRoster bool
 	rosterEntered   chan struct{}
 	rosterRelease   chan struct{}
+	// failRosterAfterPatch makes the next N roster reads fail once a PATCH has
+	// landed, which models a write whose readback is lost.
+	failRosterAfterPatch int
 }
 
 func startLendingWriteFixture(t *testing.T, enabled bool) *lendingWriteFixture {
@@ -101,10 +104,18 @@ func (f *lendingWriteFixture) serve(writer http.ResponseWriter, request *http.Re
 		if blocked {
 			f.blockNextRoster = false
 		}
+		fail := f.failRosterAfterPatch > 0 && len(f.patches) > 0
+		if fail {
+			f.failRosterAfterPatch--
+		}
 		f.mu.Unlock()
 		if blocked {
 			close(entered)
 			<-release
+		}
+		if fail {
+			writer.WriteHeader(http.StatusInternalServerError)
+			return
 		}
 		f.mu.Lock()
 		first := f.priorities["codex-a.json"]
