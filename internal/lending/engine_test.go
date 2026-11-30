@@ -151,11 +151,11 @@ type fakeStore struct {
 	// state, so a test can lose the uncertain marker while keeping the final one.
 	// The real store fails per statement; scoping it here reproduces a transient
 	// failure without making every snapshot write fail.
-	failSnapshotState   string
+	failSnapshotState string
 	// failSnapshotFor fails only the snapshot writes of one card, so a test can
 	// lose one card's marker while the rest of the batch records normally.
-	failSnapshotFor     string
-	markAttempts        int
+	failSnapshotFor string
+	markAttempts    int
 	// checkContexts makes every bookkeeping method reject a cancelled context.
 	// It is opt-in so tests of the pre-write gate keep their own cancellation
 	// behaviour, while the detach test proves no outcome record uses the request

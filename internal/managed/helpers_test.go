@@ -148,13 +148,21 @@ func successfulWrite(request WriteRequest, index int) WriteResult {
 type fakeNotifier struct {
 	mu     sync.Mutex
 	events []lending.NotifyEvent
+	// errs delivers one error per queued entry before the next event is stored,
+	// so a test can show that a failing notification does not stop the loop.
+	errs []error
 }
 
 func (n *fakeNotifier) Notify(_ context.Context, event lending.NotifyEvent) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.events = append(n.events, event)
-	return nil
+	if len(n.errs) == 0 {
+		return nil
+	}
+	err := n.errs[0]
+	n.errs = n.errs[1:]
+	return err
 }
 
 func (n *fakeNotifier) snapshot() []lending.NotifyEvent {
@@ -235,10 +243,10 @@ func (e *testEnv) build() *Service {
 		options = *e.options
 	}
 	return New(Deps{
-		Store:         e.store,
-		Writer:        e.writer,
-		Notifier:      e.notifier,
-		Audit:         e.recordAudit,
+		Store:    e.store,
+		Writer:   e.writer,
+		Notifier: e.notifier,
+		Audit:    e.recordAudit,
 		Advice: func(context.Context) (quota.LendingResult, error) {
 			select {
 			case e.loops <- struct{}{}:
