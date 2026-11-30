@@ -3,6 +3,7 @@ package feishu
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -63,14 +64,19 @@ func assertCardContains(t *testing.T, card map[string]any, wants ...string) stri
 	return text
 }
 
+// waitFor yields until the durable record the sender just wrote becomes visible:
+// the send runs on the delivery goroutine, so the test waits for its attempt
+// signal and then yields for the row, never sleeping a fixed amount.
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.After(3 * time.Second)
 	for !condition() {
-		if time.Now().After(deadline) {
+		select {
+		case <-deadline:
 			t.Fatalf("timed out waiting for %s", what)
+		default:
+			runtime.Gosched()
 		}
-		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -465,6 +471,11 @@ func TestLendingSendFailureKeepsTheAdjustmentAndRetries(t *testing.T) {
 		Cards: []lending.NotifyCard{{Name: "卡 A", OldPriority: intPtr(3), NewPriority: intPtr(5)}},
 	}); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case <-env.sender.attempts:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for the failed send attempt")
 	}
 	waitFor(t, "the failed send to be recorded", func() bool {
 		state, _ := env.store.Load(context.Background())
