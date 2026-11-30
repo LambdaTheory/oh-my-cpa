@@ -186,6 +186,39 @@ describe('set from advice', () => {
     expect(container.querySelector('[data-lending-card="secondary"] [data-lending-go]')).toBeNull();
   });
 
+  it('writes the plain bar, not "0 credentials", for a batch that applied none', async () => {
+    // F-7: a revert handle can come back for a batch that wrote nothing. Counting it would print the
+    // number the reader takes as the size of the write.
+    applyMock.mockResolvedValue({
+      ...success(),
+      counts: { requested: 1, applied: 0, failed: 0, skipped: 1, not_attempted: 0 },
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'skipped_changed', old_priority: 25, target_priority: -10, new_priority: 25, error_code: '', message: '' },
+      ],
+    });
+    const Harness = ({ initial }: { initial: LendingOverview }) => {
+      const [lending, setLending] = React.useState(initial);
+      return (
+        <LendingAdviceView
+          lending={lending}
+          nowMS={NOW}
+          onApplied={(response) => setLending((old) => mergeApplyIntoOverview(old, response) ?? old)}
+        />
+      );
+    };
+    const { container } = render(
+      <MemoryRouter><I18nProvider><Harness initial={overview([changeOnePool()])} /></I18nProvider></MemoryRouter>,
+    );
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+    expect(await screen.findByText('Nothing written this time')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Review the list again' }));
+    await waitFor(() => expect(screen.queryByText('Nothing written this time')).toBeNull());
+    const bar = container.querySelector('[data-lending-revert-bar]') as HTMLElement | null;
+    expect(bar?.textContent).toContain('Just set from advice · undo');
+    expect(bar?.textContent).not.toContain('0');
+  });
+
   it('shows the page name in a result row and reads an unset original as 0', async () => {
     applyMock.mockResolvedValue(success({
       counts: { requested: 1, applied: 1, failed: 0, skipped: 0, not_attempted: 0 },

@@ -581,6 +581,13 @@ describe('lending advice page', () => {
     expect(uncounted.container.querySelector('[data-lending-revert-bar]')?.textContent)
       .toContain('Just set from advice · undo');
     uncounted.unmount();
+
+    // F-7: a payload that states 0 wrote nothing; it takes the same plain sentence, never "0".
+    const zero = withBatch({ revert_card_count: 0 });
+    expect(zero.container.querySelector('[data-lending-revert-bar]')?.textContent)
+      .toContain('Just set from advice · undo');
+    expect(zero.container.querySelector('[data-lending-revert-bar]')?.textContent).not.toContain('0');
+    zero.unmount();
   });
 
   it('degrades to the absent reading state and draws no drawer block without data', () => {

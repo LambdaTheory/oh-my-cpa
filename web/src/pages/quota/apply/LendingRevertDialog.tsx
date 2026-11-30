@@ -248,9 +248,9 @@ export function LendingRevertBar({ poolId, batchId, count, source, onRevert }: L
       <button type="button" className={styles['revert-link']} onClick={() => onRevert(batchId)}>
         {source === 'auto'
           ? t('quota.lending.revert.bar_auto')
-          : count == null
-            ? t('quota.lending.revert.bar_plain')
-            : t('quota.lending.revert.bar', { n: count })}
+          : count != null && count > 0
+            ? t('quota.lending.revert.bar', { n: count })
+            : t('quota.lending.revert.bar_plain')}
       </button>
     </div>
   );
