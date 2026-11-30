@@ -515,6 +515,14 @@
 /* Phone width: each credential folds into three short lines - name and bar, reset, then
    now → suggested with the verdict and the way to the field. */
 @media (max-width: 760px) {
+  /* The title row's controls drop to their own line at phone width, so the two buttons read below
+     the pool name and tags instead of being squeezed in beside them. A full basis forces the wrap
+     the old right-edge verdict used to get from its own rule. */
+  .pool-actions {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+  }
+
   .card {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;

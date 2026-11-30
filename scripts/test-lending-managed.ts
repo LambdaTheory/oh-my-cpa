@@ -184,8 +184,13 @@ test('a reason code is named in words, with reason_values carrying the numbers',
   assert.equal(managedReasonText('master_switch_off', undefined, true, t), 'quota.lending.managed.reason.master_switch_off_was');
   assert.equal(managedReasonText('restart_unverified', undefined, true, t), 'quota.lending.managed.reason.restart_unverified');
   assert.equal(
+    managedReasonText('daily_limit', { card_name: 'codex-b.json', daily_count: 3, daily_limit: 3 }, true, t),
+    'quota.lending.managed.reason.daily_limit_card(name=codex-b.json,count=3,limit=3)',
+  );
+  assert.equal(
     managedReasonText('daily_limit', { card_name: 'codex-b.json', daily_count: 3 }, true, t),
-    'quota.lending.managed.reason.daily_limit_card(name=codex-b.json,count=3)',
+    'quota.lending.managed.reason.daily_limit_card_no_limit(name=codex-b.json,count=3)',
+    'a payload stored before the cap travelled with the pause names the count without inventing a limit',
   );
   assert.equal(
     managedReasonText('daily_limit', { card_name: 'codex-b.json' }, true, t),
