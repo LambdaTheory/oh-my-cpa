@@ -203,7 +203,7 @@ func TestLendingFailureCopyPinsTheClosedErrorCodeSet(t *testing.T) {
 		{"gateway unavailable", "gateway_unavailable", "「卡 A」连不上 CPA，没有改动任何卡", "没写进去", false, false},
 		{"unknown", "unknown", "「卡 A」没读到现在的数字，请到卡详情核对；已自动再试 1 次", "没写进去", false, true},
 		{"needs review", "needs_review", "这批的记录没存全，请到卡详情核对现在的数字", "没写进去", true, false},
-		{"internal error", "internal_error", "「卡 A」没成，请到卡详情核对", "没写进去", false, false},
+		{"internal error", "internal_error", "托管停了，没有继续写，请到卡详情核对", "没写进去", true, false},
 		// Outside the closed set; must never borrow a definite sentence.
 		{"engine-only code", "cpa_rejected", "「卡 A」没成，请到卡详情核对", "没写进去", false, false},
 	}
@@ -600,7 +600,8 @@ func TestLendingFailureCopyCoversTheCodeTable(t *testing.T) {
 		{"gateway_unavailable", "连不上 CPA，没有改动任何卡"},
 		{"not_attempted", "没成，请到卡详情核对"},
 		{"applied", "没成，请到卡详情核对"},
-		{"internal_error", "没成，请到卡详情核对"},
+		// internal_error is batch-wide, not a per-card fallback: its sentence is
+		// pinned by TestLendingFailureCopyPinsTheClosedErrorCodeSet.
 		{"cpa_rejected", "没成，请到卡详情核对"},
 		{"record_failed", "没成，请到卡详情核对"},
 		{"brand_new_code", "没成，请到卡详情核对"},

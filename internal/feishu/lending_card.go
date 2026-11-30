@@ -173,6 +173,9 @@ func failureLines(event lending.NotifyEvent) []string {
 	if isIncompleteRecordFailure(event.ErrorCode) {
 		// The record is batch-wide, so the sentence is not attached to one card.
 		lines = append(lines, "这批的记录没存全，请到卡详情核对现在的数字")
+	} else if event.ErrorCode == "internal_error" {
+		// The loop stopped, often mid-write: batch-wide, and never "没写进去".
+		lines = append(lines, internalErrorText)
 	} else if len(event.Cards) == 0 {
 		if uncertain {
 			lines = append(lines, uncertainFailureText)
@@ -286,6 +289,10 @@ func isIncompleteRecordFailure(code string) bool {
 }
 
 const uncertainFailureText = "没读到现在的数字，请到卡详情核对"
+
+// internalErrorText is batch-wide: the loop itself stopped, so the sentence must
+// not be attached to one card and must not claim the write failed.
+const internalErrorText = "托管停了，没有继续写，请到卡详情核对"
 
 // definiteFailureReason only speaks for the contract's per-card failure codes.
 // Anything else returns a neutral sentence: naming a failure the engine did not
