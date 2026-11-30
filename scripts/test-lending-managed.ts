@@ -145,101 +145,108 @@ test('the configure-first list names only cards that need a change and may be ch
       auth_index: 'hold', name: 'hold.json', role: 'hold', reason_codes: ['reading_stale'],
       priority_known: false, priority_is_default: false, suggested_priority: undefined, needs_change: undefined,
     }),
+    // A suggested card with no readable current priority. `NeedsChange` is only ever set when the
+    // priority is known (internal/quota/lending.go sets it inside `if card.PriorityKnown`), so this
+    // card could not carry `needs_change: true` on a real payload; raise the flag to prove the
+    // console's own guard still refuses to name a number it cannot confirm (AC-20 / AC-21).
     makeCard({ auth_index: 'unknown', name: 'unknown.json', needs_change: true, priority_known: false, priority: undefined, suggested_priority: 20 }),
   ]);
   const cards = collectJoinCards([pool]);
+  // F-1: each entry names its pool and the numbers the sheet shows; R-4: an unset, known priority
+  // goes out as 0 rather than null, the number the reader sees.
   assert.deepEqual(cards, [
-    { auth_index: 'change', name: 'change.json', current_priority: 0, target_priority: 10 },
-    { auth_index: 'unknown', name: 'unknown.json', current_priority: null, target_priority: 20 },
+    { pool_id: 'codex:pro', auth_index: 'change', name: 'change.json', current_priority: 0, target_priority: 10 },
   ]);
+  assert.equal(
+    cards.some((card) => card.auth_index === 'unknown'),
+    false,
+    'a card whose current priority cannot be read is not named, so a null can never reach the request',
+  );
 });
 
 test('a reason code is named in words, with reason_values carrying the numbers', () => {
+  // F-4: the sentence is chosen from the stable code alone; the backend's free-text reason is no
+  // longer an argument and is never appended, so every call here takes (code, values, switch, t).
   assert.equal(
-    managedReasonText('manual_priority_change', '', undefined, true, t),
+    managedReasonText('manual_priority_change', undefined, true, t),
     'quota.lending.managed.reason.manual_priority_change',
   );
   assert.equal(
-    managedReasonText('manual_priority_change', 'ignored', { card_name: 'codex-a.json', current_priority: 10, last_set_priority: 20 }, true, t),
+    managedReasonText('manual_priority_change', { card_name: 'codex-a.json', current_priority: 10, last_set_priority: 20 }, true, t),
     'quota.lending.managed.reason.manual_priority_change_card(name=codex-a.json,current=10,last=20)',
   );
   assert.equal(
-    managedReasonText('operator_paused', 'codex-a is 10', undefined, true, t),
-    'quota.lending.managed.reason.operator_paused · codex-a is 10',
+    managedReasonText('operator_paused', undefined, true, t),
+    'quota.lending.managed.reason.operator_paused',
+    'the backend sentence is not appended to a known code',
   );
-  assert.equal(managedReasonText('master_switch_off', '', undefined, false, t), 'quota.lending.managed.reason.master_switch_off');
-  assert.equal(managedReasonText('master_switch_off', '', undefined, true, t), 'quota.lending.managed.reason.master_switch_off_was');
-  assert.equal(managedReasonText('restart_unverified', '', undefined, true, t), 'quota.lending.managed.reason.restart_unverified');
+  assert.equal(managedReasonText('master_switch_off', undefined, false, t), 'quota.lending.managed.reason.master_switch_off');
+  assert.equal(managedReasonText('master_switch_off', undefined, true, t), 'quota.lending.managed.reason.master_switch_off_was');
+  assert.equal(managedReasonText('restart_unverified', undefined, true, t), 'quota.lending.managed.reason.restart_unverified');
   assert.equal(
-    managedReasonText('daily_limit', '', { card_name: 'codex-b.json', daily_count: 3 }, true, t),
+    managedReasonText('daily_limit', { card_name: 'codex-b.json', daily_count: 3 }, true, t),
     'quota.lending.managed.reason.daily_limit_card(name=codex-b.json,count=3)',
   );
   assert.equal(
-    managedReasonText('daily_limit', '', { card_name: 'codex-b.json' }, true, t),
+    managedReasonText('daily_limit', { card_name: 'codex-b.json' }, true, t),
     'quota.lending.managed.reason.daily_limit',
     'a payload without the count keeps the generic sentence instead of inventing 3',
   );
   assert.equal(
-    managedReasonText('write_failed', '', { card_name: 'codex-a.json', error_code: 'readback_mismatch' }, true, t),
+    managedReasonText('write_failed', { card_name: 'codex-a.json', error_code: 'readback_mismatch' }, true, t),
     'quota.lending.managed.reason.write_failed_card(name=codex-a.json)',
   );
   assert.equal(
-    managedReasonText('write_failed', '', { card_name: 'codex-a.json', error_code: 'unknown' }, true, t),
+    managedReasonText('write_failed', { card_name: 'codex-a.json', error_code: 'unknown' }, true, t),
     'quota.lending.managed.reason.write_failed_uncertain(name=codex-a.json)',
     'an unreadable outcome is not worded as a failed write',
   );
-  for (const alias of ['uncertain', 'batch_timeout', 'interrupted', 'timeout']) {
-    assert.equal(
-      managedReasonText('write_failed', 'the backend sentence', { card_name: 'codex-a.json', error_code: alias }, true, t),
-      'the backend sentence',
-      `${alias} is not in the closed set and must not be classified as uncertain`,
-    );
-  }
   assert.equal(
-    managedReasonText('write_failed', '', { card_name: 'codex-a.json', error_code: 'refused' }, true, t),
+    managedReasonText('write_failed', { card_name: 'codex-a.json', error_code: 'refused' }, true, t),
     'quota.lending.managed.reason.write_failed_refused(name=codex-a.json)',
     'a CPA refusal is not the same sentence as a read-back mismatch',
   );
   assert.equal(
-    managedReasonText('write_failed', '', { error_code: 'gateway_unavailable' }, true, t),
+    managedReasonText('write_failed', { error_code: 'gateway_unavailable' }, true, t),
     'quota.lending.managed.reason.gateway_unavailable',
     'a connector outage says no card was changed, not one card failed',
   );
   assert.equal(
-    managedReasonText('write_failed', '', { error_code: 'record_unavailable' }, true, t),
+    managedReasonText('write_failed', { error_code: 'record_unavailable' }, true, t),
     'quota.lending.managed.reason.record_unavailable',
   );
   assert.equal(
-    managedReasonText('write_failed', 'the record could not be saved', { error_code: 'record_failed' }, true, t),
-    'the record could not be saved',
-    'record_failed is not in the closed set; the backend sentence wins',
+    managedReasonText('write_failed', { error_code: 'internal_error' }, true, t),
+    'quota.lending.managed.reason.write_failed_internal',
+    'an internal error states its own whole sentence',
   );
+  // `needs_review` is a batch result, not a reason code: the bar reaches its sentence through
+  // `write_failed` and the closed error code, so a bare code of that name stays unnamed (O-2).
   assert.equal(
-    managedReasonText('write_failed', '', { error_code: 'needs_review' }, true, t),
+    managedReasonText('write_failed', { error_code: 'needs_review' }, true, t),
     'quota.lending.managed.reason.needs_review',
   );
-  assert.equal(
-    managedReasonText('needs_review', '', undefined, true, t),
-    'quota.lending.managed.reason.needs_review',
-  );
-  assert.equal(
-    managedReasonText('write_failed', 'the engine hit an internal error', { error_code: 'internal_error' }, true, t),
-    'the engine hit an internal error',
-    'internal_error states the backend sentence rather than inventing a class',
-  );
-  assert.equal(
-    managedReasonText('write_failed', 'the engine rejected the write', { card_name: 'codex-a.json', error_code: 'cpa_rejected' }, true, t),
-    'the engine rejected the write',
-    'an unrecognized code falls back to reason, not to a card sentence',
-  );
-  assert.equal(
-    managedReasonText('write_failed', '', { error_code: 'internal_error' }, true, t),
-    'quota.lending.managed.reason.write_failed',
-    'an unrecognized code without a reason still says something',
-  );
-  assert.equal(managedReasonText('write_failed', '', undefined, true, t), 'quota.lending.managed.reason.write_failed');
-  assert.equal(managedReasonText('a_new_code', 'backend sentence', undefined, true, t), 'backend sentence');
-  assert.equal(managedReasonText(undefined, undefined, undefined, true, t), undefined);
+  assert.equal(managedReasonText('needs_review', undefined, true, t), undefined);
+  // F-14: without a card name each class still speaks its own sentence, only unnamed.
+  for (const [code, key] of [
+    ['unknown', 'quota.lending.managed.reason.write_failed_uncertain_anonymous'],
+    ['refused', 'quota.lending.managed.reason.write_failed_refused_anonymous'],
+    ['readback_mismatch', 'quota.lending.managed.reason.write_failed_card_anonymous'],
+  ] as const) {
+    assert.equal(managedReasonText('write_failed', { error_code: code }, true, t), key, `${code} without a card name`);
+  }
+  // F-4 / F-14: a code outside the closed set is never classified by guess, and the backend's own
+  // sentence is never shown - the bar falls back to a generic line that names no class.
+  for (const code of ['uncertain', 'batch_timeout', 'interrupted', 'timeout', 'record_failed', 'cpa_rejected']) {
+    assert.equal(
+      managedReasonText('write_failed', { card_name: 'codex-a.json', error_code: code }, true, t),
+      'quota.lending.managed.reason.write_failed',
+      `${code} is not in the closed set and must not be classified`,
+    );
+  }
+  assert.equal(managedReasonText('write_failed', undefined, true, t), 'quota.lending.managed.reason.write_failed');
+  assert.equal(managedReasonText('a_new_code', undefined, true, t), undefined);
+  assert.equal(managedReasonText(undefined, undefined, true, t), undefined);
 });
 
 test('a refused call resolves to its own sentence', () => {

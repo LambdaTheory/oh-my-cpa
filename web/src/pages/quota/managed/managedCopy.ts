@@ -230,14 +230,16 @@ export function collectJoinCards(pools: LendingPool[]): LendingManagedCardReques
       card.role === 'suggested'
       && card.needs_change === true
       && card.can_edit_priority
+      && card.priority_known
       && card.suggested_priority !== undefined
     ))
     .map((card) => ({
       pool_id: pool.id,
       auth_index: card.auth_index,
       name: card.name,
-      // The join sheet shows an unset priority as 0 (AC-20); the request carries that displayed
-      // number rather than a null the write endpoint refuses.
+      // The sheet shows an unset priority as 0 (AC-20). A card whose priority could not be read is
+      // filtered out above rather than sent, because 0 would claim a current value the page cannot
+      // confirm; the write endpoint skips such a card anyway (contract 5.3).
       current_priority: card.priority ?? 0,
       target_priority: card.suggested_priority as number,
     })));
