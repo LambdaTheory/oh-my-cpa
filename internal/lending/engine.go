@@ -1077,12 +1077,18 @@ func (e *Engine) Revert(ctx context.Context, session Session, batchID string) (A
 		case !ok:
 			card.Status = CardSkippedChanged
 			card.ErrorCode = ErrorIdentityChanged
+			// The revert row's "old" is the number the card holds now. A missing
+			// card has none to show, so the field carries 0 instead of null and
+			// the row never renders as an em dash.
+			card.OldPriority = intPointer(0)
 			card.Message = "这张卡已经换了，不动它"
 		case live.Priority == priorityOrZero(snapshot.OldPriority):
 			card.Status = CardSkippedChanged
+			card.OldPriority = intPointer(live.Priority)
 			card.Message = "现在已经是写之前的数字，不动它"
 		case live.Priority != snapshot.NewPriority:
 			card.Status = CardSkippedChanged
+			card.OldPriority = intPointer(live.Priority)
 			card.Message = fmt.Sprintf("写入之后被改成了 %d，不动它", live.Priority)
 		default:
 			card.Status = ""

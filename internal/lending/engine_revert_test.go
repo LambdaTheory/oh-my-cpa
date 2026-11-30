@@ -105,6 +105,12 @@ func TestRevertRestoresOnlyUntouchedCards(t *testing.T) {
 	if len(store.adjustments) != 1 || store.adjustments[0].Action != ActionRevert || store.adjustments[0].Result != "success" {
 		t.Fatalf("adjustments = %+v, want one revert success", store.adjustments)
 	}
+	// R-2: a card the operator changed after the write carries that live number
+	// in old_priority, so the frontend can say "changed to 25" instead of "—".
+	skipped := result.Cards[1]
+	if skipped.Status != CardSkippedChanged || skipped.OldPriority == nil || *skipped.OldPriority != 25 || skipped.NewPriority != nil {
+		t.Fatalf("skipped_changed row = %+v, want old_priority 25 and no new_priority", skipped)
+	}
 }
 
 func TestRevertStopsWhenTheRestoreIsRefused(t *testing.T) {
