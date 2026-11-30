@@ -228,7 +228,9 @@ export function LendingApplyDialog({ pool, open, onClose, onApplied, onRevert }:
                 cards: retry.map((card) => ({
                   auth_index: card.auth_index,
                   name: card.name,
-                  current_priority: card.old_priority,
+                  // Retry names the number the page shows as "now"; a card whose priority was never
+                  // set reads as 0 (AC-20), and the write endpoint rejects a null pre-check value.
+                  current_priority: card.old_priority ?? 0,
                   target_priority: card.target_priority,
                 })),
               }, behind);

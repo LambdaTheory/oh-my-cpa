@@ -152,7 +152,9 @@ export function LendingManagedJoinDialog({ open, provider, pools, onClose }: Len
         cards: retryable.map((card) => ({
           auth_index: card.auth_index,
           name: card.name,
-          current_priority: card.old_priority,
+          // Same rule as the apply retry: the page shows 0 for an unset priority (AC-20), so the
+          // retry sends 0 rather than the null the write endpoint refuses.
+          current_priority: card.old_priority ?? 0,
           target_priority: card.target_priority,
         })),
       });

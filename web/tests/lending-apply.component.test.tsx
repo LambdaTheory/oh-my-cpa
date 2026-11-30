@@ -438,6 +438,40 @@ describe('set from advice', () => {
     expectNoPlaceholders();
   });
 
+  it('sends 0 rather than null when retrying a card whose priority was never set', async () => {
+    // R-4: the write endpoint rejects a null pre-check value, and the page shows an unset priority
+    // as 0 (AC-20), so the retry must carry that displayed number.
+    applyMock.mockResolvedValueOnce({
+      ...success({ result: 'partial' }),
+      counts: { requested: 2, applied: 1, failed: 1, skipped: 0, not_attempted: 0 },
+      cards: [
+        { auth_index: 'primary', name: 'synthetic-primary', status: 'applied', old_priority: 0, target_priority: -10, new_priority: -10, error_code: '', message: '' },
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'refused', old_priority: null, target_priority: -20, new_priority: null, error_code: '', message: '' },
+      ],
+    }).mockResolvedValueOnce(success({ batch_id: 'batch-2' }));
+    const { container } = renderView({
+      lending: overview([pool([
+        card({ auth_index: 'primary', name: 'synthetic-primary', tier: 1, suggested_priority: -10, needs_change: true }),
+        card({ auth_index: 'secondary', name: 'synthetic-secondary', tier: 2, priority: undefined, priority_known: true, suggested_priority: -20, needs_change: true }),
+      ])]),
+      nowMS: NOW,
+    });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+    expect(await screen.findByText(/number 2 failed/)).toBeTruthy();
+    // The sheet's first request must not carry null either, even with a known-but-missing number.
+    const firstBody = applyMock.mock.calls[0][0] as { cards: Array<{ current_priority: unknown }> };
+    expect(firstBody.cards[1].current_priority).toBe(0);
+    expect(JSON.stringify(firstBody)).not.toContain('null');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry the failed one' }));
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(2));
+    const retryBody = applyMock.mock.calls[1][0] as { cards: Array<{ current_priority: unknown }> };
+    expect(retryBody.cards[0].current_priority).toBe(0);
+    expect(JSON.stringify(retryBody)).not.toContain('null');
+    expectNoPlaceholders();
+  });
+
   it('adds the incomplete-record warning to a needs-review batch and keeps undo', async () => {
     applyMock.mockResolvedValue(success({ result: 'needs_review' }));
     const { container } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });

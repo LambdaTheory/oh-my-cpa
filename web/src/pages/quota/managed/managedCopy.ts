@@ -228,7 +228,9 @@ export function collectJoinCards(pools: LendingPool[]): LendingManagedCardReques
       pool_id: pool.id,
       auth_index: card.auth_index,
       name: card.name,
-      current_priority: card.priority_known ? (card.priority ?? null) : null,
+      // The join sheet shows an unset priority as 0 (AC-20); the request carries that displayed
+      // number rather than a null the write endpoint refuses.
+      current_priority: card.priority ?? 0,
       target_priority: card.suggested_priority as number,
     })));
 }

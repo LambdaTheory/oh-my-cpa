@@ -340,6 +340,57 @@ describe('the join result page', () => {
     expect(screen.queryByRole('button', { name: '重试失败的那张' })).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('sends 0 rather than null when retrying a card whose priority was never set', async () => {
+    // R-4: a card with no priority shows 0 on the sheet, so the retry carries 0; the write endpoint
+    // refuses a null pre-check value and nothing would be retried at all.
+    const value = pool();
+    joinMock.mockResolvedValue({
+      managed: { provider: 'codex', state: 'not_managed' },
+      applies: [apply({
+        result: 'partial',
+        counts: { requested: 1, applied: 0, failed: 1, skipped: 0, not_attempted: 0 },
+        cards: [{
+          auth_index: 'a1',
+          name: 'codex-a.json',
+          status: 'refused',
+          old_priority: null,
+          target_priority: 10,
+          new_priority: null,
+          error_code: 'refused',
+          message: '',
+        }],
+        revert: null,
+      })],
+    } as unknown as LendingManagedJoinResponse);
+    applyMock.mockResolvedValue(apply({
+      batch_id: 'batch-2',
+      result: 'success',
+      counts: { requested: 1, applied: 1, failed: 0, skipped: 0, not_attempted: 0 },
+      cards: [{
+        auth_index: 'a1',
+        name: 'codex-a.json',
+        status: 'applied',
+        old_priority: 0,
+        target_priority: 10,
+        new_priority: 10,
+        error_code: '',
+        message: '',
+      }],
+      revert: null,
+    }));
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    expect(await screen.findByText('托管没有开启，请重新看清单后再点加入托管')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '重试失败的那张' }));
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1));
+    const body = applyMock.mock.calls[0][0] as { cards: Array<{ current_priority: unknown }> };
+    expect(body.cards[0].current_priority).toBe(0);
+    expect(JSON.stringify(body)).not.toContain('null');
+    // The join body carries the displayed number too, never a null the handler would refuse.
+    const joinBody = joinMock.mock.calls[0][1] as { cards: Array<{ current_priority: unknown }> };
+    expect(JSON.stringify(joinBody)).not.toContain('null');
+  });
 });
 
 describe('the join request body', () => {
@@ -364,5 +415,18 @@ describe('the join request body', () => {
     expect(Object.keys(body.cards[0]).sort()).toEqual(
       ['auth_index', 'current_priority', 'name', 'pool_id', 'target_priority'],
     );
+  });
+
+  it('carries 0, not null, for a card whose known priority is missing from the payload', async () => {
+    // R-4: `priority_known` true with no number is the only shape that could still produce a null
+    // pre-check value; the handler refuses it, so the body must carry the displayed 0.
+    joinMock.mockResolvedValue({ managed: { provider: 'codex', state: 'running' }, applies: [] } as unknown as LendingManagedJoinResponse);
+    const value = pool({ cards: [card({ priority: undefined, priority_known: true })] });
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    await waitFor(() => expect(joinMock).toHaveBeenCalledTimes(1));
+    const [, body] = joinMock.mock.calls[0];
+    expect(body.cards[0].current_priority).toBe(0);
+    expect(JSON.stringify(body)).not.toContain('null');
   });
 });
