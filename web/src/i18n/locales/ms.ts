@@ -4323,7 +4323,7 @@ export const MS: Readonly<Record<string, string>> = {
   "quota.lending.managed.wont_title": "OMC tidak akan",
   "quota.lending.managed.wont_body": "Mengubah pemberat, dasar penjadualan, pengaktifan atau tetapan lain; jika seseorang mengubah kad secara manual ia berhenti sebentar dan tidak bersaing; apabila bacaan tidak lengkap, lapuk atau hanya satu kad boleh dibandingkan, ia tidak melakukan apa-apa.",
   "quota.lending.managed.anytime_title": "Pada bila-bila masa",
-  "quota.lending.managed.anytime_body": "Jeda atau keluar daripada mod diurus; kembalikan pelarasan terakhir; lihat apa yang telah dilaraskan.",
+  "quota.lending.managed.anytime_body": "Jeda atau keluar daripada mod diurus; selepas dijeda, kembalikan pelarasan terakhir; lihat apa yang telah dilaraskan.",
   "quota.lending.managed.configure_title": "Tetapkan kad yang perlu diubah semasa menyertai",
   "quota.lending.managed.configure_none": "Selepas menyertai, ia hanya melaras apabila susunan berubah",
   "quota.lending.managed.configure_row": "{name} sekarang {now} → tetapkan {to}",

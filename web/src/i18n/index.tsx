@@ -3560,7 +3560,7 @@ const DICT: Record<string, [string, string]> = {
   'quota.lending.managed.wont_title': ['OMC 不会做', 'OMC will not'],
   'quota.lending.managed.wont_body': ['不改权重、调度策略、启停和别的设置；有人手动改过某张卡，它就暂停，不抢；读数不全、过期、只剩一张能比时，什么都不动。', 'Change weight, scheduling policy, enablement or any other setting; if someone changes a card by hand it pauses instead of competing; when the readings are incomplete, stale or only one card can be compared, it does nothing.'],
   'quota.lending.managed.anytime_title': ['随时能做', 'Any time'],
-  'quota.lending.managed.anytime_body': ['暂停，或退出托管；撤回最近一次调节；看它调过什么。', 'Pause or leave managed mode; revert the last adjustment; see what it has adjusted.'],
+  'quota.lending.managed.anytime_body': ['暂停，或退出托管；暂停之后撤回最近一次调节；看它调过什么。', 'Pause or leave managed mode; revert the last adjustment after pausing; see what it has adjusted.'],
   'quota.lending.managed.configure_title': ['加入时先配好现在要改的', 'Set the cards that need changing on joining'],
   'quota.lending.managed.configure_none': ['加入后只在先后变了才调', 'After joining, it only adjusts when the order changes'],
   'quota.lending.managed.configure_row': ['{name} 现在 {now} → 设成 {to}', '{name} now {now} → set to {to}'],

@@ -4323,7 +4323,7 @@ export const ZH_HANT: Readonly<Record<string, string>> = {
   "quota.lending.managed.wont_title": "OMC 不會做",
   "quota.lending.managed.wont_body": "不改權重、調度策略、啟停和別的設定；有人手動改過某張卡，它就暫停，不搶；讀數不全、過期、只剩一張能比時，什麼都不動。",
   "quota.lending.managed.anytime_title": "隨時能做",
-  "quota.lending.managed.anytime_body": "暫停，或退出託管；撤回最近一次調節；看它調過什麼。",
+  "quota.lending.managed.anytime_body": "暫停，或退出託管；暫停之後撤回最近一次調節；看它調過什麼。",
   "quota.lending.managed.configure_title": "加入時先配好現在要改的",
   "quota.lending.managed.configure_none": "加入後只在先後變了才調",
   "quota.lending.managed.configure_row": "{name} 現在 {now} → 設成 {to}",

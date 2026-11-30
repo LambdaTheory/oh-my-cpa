@@ -185,6 +185,8 @@ describe('the join-managed control', () => {
     expect(screen.getByText('OMC 会做')).toBeTruthy();
     expect(screen.getByText('OMC 不会做')).toBeTruthy();
     expect(screen.getByText('随时能做')).toBeTruthy();
+    // F-11: undoing is refused while the loop runs, so the line must say "after pausing".
+    expect(screen.getByText('暂停，或退出托管；暂停之后撤回最近一次调节；看它调过什么。')).toBeTruthy();
     expect(screen.getByText('加入时先配好现在要改的')).toBeTruthy();
     expect(screen.getByText('A 现在 0 → 设成 10')).toBeTruthy();
     expect(screen.getByRole('button', { name: /取\s*消/ })).toBeTruthy();
