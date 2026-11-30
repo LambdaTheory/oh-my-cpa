@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -390,6 +390,37 @@ describe('the join result page', () => {
     // The join body carries the displayed number too, never a null the handler would refuse.
     const joinBody = joinMock.mock.calls[0][1] as { cards: Array<{ current_priority: unknown }> };
     expect(JSON.stringify(joinBody)).not.toContain('null');
+  });
+
+  it('offers all three next steps when no card was confirmed and the response carries a revert', async () => {
+    // R-3: a K=0 uncertain join still returns a revert handle when the server may have written the
+    // card. Without the undo button the operator would have no way to put it back.
+    const value = pool();
+    joinMock.mockResolvedValue({
+      managed: { provider: 'codex', state: 'not_managed' },
+      applies: [apply({
+        result: 'nothing_written',
+        counts: { requested: 1, applied: 0, failed: 1, skipped: 0, not_attempted: 0 },
+        cards: [{
+          auth_index: 'a1',
+          name: 'codex-a.json',
+          status: 'unknown',
+          old_priority: 0,
+          target_priority: 10,
+          new_priority: null,
+          error_code: 'unknown',
+          message: '',
+        }],
+        revert: { available: true, batch_id: 'batch-9', expires_at_ms: NOW + 7 * 86_400_000 },
+      })],
+    } as unknown as LendingManagedJoinResponse);
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    expect(await screen.findByText('托管没有开启，请重新看清单后再点加入托管')).toBeTruthy();
+    const footer = document.querySelector('.ant-modal-footer') as HTMLElement;
+    expect(within(footer).getByRole('button', { name: '撤回已写的' })).toBeTruthy();
+    expect(within(footer).getByRole('button', { name: '重试这张' })).toBeTruthy();
+    expect(within(footer).getByRole('button', { name: '先放着' })).toBeTruthy();
   });
 });
 

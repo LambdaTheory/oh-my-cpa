@@ -390,6 +390,28 @@ describe('set from advice', () => {
     expectNoPlaceholders();
   });
 
+  it('offers all three next steps when an uncertain batch carries a revert', async () => {
+    // R-3: nothing was confirmed written, but the server still returned a revert handle for the card
+    // it may have written. Hiding "Undo what was written" there would leave the operator no way back.
+    applyMock.mockResolvedValue({
+      ...success({ result: 'nothing_written' }),
+      counts: { requested: 1, applied: 0, failed: 1, skipped: 0, not_attempted: 0 },
+      cards: [
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'unknown', old_priority: 0, target_priority: -10, new_priority: null, error_code: '', message: '' },
+      ],
+    });
+    const { container } = renderView({ lending: overview([changeOnePool()]), nowMS: NOW });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    expect(await screen.findByText('Number 1 is uncertain')).toBeTruthy();
+    const footer = within(document.querySelector('.ant-modal-footer') as HTMLElement);
+    expect(footer.getByRole('button', { name: 'Undo what was written' })).toBeTruthy();
+    expect(footer.getByRole('button', { name: 'Retry this one' })).toBeTruthy();
+    expect(footer.getByRole('button', { name: 'Leave it' })).toBeTruthy();
+    expectNoPlaceholders();
+  });
+
   it('writes the uncertain row in Chinese without the "not written" wording', async () => {
     applyMock.mockResolvedValue({
       ...success({ result: 'nothing_written', revert: null }),
