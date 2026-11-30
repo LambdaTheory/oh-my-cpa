@@ -81,7 +81,6 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
   // The managed list is per provider, the pool carries the same state; preferring the list keeps
   // every pool of one provider saying the same thing even if a pool payload lagged a refresh.
   const state = status?.state ?? managedStateOf(pool);
-  if (!isManagedState(state)) return null;
 
   const mutation = useMutation({
     mutationFn: (action: ManagedAction) => {
@@ -113,11 +112,15 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
     },
   });
 
+  // Every hook runs before this point: the bar's visibility follows the state, but a conditional
+  // return above the mutation would change the hook order when a provider drops out of the list.
+  if (!isManagedState(state)) return null;
+
   const isBusy = mutation.isPending;
   const last = status?.last_adjustment;
   const reasonCode = status?.reason_code ?? pool.managed_reason_code;
   const reasonText = isHaltedState(state) || (state === 'running' && RUNNING_REASON_CODES.has(reasonCode ?? ''))
-    ? managedReasonText(reasonCode, status?.reason, status?.reason_values, writeEnabled, t)
+    ? managedReasonText(reasonCode, status?.reason_values, writeEnabled, t)
     : undefined;
   // The newest reading is the bar's answer to "what did it last change". Before the first
   // adjustment there is no such answer, and an empty "Last: none" row would be noise (PRD 6.4).
@@ -125,7 +128,10 @@ function StatusBarBody({ pool, writeEnabled }: LendingManagedStatusBarProps) {
     ? t('quota.lending.managed.last', {
       time: formatShortDateTime(last.occurred_at_ms),
       cards: last.cards.map((card) => managedCardLineText({
-        name: card.name,
+        // `last_adjustment.cards[]` carries only the CPA file name; the pool's own cards know the
+        // name the page shows, so look it up and fall back to the file name when this pool has no
+        // such card (contract 5.1, F-3).
+        name: pool.cards.find((entry) => entry.name === card.name)?.display_name || card.name,
         oldPriority: card.old_priority,
         newPriority: card.new_priority,
       }, t)).join(t('quota.lending.list_separator')),

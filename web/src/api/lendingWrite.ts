@@ -40,6 +40,8 @@ export type LendingWriteCardStatus =
 export interface LendingWriteCardResult {
   auth_index: string;
   name: string;
+  /** The page's name for the card; the backend sends the CPA file name in `name` beside it. */
+  display_name?: string;
   status: LendingWriteCardStatus;
   /** Read before writing; `null` means CPA had no explicit priority (equivalent to 0). */
   old_priority: number | null;
@@ -102,6 +104,8 @@ export type LendingRevertPreviewStatus =
 export interface LendingRevertPreviewCard {
   auth_index: string;
   name: string;
+  /** The page's name for the card; falls back to `name` when an older payload omits it. */
+  display_name?: string;
   status: LendingRevertPreviewStatus;
   current_priority: number | null;
   restore_priority: number | null;

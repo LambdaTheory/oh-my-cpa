@@ -96,10 +96,14 @@ describe('managed copy with the real catalog', () => {
     expect(container.textContent).not.toContain('{');
   });
 
-  it('falls back to the backend supplement for a reason code it does not know', async () => {
-    statusMock.mockResolvedValue({ providers: [status({ state: 'paused', reason_code: 'future_code', reason: '来自后端' })] });
+  it('shows nothing for a reason code it does not know, not the backend supplement', async () => {
+    statusMock.mockResolvedValue({ providers: [status({ state: 'failed', reason_code: 'future_code', reason: '来自后端' })] });
     const { container } = wrap(<LendingManagedStatusBar pool={pool({ managed_state: 'paused' })} writeEnabled />);
-    await screen.findByText('来自后端');
+    // The retry action only appears once the provider status has been applied, so this wait makes
+    // the absence below a statement about the loaded status rather than about the first paint.
+    await waitFor(() => expect(container.querySelector('[data-lending-managed-action="retry"]')).not.toBeNull());
+    expect(container.querySelector('[data-lending-managed-reason]')).toBeNull();
+    expect(container.textContent).not.toContain('来自后端');
     expect(container.textContent).not.toContain('{');
   });
 

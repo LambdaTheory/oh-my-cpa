@@ -223,6 +223,9 @@ export function managedSettingsScenario() {
     check('turning it on writes the switch and leaves the level alone',
       JSON.stringify(clock.saveBodies[0]) === JSON.stringify({ enabled: true, notification_level: 'all' }),
       JSON.stringify(clock.saveBodies[0]));
+    // The switch flips once the saved value is re-read, which under load happens a frame or two
+    // after the write; poll the rendered state instead of sampling it immediately (F-15).
+    await until(async () => (await toggle.getAttribute('aria-checked')) === 'true', { label: 'the switch to read back on' });
     check('the switch reads back the saved web value', (await toggle.getAttribute('aria-checked')) === 'true');
 
     const notificationRow = page.locator('.settings-toggle-row').filter({ hasText: 'Feishu notifications for managed mode' });

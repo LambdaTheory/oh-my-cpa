@@ -100,8 +100,37 @@ beforeEach(() => {
 
 describe('the managed status bar', () => {
   it('states the last adjustment, the next earliest instant and the three actions while running', async () => {
-    const { container } = renderBar(pool());
-    await screen.findByText('最近一次：11/27 09:00，codex-a.json 0 → 10、codex-b.json 10 → 20');
+    managedMock.mockResolvedValue({ providers: [status({
+      last_adjustment: {
+        occurred_at_ms: NOW - 3_600_000,
+        batch_id: 'batch-1',
+        source: 'auto',
+        reason: 'The recommended order changed',
+        cards: [
+          { name: 'codex-a.json', old_priority: null, new_priority: 10 },
+          { name: 'codex-b.json', old_priority: 10, new_priority: 20 },
+        ],
+      },
+    })] });
+    const value = pool({
+      cards: [
+        {
+          auth_index: 'auth-01', name: 'codex-a.json', display_name: 'credential-01', role: 'suggested',
+          priority_known: true, priority_is_default: true, can_edit_priority: true,
+          reason_codes: [], is_comparable: true,
+        },
+        {
+          auth_index: 'auth-02', name: 'codex-b.json', display_name: 'credential-02', role: 'suggested',
+          priority_known: true, priority_is_default: false, can_edit_priority: true,
+          reason_codes: [], is_comparable: true,
+        },
+      ],
+    });
+    const { container } = renderBar(value);
+    // F-3: the page name comes from the pool card; last_adjustment carries only the file name.
+    // F-5: an unset original reads as 0, not the "could not read" dash.
+    await screen.findByText('最近一次：11/27 09:00，credential-01 0 → 10、credential-02 10 → 20');
+    expect(container.textContent).not.toContain('codex-a.json');
     expect(container.textContent).toContain('下次最早 11/27 10:30 之后');
     expect(screen.getByRole('button', { name: /记\s*录/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /暂\s*停/ })).toBeTruthy();
@@ -159,6 +188,38 @@ describe('the managed status bar', () => {
     })] });
     renderBar(pool({ managed_state: 'paused', managed_reason_code: 'manual_priority_change' }));
     expect(await screen.findByText('codex-a.json 现在是 10，不是 OMC 上次设的 20（有人改过，或 CPA 重启后回到了旧值）')).toBeTruthy();
+  });
+
+  it('offers no write action but leave while the master switch is off, and every one of them with it on', async () => {
+    // T-2 / PRD AC-45: with the switch off every write is refused, and a revert is a write, so the
+    // failed bar keeps the way out and nothing else. Retry stays visible and disabled rather than
+    // vanishing, so the reader still sees that it exists and is unavailable right now.
+    const failedPool = pool({
+      managed_state: 'failed',
+      managed_reason_code: 'write_failed',
+      revert_available: true,
+      revert_batch_id: 'batch-1',
+    });
+    const failedStatus = {
+      state: 'failed' as const,
+      reason_code: 'write_failed',
+      reason_values: { card_name: 'codex-a.json', error_code: 'readback_mismatch' },
+      last_adjustment: null,
+      next_earliest_ms: null,
+    };
+    managedMock.mockResolvedValue({ providers: [status(failedStatus)] });
+    const off = renderBar(failedPool, false);
+    expect(await screen.findByText('codex-a.json 没写进去，读回来还是旧数字')).toBeTruthy();
+    expect((screen.getByRole('button', { name: /重\s*试/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: '撤回上次调节' })).toBeNull();
+    expect((screen.getByRole('button', { name: '退出托管' }) as HTMLButtonElement).disabled).toBe(false);
+    off.unmount();
+
+    managedMock.mockResolvedValue({ providers: [status(failedStatus)] });
+    renderBar(failedPool, true);
+    expect(await screen.findByText('codex-a.json 没写进去，读回来还是旧数字')).toBeTruthy();
+    expect((screen.getByRole('button', { name: /重\s*试/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: '撤回上次调节' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('says the switch was turned off once it is back on but the provider is still paused', () => {
@@ -222,17 +283,69 @@ describe('the managed status bar', () => {
     expect(container.textContent).not.toContain('已自动再试');
   });
 
-  it('states the backend sentence for a code outside the closed set', async () => {
+  it('keeps the generic sentence for a code outside the closed set and never shows the backend text', async () => {
     managedMock.mockResolvedValue({ providers: [status({
       state: 'failed',
       reason_code: 'write_failed',
       reason: 'the engine rejected the write before CPA saw it',
       reason_values: { card_name: 'codex-a.json', error_code: 'cpa_rejected' },
     })] });
-    const { container } = renderBar(pool({ managed_state: 'failed', managed_reason_code: 'write_failed' }));
-    expect(await screen.findByText('the engine rejected the write before CPA saw it')).toBeTruthy();
+    const { container } = renderBar(pool({ managed_state: 'failed' }));
+    // F-14: the sentence for a value outside the closed set names no class at all.
+    expect(await screen.findByText('托管出错，请到卡详情核对')).toBeTruthy();
     expect(container.textContent).not.toContain('没写进去');
+    expect(container.textContent).not.toContain('the engine rejected the write before CPA saw it');
     expect(container.textContent).not.toContain('结果不确定');
+  });
+
+  it('speaks each failure class without a card name, and the uncertain one never says "not written"', async () => {
+    const cases: Array<[string, string, string]> = [
+      ['unknown', '没读到一张卡的现在数字，请到卡详情核对；已自动再试 1 次', '没写进去'],
+      ['refused', '有卡没写进去，CPA 没有接受', '读回来还是旧数字'],
+      ['readback_mismatch', '有卡没写进去，读回来还是旧数字', 'CPA 没有接受'],
+    ];
+    for (const [code, copy, forbidden] of cases) {
+      managedMock.mockResolvedValue({ providers: [status({
+        state: 'failed',
+        reason_code: 'write_failed',
+        reason_values: { error_code: code },
+      })] });
+      const { container, unmount } = renderBar(pool({ managed_state: 'failed' }));
+      expect(await screen.findByText(copy)).toBeTruthy();
+      expect(container.textContent).not.toContain(forbidden);
+      expect(container.textContent).not.toContain('{');
+      unmount();
+    }
+    // Only the uncertain sentence carries the retry note.
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'failed', reason_code: 'write_failed', reason_values: { error_code: 'refused' },
+    })] });
+    const refused = renderBar(pool({ managed_state: 'failed' }));
+    expect(await screen.findByText('有卡没写进去，CPA 没有接受')).toBeTruthy();
+    expect(refused.container.textContent).not.toContain('已自动再试');
+  });
+
+  it('states the internal_error sentence and never the backend English', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'failed',
+      reason_code: 'write_failed',
+      reason: 'The managed pass stopped unexpectedly',
+      reason_values: { error_code: 'internal_error' },
+    })] });
+    const { container } = renderBar(pool({ managed_state: 'failed' }));
+    expect(await screen.findByText('托管停了，没有继续写，请到卡详情核对')).toBeTruthy();
+    expect(container.textContent).not.toContain('The managed pass stopped unexpectedly');
+  });
+
+  it('does not append the backend reason to a known reason code', async () => {
+    managedMock.mockResolvedValue({ providers: [status({
+      state: 'paused',
+      reason_code: 'operator_paused',
+      reason: 'Paused by the operator',
+    })] });
+    const { container } = renderBar(pool({ managed_state: 'paused' }));
+    expect(await screen.findByText('点了暂停')).toBeTruthy();
+    expect(container.textContent).not.toContain('Paused by the operator');
   });
 
   it('says a connector outage changed no card, and a record failure likewise', async () => {

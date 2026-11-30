@@ -117,7 +117,8 @@ export interface LendingAdjustmentItem {
   old_priority: number | null;
   new_priority: number | null;
   reason: string;
-  result: 'success' | 'failure' | 'uncertain';
+  /** `in_progress` is a stored attempt whose batch is still running (contract, record projection). */
+  result: 'success' | 'failure' | 'uncertain' | 'in_progress';
   error_code: string;
   batch_id: string;
 }

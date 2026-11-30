@@ -34,7 +34,7 @@ function item(overrides: Partial<LendingAdjustmentItem> = {}): LendingAdjustment
     name: 'codex-a.json',
     old_priority: 0,
     new_priority: 10,
-    reason: '卡 B 回满，先后翻了',
+    reason: 'The recommended order changed',
     result: 'success',
     error_code: '',
     batch_id: 'batch-1',
@@ -75,9 +75,12 @@ describe('the managed adjustment records', () => {
     });
     expect(rows[0].textContent).toContain('11/27 09:00 · 自动');
     expect(rows[0].textContent).toContain('codex-a.json 0 → 10 · 已生效');
-    expect(rows[0].textContent).toContain('原因：卡 B 回满，先后翻了');
+    // O-4: the row's position already says this is the reason, so the prefix is gone.
+    expect(rows[0].textContent).toContain('推荐的先后顺序变了');
+    expect(rows[0].textContent).not.toContain('原因：');
     expect(rows[1].textContent).toContain('11/27 09:00 · 手动');
-    expect(rows[1].textContent).toContain('codex-b.json — → 20 · 没写进去');
+    // F-5: an unset original number is 0; the dash is only for a read-back number that is null.
+    expect(rows[1].textContent).toContain('codex-b.json 0 → 20 · 没写进去');
   });
 
   it('asks for the next page only when the operator opens it', async () => {
@@ -93,25 +96,61 @@ describe('the managed adjustment records', () => {
     expect(screen.queryByRole('button', { name: '看更早的' })).toBeNull();
   });
 
-  it('lists writes only and says an uncertain attempt is uncertain', async () => {
+  it('lists every write including a revert, and says an uncertain attempt is uncertain', async () => {
     fetchMock.mockResolvedValue(page([
       item({ id: 1, result: 'uncertain', new_priority: null, error_code: 'unknown' }),
-      item({ id: 2, action: 'revert' }),
+      item({ id: 2, action: 'revert', source: 'manual', reason: '撤回' }),
       item({ id: 3, result: 'failure' }),
     ]));
     const { container } = renderRecords();
-    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(2));
+    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(3));
     const rows = [...container.querySelectorAll('[data-lending-managed-record]')];
-    expect(rows.map((row) => row.getAttribute('data-lending-managed-record'))).toEqual(['1', '3']);
+    // AC-37 and case M-68: the undo is a write of its own and keeps its record beside the change.
+    expect(rows.map((row) => row.getAttribute('data-lending-managed-record'))).toEqual(['1', '2', '3']);
     expect(rows[0].textContent).toContain('结果不确定');
     expect(rows[0].textContent).not.toContain('没写进去');
-    expect(rows[1].textContent).toContain('没写进去');
+    expect(rows[1].textContent).toContain('手动');
+    expect(rows[1].textContent).toContain('撤回');
+    expect(rows[2].textContent).toContain('没写进去');
+  });
+
+  it('maps the backend reason strings exactly and shows nothing for an unknown one', async () => {
+    fetchMock.mockResolvedValue(page([
+      item({ id: 1, reason: '按推荐配置' }),
+      item({ id: 2, reason: '撤回', source: 'manual' }),
+      item({ id: 3, reason: 'The recommended order changed' }),
+      item({ id: 4, reason: 'Joining managed hosting', source: 'auto' }),
+      item({ id: 5, reason: '重试时读到已是 7', result: 'success' }),
+      item({ id: 6, reason: 'a sentence the console does not know' }),
+    ]));
+    const { container } = renderRecords();
+    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(6));
+    const text = container.textContent ?? '';
+    expect(text).toContain('按推荐配置');
+    expect(text).toContain('撤回');
+    expect(text).toContain('推荐的先后顺序变了');
+    expect(text).toContain('加入托管，先按推荐配好');
+    expect(text).toContain('重试时读到已是 7');
+    expect(text).not.toContain('原因：');
+    expect(text).not.toContain('a sentence the console does not know');
   });
 
   it('states an empty log instead of an empty box', async () => {
     fetchMock.mockResolvedValue(page([]));
     renderRecords();
     expect(await screen.findByText('还没有记录')).toBeTruthy();
+  });
+
+  it('names an in-flight attempt as still writing', async () => {
+    // F-10: the read projection reports a card whose batch is still running as `in_progress`; the row
+    // needs its own state word instead of running into the reason block with no status.
+    fetchMock.mockResolvedValue(page([
+      item({ id: 1, result: 'in_progress', old_priority: 10, new_priority: 0, reason: 'The recommended order changed' }),
+    ]));
+    const { container } = renderRecords();
+    await waitFor(() => expect(container.querySelectorAll('[data-lending-managed-record]').length).toBe(1));
+    const row = container.querySelector('[data-lending-managed-record]') as HTMLElement;
+    expect(row.textContent).toContain('codex-a.json 10 → 0 · 写入中');
   });
 
   it('offers a retry when the log could not be read', async () => {

@@ -89,6 +89,9 @@ export function createLendingWriteProbe(options = {}) {
     }
     const pool = payload.pools.find((entry) => entry.id === body.pool_id);
     if (!pool) return { status: 404, json: { code: 'pool_not_found', error: 'pool_not_found' } };
+    const displayNameOf = (authIndex) => (
+      pool.cards.find((candidate) => candidate.auth_index === authIndex)?.display_name
+    );
     if (unknownApply) {
       unknownApply = false;
       const [first, ...rest] = body.cards;
@@ -104,6 +107,7 @@ export function createLendingWriteProbe(options = {}) {
           {
             auth_index: first.auth_index,
             name: first.name,
+            display_name: displayNameOf(first.auth_index),
             status: 'unknown',
             old_priority: first.current_priority,
             target_priority: first.target_priority,
@@ -114,6 +118,7 @@ export function createLendingWriteProbe(options = {}) {
           ...rest.map((entry) => ({
             auth_index: entry.auth_index,
             name: entry.name,
+            display_name: displayNameOf(entry.auth_index),
             status: 'not_attempted',
             old_priority: entry.current_priority,
             target_priority: entry.target_priority,
@@ -136,6 +141,7 @@ export function createLendingWriteProbe(options = {}) {
       return {
         auth_index: entry.auth_index,
         name: entry.name,
+        display_name: displayNameOf(entry.auth_index),
         status: 'applied',
         old_priority: entry.current_priority,
         target_priority: entry.target_priority,
@@ -168,6 +174,7 @@ export function createLendingWriteProbe(options = {}) {
     if (!batch || batch.id !== id) {
       return { status: 404, json: { code: 'lending_batch_not_found', error: 'lending_batch_not_found' } };
     }
+    const pool = payload.pools.find((entry) => entry.id === batch.poolId);
     return {
       batch_id: batch.id,
       pool_id: batch.poolId,
@@ -178,6 +185,7 @@ export function createLendingWriteProbe(options = {}) {
       cards: batch.cards.map((card) => ({
         auth_index: card.auth_index,
         name: card.name,
+        display_name: pool?.cards.find((candidate) => candidate.auth_index === card.auth_index)?.display_name,
         status: 'restore',
         current_priority: card.target_priority,
         restore_priority: card.current_priority,
@@ -203,6 +211,7 @@ export function createLendingWriteProbe(options = {}) {
       return {
         auth_index: entry.auth_index,
         name: entry.name,
+        display_name: pool?.cards.find((candidate) => candidate.auth_index === entry.auth_index)?.display_name,
         status: 'applied',
         old_priority: entry.target_priority,
         target_priority: entry.current_priority,

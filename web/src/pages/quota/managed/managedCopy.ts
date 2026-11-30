@@ -23,8 +23,9 @@ const MANAGED_STATE_KEYS: Record<LendingManagedState, string | null> = {
 };
 
 /**
- * The reason codes the status bar states in words. `reason` from the backend is a supplement; a code
- * this console does not know yet falls back to that supplement rather than to nothing.
+ * The reason codes the status bar states in words. A code this console does not know yet says
+ * nothing rather than surfacing the backend's free-text `reason`, which is never shown in any
+ * language (F-4).
  */
 const MANAGED_REASON_KEYS: Record<string, string> = {
   not_managed: 'quota.lending.managed.reason.not_managed',
@@ -65,11 +66,12 @@ const MANAGED_ERROR_KEYS: Record<string, string> = {
  * The managed loop normalizes every failure into this closed set before writing it to
  * `reason_values.error_code` (contract, error codes). The engine's own `cpa_rejected` and
  * `write_unknown` stop at the engine and never reach the status bar, so this console does not
- * classify them; an unknown value falls back to the backend's own `reason` sentence.
+ * classify them; an unknown value keeps the generic sentence.
  */
 const UNKNOWN_WRITE_ERROR_CODE = 'unknown';
 const REFUSED_WRITE_ERROR_CODE = 'refused';
 const READBACK_MISMATCH_ERROR_CODE = 'readback_mismatch';
+const INTERNAL_ERROR_WRITE_ERROR_CODE = 'internal_error';
 
 /**
  * Definite failures where nothing reached CPA: the connector could not be reached, or the record
@@ -107,12 +109,12 @@ export function managedStateLabel(state: LendingManagedState, t: TFunc): string 
 }
 
 /**
- * The pause or failure sentence, with the backend's own reason as the supplement it is specified to
- * be. The state's label already says "paused" or "error"; this answers "why".
+ * The pause or failure sentence, chosen from the stable code alone. The state's label already says
+ * "paused" or "error"; this answers "why", in copy this console owns rather than the backend's
+ * free text (F-4).
  */
 export function managedReasonText(
   reasonCode: string | undefined,
-  reason: string | undefined,
   values: LendingManagedReasonValues | undefined,
   writeEnabled: boolean,
   t: TFunc,
@@ -139,13 +141,13 @@ export function managedReasonText(
       count: values.daily_count,
     });
   }
-  if (reasonCode === 'needs_review') {
-    return t('quota.lending.managed.reason.needs_review');
-  }
   if (reasonCode === 'write_failed') {
     const code = values?.error_code ?? '';
     const noWrite = NO_WRITE_ERROR_COPY[code];
     if (noWrite) return t(noWrite);
+    if (code === INTERNAL_ERROR_WRITE_ERROR_CODE) {
+      return t('quota.lending.managed.reason.write_failed_internal');
+    }
     if (values?.card_name != null) {
       if (code === UNKNOWN_WRITE_ERROR_CODE) {
         return t('quota.lending.managed.reason.write_failed_uncertain', { name: values.card_name });
@@ -157,16 +159,23 @@ export function managedReasonText(
         return t('quota.lending.managed.reason.write_failed_card', { name: values.card_name });
       }
     }
-    // `internal_error` and any value this console does not know are the backend's sentence to
-    // state; an empty code keeps the generic one. Neither is forced into a class by guess.
-    return reason || t('quota.lending.managed.reason.write_failed');
+    // Without the card name each class still speaks its own sentence, only without the name: the
+    // uncertainty sentence keeps "retried once" and still never says the card was not written.
+    if (code === UNKNOWN_WRITE_ERROR_CODE) {
+      return t('quota.lending.managed.reason.write_failed_uncertain_anonymous');
+    }
+    if (code === REFUSED_WRITE_ERROR_CODE) {
+      return t('quota.lending.managed.reason.write_failed_refused_anonymous');
+    }
+    if (code === READBACK_MISMATCH_ERROR_CODE) {
+      return t('quota.lending.managed.reason.write_failed_card_anonymous');
+    }
+    // A value this console does not know keeps a sentence that names no class at all. It is never
+    // forced into one by guess, and the backend's own sentence is not shown (F-4, F-14).
+    return t('quota.lending.managed.reason.write_failed');
   }
   const key = reasonCode ? MANAGED_REASON_KEYS[reasonCode] : undefined;
-  if (key) {
-    const stated = t(key);
-    return reason && reason !== stated ? `${stated} · ${reason}` : stated;
-  }
-  return reason || undefined;
+  return key ? t(key) : undefined;
 }
 
 /**
@@ -227,7 +236,9 @@ export function collectJoinCards(pools: LendingPool[]): LendingManagedCardReques
       pool_id: pool.id,
       auth_index: card.auth_index,
       name: card.name,
-      current_priority: card.priority_known ? (card.priority ?? null) : null,
+      // The join sheet shows an unset priority as 0 (AC-20); the request carries that displayed
+      // number rather than a null the write endpoint refuses.
+      current_priority: card.priority ?? 0,
       target_priority: card.suggested_priority as number,
     })));
 }
@@ -252,7 +263,7 @@ export function managedCardLine(card: LendingManagedAdjustmentCard & { auth_inde
 export function managedCardLineText(line: ManagedCardLine, t: TFunc): string {
   return t('quota.lending.managed.card_move', {
     name: line.name,
-    from: lendingPriorityText(line.oldPriority ?? undefined),
+    from: lendingPriorityText(line.oldPriority ?? 0),
     to: lendingPriorityText(line.newPriority ?? undefined),
   });
 }

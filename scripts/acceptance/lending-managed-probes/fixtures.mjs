@@ -96,8 +96,8 @@ export function managedStatus(state, now = Date.now(), overrides = {}) {
           source: 'auto',
           reason: 'The recommended order changed',
           cards: [
-            { name: 'codex-a.json', old_priority: 0, new_priority: 10 },
-            { name: 'codex-b.json', old_priority: 10, new_priority: 20 },
+            { name: 'credential-01.json', old_priority: 0, new_priority: 10 },
+            { name: 'credential-02.json', old_priority: 10, new_priority: 20 },
           ],
         }
         : overrides.last_adjustment,

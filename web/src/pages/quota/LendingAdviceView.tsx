@@ -759,7 +759,9 @@ export function LendingAdviceView({
   const pools = overview?.pools ?? (isDetailLending(lending) && lending.pool ? [lending.pool] : []);
   const applyPool = applyPoolId ? pools.find((pool) => pool.id === applyPoolId) ?? null : null;
   const handleApplied = (response: LendingWriteResponse) => {
-    if (response.revert?.available) {
+    // A batch that wrote nothing still offers a revert handle for the record; counting it would put
+    // "0 credentials" on the bar, which the reader reads as a failed write (F-7).
+    if (response.revert?.available && response.counts.applied > 0) {
       setRevertCounts((current) => ({ ...current, [response.batch_id]: response.counts.applied }));
     }
     onApplied?.(response);

@@ -3,7 +3,7 @@ import { Button } from 'antd';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { fetchLendingAdjustments, type LendingAdjustmentItem } from '../../../api/lendingManaged';
-import { useT } from '../../../i18n';
+import { useT, type TFunc } from '../../../i18n';
 import { formatShortDateTime } from '../quotaFormat';
 import styles from './LendingManaged.module.css';
 
@@ -15,7 +15,29 @@ const RESULT_KEYS: Record<LendingAdjustmentItem['result'], string> = {
   success: 'quota.lending.managed.record_applied',
   uncertain: 'quota.lending.managed.record_uncertain',
   failure: 'quota.lending.managed.record_failed',
+  in_progress: 'quota.lending.managed.record_in_progress',
 };
+
+/**
+ * The backend stores the reason as free text. Until it sends a stable code, the console maps the
+ * exact strings it writes today and shows nothing for anything else; the raw sentence is never
+ * rendered, in any language (PM decision on F-4).
+ */
+const RECORD_REASON_KEYS: Record<string, string> = {
+  '按推荐配置': 'quota.lending.managed.record_reason_manual',
+  '撤回': 'quota.lending.managed.record_reason_revert',
+  'The recommended order changed': 'quota.lending.managed.record_reason_order',
+  'Joining managed hosting': 'quota.lending.managed.record_reason_join',
+};
+
+const RETRY_REASON = /^重试时读到已是 (.+)$/;
+
+function recordReasonText(reason: string, t: TFunc): string {
+  const key = RECORD_REASON_KEYS[reason];
+  if (key) return t(key);
+  const retry = RETRY_REASON.exec(reason);
+  return retry ? t('quota.lending.managed.record_reason_retry', { n: retry[1] }) : '';
+}
 
 /**
  * The adjustment log behind the status bar's "Records" control.
@@ -36,10 +58,9 @@ export function LendingManagedRecords({ provider }: { provider: string }) {
     initialPageParam: '',
     getNextPageParam: (page) => page.next_cursor || undefined,
   });
-  // This list answers "what did the loop change"; a revert is a separate action read from its own
-  // response, so it stays out even though the endpoint can return it (PRD 6.4, Q-19).
-  const items = (query.data?.pages.flatMap((page) => page.items) ?? [])
-    .filter((item) => item.action === 'write');
+  // Every write is listed, and a revert is a write: AC-37 and case M-68 want the undo to leave its
+  // own record beside the change it undid. Pause, resume, leave and pause-all stay out (Q-19).
+  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
 
   if (query.isLoading) {
     return <p className={styles['records-empty']}>{t('common.loading')}</p>;
@@ -60,36 +81,37 @@ export function LendingManagedRecords({ provider }: { provider: string }) {
   return (
     <div className={styles.records} data-lending-managed-records="true">
       <ul className={styles['result-list']}>
-        {items.map((item) => (
-          <li
-            key={item.id}
-            className={clsx(styles.record, item.result === 'failure' && styles['record-failed'])}
-            data-lending-managed-record={item.id}
-          >
-            <span className={styles['record-when']}>
-              {t('quota.lending.managed.record_time_source', {
-                time: formatShortDateTime(item.occurred_at_ms),
-                source: t(item.source === 'auto'
-                  ? 'quota.lending.managed.source_auto'
-                  : 'quota.lending.managed.source_manual'),
-              })}
-            </span>
-            <span className={styles['record-move']}>
-              {recordName(item)}
-              {' '}
-              {item.old_priority ?? '—'}
-              {' → '}
-              {item.new_priority ?? '—'}
-              {' · '}
-              {t(RESULT_KEYS[item.result])}
-            </span>
-            <span className={styles['record-reason']}>
-              {item.reason
-                ? t('quota.lending.managed.record_reason', { reason: item.reason })
-                : ''}
-            </span>
-          </li>
-        ))}
+        {items.map((item) => {
+          const reason = recordReasonText(item.reason, t);
+          return (
+            <li
+              key={item.id}
+              className={clsx(styles.record, item.result === 'failure' && styles['record-failed'])}
+              data-lending-managed-record={item.id}
+            >
+              <span className={styles['record-when']}>
+                {t('quota.lending.managed.record_time_source', {
+                  time: formatShortDateTime(item.occurred_at_ms),
+                  source: t(item.source === 'auto'
+                    ? 'quota.lending.managed.source_auto'
+                    : 'quota.lending.managed.source_manual'),
+                })}
+              </span>
+              <span className={styles['record-move']}>
+                {recordName(item)}
+                {' '}
+                {item.old_priority ?? 0}
+                {' → '}
+                {item.new_priority ?? '—'}
+                {' · '}
+                {t(RESULT_KEYS[item.result])}
+              </span>
+              <span className={styles['record-reason']}>
+                {reason ? t('quota.lending.managed.record_reason', { reason }) : ''}
+              </span>
+            </li>
+          );
+        })}
       </ul>
       <div className={styles['records-tools']}>
         {query.hasNextPage && (

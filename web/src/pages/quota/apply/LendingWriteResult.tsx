@@ -1,6 +1,6 @@
 import type { TFunc } from '../../../i18n';
 import type { LendingWriteCardResult, LendingWriteCardStatus } from '../../../api/lendingWrite';
-import { lendingPriorityText } from '../lendingAdvice';
+import { lendingCardName, lendingPriorityText } from '../lendingAdvice';
 import { UNKNOWN_WRITE_STATUS } from './lendingWriteModel';
 import styles from './LendingApply.module.css';
 
@@ -34,6 +34,17 @@ const REVERT_STATUS_KEYS: Record<LendingWriteCardStatus, string> = {
   skipped_changed: 'quota.lending.revert.card.changed',
 };
 
+/**
+ * A revert result's `skipped_changed` row names the number the card holds now. The contract puts
+ * that value in `old_priority`; an explicit null is CPA's "not set" and reads as 0 (F-5), while a
+ * payload that simply omits the field has no number to show.
+ */
+function revertCurrentValue(card: LendingWriteCardResult): number | undefined {
+  const value = (card as Partial<LendingWriteCardResult>).old_priority;
+  if (value === undefined) return undefined;
+  return value ?? 0;
+}
+
 export function writeCardStatusText(
   card: LendingWriteCardResult,
   t: TFunc,
@@ -48,7 +59,7 @@ export function writeCardStatusText(
   // sent rather than the literal key, which the dictionary would hand back as "undefined".
   if (!key) return card.message || t('quota.lending.apply.card.not_attempted');
   if (key === 'quota.lending.revert.card.changed') {
-    return t(key, { n: lendingPriorityText(card.old_priority ?? undefined) });
+    return t(key, { n: lendingPriorityText(revertCurrentValue(card)) });
   }
   return t(key);
 }
@@ -64,9 +75,9 @@ export function WriteResultRows({ cards, t, flow }: { cards: LendingWriteCardRes
           data-lending-result-card={card.auth_index}
           data-lending-result-status={card.status}
         >
-          <span className={styles['row-name']} title={card.name}>{card.name}</span>
+          <span className={styles['row-name']}>{lendingCardName(card)}</span>
           <span className={styles.move}>
-            {lendingPriorityText(card.old_priority ?? undefined)}
+            {lendingPriorityText(card.old_priority ?? 0)}
             <span aria-hidden="true"> → </span>
             {lendingPriorityText(card.new_priority ?? undefined)}
           </span>

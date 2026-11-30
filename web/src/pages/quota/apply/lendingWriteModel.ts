@@ -71,7 +71,10 @@ export function buildApplyRequest(pool: LendingPool): LendingApplyRequest {
     cards: writableCards(pool).map((card) => ({
       auth_index: card.auth_index,
       name: card.name,
-      current_priority: card.priority_known ? card.priority ?? null : null,
+      // Every card here has a known priority, and the page shows an unset one as 0 (AC-20). Sending
+      // null for "the number is missing from the payload" would be a pre-check the write endpoint
+      // reads as "not set" on one side and refuses on the other, so the sheet sends the shown number.
+      current_priority: card.priority ?? 0,
       target_priority: card.suggested_priority as number,
     })),
   };

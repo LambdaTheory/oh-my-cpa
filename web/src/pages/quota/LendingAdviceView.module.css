@@ -515,10 +515,6 @@
 /* Phone width: each credential folds into three short lines - name and bar, reset, then
    now → suggested with the verdict and the way to the field. */
 @media (max-width: 760px) {
-  .pool-verdict {
-    margin-inline-start: 0;
-  }
-
   .card {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;

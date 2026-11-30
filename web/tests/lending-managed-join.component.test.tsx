@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -9,6 +9,16 @@ import { LendingManagedJoinButton } from '../src/pages/quota/managed/LendingMana
 import { LendingManagedJoinDialog } from '../src/pages/quota/managed/LendingManagedJoinDialog';
 import type { LendingApplyResponse, LendingManagedJoinResponse } from '../src/api/lendingManaged';
 import type { LendingCard, LendingOverview, LendingPool } from '../src/types/quota';
+
+const { applyMock } = vi.hoisted(() => ({ applyMock: vi.fn() }));
+
+vi.mock('../src/api/lendingWrite', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/api/lendingWrite')>();
+  return {
+    ...actual,
+    useLendingApplyMutation: () => ({ mutateAsync: applyMock, isPending: false }),
+  };
+});
 
 vi.mock('../src/api/lendingManaged', () => ({
   joinLendingManaged: vi.fn(),
@@ -123,12 +133,23 @@ beforeEach(() => {
     dispatchEvent: () => false,
   }));
   joinMock.mockReset();
+  applyMock.mockReset();
 });
 
 describe('the join-managed control', () => {
   it('is absent while the master switch is off', () => {
     const value = pool();
     wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={lending([value], { write_enabled: false })} />);
+    expect(screen.queryByRole('button', { name: '加入托管' })).toBeNull();
+  });
+
+  it('is absent on a payload that does not carry the switch at all', () => {
+    // T-4 / AC-39: the switch is optional on the wire because a gateway that predates the feature
+    // sends nothing. "Not stated" is not "on", so the control is absent rather than enabled.
+    const value = pool();
+    const withoutSwitch = { ...lending([value]) };
+    delete (withoutSwitch as { write_enabled?: boolean }).write_enabled;
+    wrap(<LendingManagedJoinButton pool={value} providerPools={[value]} lending={withoutSwitch} />);
     expect(screen.queryByRole('button', { name: '加入托管' })).toBeNull();
   });
 
@@ -174,6 +195,8 @@ describe('the join-managed control', () => {
     expect(screen.getByText('OMC 会做')).toBeTruthy();
     expect(screen.getByText('OMC 不会做')).toBeTruthy();
     expect(screen.getByText('随时能做')).toBeTruthy();
+    // F-11: undoing is refused while the loop runs, so the line must say "after pausing".
+    expect(screen.getByText('暂停，或退出托管；暂停之后撤回最近一次调节；看它调过什么。')).toBeTruthy();
     expect(screen.getByText('加入时先配好现在要改的')).toBeTruthy();
     expect(screen.getByText('A 现在 0 → 设成 10')).toBeTruthy();
     expect(screen.getByRole('button', { name: /取\s*消/ })).toBeTruthy();
@@ -194,6 +217,23 @@ describe('the join-managed control', () => {
     wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={onClose} />);
     fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('sends one join request when the confirm button is double-clicked', async () => {
+    // F-16: a second request would be refused as already-managed and could raise an error toast, so
+    // the confirm control stops accepting clicks the moment the first one is in flight.
+    let resolveJoin: (value: LendingManagedJoinResponse) => void = () => {};
+    joinMock.mockReturnValue(new Promise((resolve) => { resolveJoin = resolve; }));
+    const value = pool();
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={() => {}} />);
+    const confirm = screen.getByRole('button', { name: '加入托管' });
+    // Two presses in the same frame, before the first request's pending state reaches a render: this
+    // is the window the guard covers, and the second join would be refused as already-managed.
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(joinMock).toHaveBeenCalled());
+    expect(joinMock).toHaveBeenCalledTimes(1);
+    resolveJoin({ managed: { provider: 'codex', state: 'running' }, applies: [] } as unknown as LendingManagedJoinResponse);
   });
 
   it('keeps managed mode off and states the per-card outcome when the write left skipped cards', async () => {
@@ -257,6 +297,162 @@ describe('the join-managed control', () => {
   });
 });
 
+describe('the join result page', () => {
+  // AC-38 says the result reads in the same five classes as AC-33, so it must also offer that
+  // page's next steps. A retry is a plain apply (PRD 6.3): it must never turn managed mode on.
+  it('offers the apply actions and retries through the apply interface', async () => {
+    const onClose = vi.fn();
+    const value = pool();
+    joinMock.mockResolvedValue({
+      managed: { provider: 'codex', state: 'not_managed' },
+      applies: [apply({
+        result: 'partial',
+        counts: { requested: 2, applied: 1, failed: 1, skipped: 0, not_attempted: 0 },
+        cards: [
+          {
+            auth_index: 'a1',
+            name: 'codex-a.json',
+            status: 'applied',
+            old_priority: 0,
+            target_priority: 10,
+            new_priority: 10,
+            error_code: '',
+            message: '',
+          },
+          {
+            auth_index: 'a2',
+            name: 'codex-b.json',
+            status: 'refused',
+            old_priority: 20,
+            target_priority: 10,
+            new_priority: 20,
+            error_code: 'refused',
+            message: '',
+          },
+        ],
+        revert: { available: true, batch_id: 'batch-1', expires_at_ms: NOW + 7 * 86_400_000 },
+      })],
+    } as unknown as LendingManagedJoinResponse);
+    applyMock.mockResolvedValue(apply({
+      batch_id: 'batch-2',
+      result: 'success',
+      counts: { requested: 1, applied: 1, failed: 0, skipped: 0, not_attempted: 0 },
+      cards: [{
+        auth_index: 'a2',
+        name: 'codex-b.json',
+        status: 'applied',
+        old_priority: 20,
+        target_priority: 10,
+        new_priority: 10,
+        error_code: '',
+        message: '',
+      }],
+      revert: undefined,
+    }));
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    expect(await screen.findByText('托管没有开启，请重新看清单后再点加入托管')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '先放着' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '撤回已写的' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '重新看清单' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '重试失败的那张' }));
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1));
+    expect(applyMock.mock.calls[0][0]).toEqual({
+      pool_id: 'codex:pro',
+      cards: [{ auth_index: 'a2', name: 'codex-b.json', current_priority: 20, target_priority: 10 }],
+    });
+    // The retry must not join again: only the retried pool's block changes, and managed stays off.
+    expect(joinMock).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('写好了')).toBeTruthy();
+    expect(screen.getByText('托管没有开启，请重新看清单后再点加入托管')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '重试失败的那张' })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('sends 0 rather than null when retrying a card whose priority was never set', async () => {
+    // R-4: a card with no priority shows 0 on the sheet, so the retry carries 0; the write endpoint
+    // refuses a null pre-check value and nothing would be retried at all.
+    const value = pool();
+    joinMock.mockResolvedValue({
+      managed: { provider: 'codex', state: 'not_managed' },
+      applies: [apply({
+        result: 'partial',
+        counts: { requested: 1, applied: 0, failed: 1, skipped: 0, not_attempted: 0 },
+        cards: [{
+          auth_index: 'a1',
+          name: 'codex-a.json',
+          status: 'refused',
+          old_priority: null,
+          target_priority: 10,
+          new_priority: null,
+          error_code: 'refused',
+          message: '',
+        }],
+        revert: null,
+      })],
+    } as unknown as LendingManagedJoinResponse);
+    applyMock.mockResolvedValue(apply({
+      batch_id: 'batch-2',
+      result: 'success',
+      counts: { requested: 1, applied: 1, failed: 0, skipped: 0, not_attempted: 0 },
+      cards: [{
+        auth_index: 'a1',
+        name: 'codex-a.json',
+        status: 'applied',
+        old_priority: 0,
+        target_priority: 10,
+        new_priority: 10,
+        error_code: '',
+        message: '',
+      }],
+      revert: null,
+    }));
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    expect(await screen.findByText('托管没有开启，请重新看清单后再点加入托管')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '重试失败的那张' }));
+    await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1));
+    const body = applyMock.mock.calls[0][0] as { cards: Array<{ current_priority: unknown }> };
+    expect(body.cards[0].current_priority).toBe(0);
+    expect(JSON.stringify(body)).not.toContain('null');
+    // The join body carries the displayed number too, never a null the handler would refuse.
+    const joinBody = joinMock.mock.calls[0][1] as { cards: Array<{ current_priority: unknown }> };
+    expect(JSON.stringify(joinBody)).not.toContain('null');
+  });
+
+  it('offers all three next steps when no card was confirmed and the response carries a revert', async () => {
+    // R-3: a K=0 uncertain join still returns a revert handle when the server may have written the
+    // card. Without the undo button the operator would have no way to put it back.
+    const value = pool();
+    joinMock.mockResolvedValue({
+      managed: { provider: 'codex', state: 'not_managed' },
+      applies: [apply({
+        result: 'nothing_written',
+        counts: { requested: 1, applied: 0, failed: 1, skipped: 0, not_attempted: 0 },
+        cards: [{
+          auth_index: 'a1',
+          name: 'codex-a.json',
+          status: 'unknown',
+          old_priority: 0,
+          target_priority: 10,
+          new_priority: null,
+          error_code: 'unknown',
+          message: '',
+        }],
+        revert: { available: true, batch_id: 'batch-9', expires_at_ms: NOW + 7 * 86_400_000 },
+      })],
+    } as unknown as LendingManagedJoinResponse);
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    expect(await screen.findByText('托管没有开启，请重新看清单后再点加入托管')).toBeTruthy();
+    const footer = document.querySelector('.ant-modal-footer') as HTMLElement;
+    expect(within(footer).getByRole('button', { name: '撤回已写的' })).toBeTruthy();
+    expect(within(footer).getByRole('button', { name: '重试这张' })).toBeTruthy();
+    expect(within(footer).getByRole('button', { name: '先放着' })).toBeTruthy();
+  });
+});
+
 describe('the join request body', () => {
   // The real handler decodes with DisallowUnknownFields, so a body carrying any key the contract does
   // not name is a 400 and the join never starts (contract 5.3). These assertions pin the exact shape
@@ -279,5 +475,18 @@ describe('the join request body', () => {
     expect(Object.keys(body.cards[0]).sort()).toEqual(
       ['auth_index', 'current_priority', 'name', 'pool_id', 'target_priority'],
     );
+  });
+
+  it('carries 0, not null, for a card whose known priority is missing from the payload', async () => {
+    // R-4: `priority_known` true with no number is the only shape that could still produce a null
+    // pre-check value; the handler refuses it, so the body must carry the displayed 0.
+    joinMock.mockResolvedValue({ managed: { provider: 'codex', state: 'running' }, applies: [] } as unknown as LendingManagedJoinResponse);
+    const value = pool({ cards: [card({ priority: undefined, priority_known: true })] });
+    wrap(<LendingManagedJoinDialog open provider={value.provider} pools={[value]} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '加入托管' }));
+    await waitFor(() => expect(joinMock).toHaveBeenCalledTimes(1));
+    const [, body] = joinMock.mock.calls[0];
+    expect(body.cards[0].current_priority).toBe(0);
+    expect(JSON.stringify(body)).not.toContain('null');
   });
 });
