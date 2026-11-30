@@ -380,6 +380,36 @@ func TestAnUnrecordedWriteErrorIsNotReportedAsTheGatewayBeingDown(t *testing.T) 
 	}
 }
 
+// G8: the engine's card vocabulary is closed. A status outside it is not a skip:
+// the card may have been written, so the loop reports unknown and pauses for
+// review rather than letting the card fall out of every count.
+func TestAnUnknownCardStatusIsTreatedAsUnknown(t *testing.T) {
+	env := newTestEnv(t)
+	env.seedProvider(StateRunning)
+	confirmedProposal(env, "a", 0, 10, 1000)
+	env.advice = adviceWith(codexPool(needsChangeCard("a", "a.json", 0, 10, 2000)))
+	env.writer.respond = func(request WriteRequest, _ int) (WriteResult, error) {
+		return WriteResult{
+			Result:     WriteNothingWritten,
+			ReasonCode: "mystery",
+			Cards: []WriteCardResult{
+				{AuthIndex: "a", Name: "a.json", Status: "teleported", TargetPriority: 10},
+			},
+		}, nil
+	}
+
+	env.service.RunOnce(context.Background())
+	state := providerState(t, env)
+	if state.State != StateFailed || state.ReasonValues.ErrorCode != ErrorCodeUnknown {
+		t.Fatalf("an unrecognized card status must pause as unknown: %+v", state)
+	}
+	for _, event := range env.notifier.snapshot() {
+		if event.Kind == lending.NotifyFailed && event.ErrorCode != ErrorCodeUnknown {
+			t.Fatalf("failure notice = %q, want %q", event.ErrorCode, ErrorCodeUnknown)
+		}
+	}
+}
+
 func TestPartialWritePausesAsFailure(t *testing.T) {
 	env := newTestEnv(t)
 	env.seedProvider(StateRunning)

@@ -342,6 +342,13 @@ func (s *Service) writePool(ctx context.Context, state *ProviderState, work pool
 					if attempt > 0 && !retrySettled(card.Status) {
 						continue
 					}
+					// G8: a status outside the engine's closed set may mean the card
+					// was written. Folding it onto unknown pauses for review instead
+					// of dropping the card out of every count.
+					if !isKnownCardStatus(card.Status) {
+						card.Status = CardUnknown
+						card.ErrorCode = ErrorCodeUnknown
+					}
 					final[card.AuthIndex] = card
 				}
 			}
@@ -546,6 +553,18 @@ func (s *Service) markBusy(ctx context.Context, state *ProviderState, nowMS int6
 // the engine can recompute the refused card as already satisfied and skip it.
 func retrySettled(status string) bool {
 	return status == CardApplied || status == CardAlreadyApplied
+}
+
+// isKnownCardStatus reports whether the engine's closed card vocabulary covers a
+// status. An unknown status is treated as unknown by the caller, the conservative
+// side: a possible write is paused for review, never counted as skipped.
+func isKnownCardStatus(status string) bool {
+	switch status {
+	case CardApplied, CardAlreadyApplied, CardRefused, CardReadbackMismatch, CardRecordFailed,
+		CardUnknown, CardSkippedChanged, CardSkippedAdvice, CardSkippedNotEligible, CardNotAttempted:
+		return true
+	}
+	return false
 }
 
 func retryableCards(cards []workCard, final map[string]WriteCardResult) []workCard {
