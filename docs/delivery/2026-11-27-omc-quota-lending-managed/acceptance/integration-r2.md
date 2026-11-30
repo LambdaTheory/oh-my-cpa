@@ -9,7 +9,7 @@ summary: "额度拆借二期第二轮本地合并的合并记录与门禁结果�
 # 集成记录 r2：额度拆借二期第二轮合并
 
 工作区 `E:/works/Newoahil__oh-my-cpa/11-30-t7-s2-codex`，集成分支 `Newoahil/11-30-t7-s2-codex`。
-被测源码 HEAD **`b92194cd`**（`b92194cdec18e90eed3161a23f164038a28b7293`）。本报告只描述这一点源码树上的结果；门禁运行期间没有向分支合入任何后续修复，后续修复会另起一轮、另记报告，不在本文件里混入。
+本报告分两段，各自写明被测源码 HEAD：第 1～7 节是冻结树 **`b92194cd`**（`b92194cdec18e90eed3161a23f164038a28b7293`）的结果，门禁运行期间没有向分支合入后续修复；第 8 节是随后补合 R-5（`8806280e`）与 S28 逻辑合同同步（`264b016e`）后的 **`226ac296`**（`226ac29679b5414127a7b3887b9de59097bab394`），两段的通过证据不互相冒充。
 
 ## 1. 合并的提交
 
@@ -31,13 +31,95 @@ summary: "额度拆借二期第二轮本地合并的合并记录与门禁结果�
 - `node scripts/acceptance/lending-experience-env.mjs --check`（18811/18812/18813，`OMCPA_BROWSER_BINARY=tmp/omc-lending-b92194cd.exe`）：22/22 全过，日志 `tmp/r2-evidence-check.log`。
 - 全新库总开关默认关：`GET /api/v1/management/quota/lending/settings` → `{"enabled":false,…}`，`/quota-lending` 上「按推荐配置」「加入托管」两个按钮都是 0 个。
 - 打开总开关后：`PUT` 得 `enabled:true`，刷新后标题行出现「按推荐配置」与「加入托管」，截图 `tmp/lending-proof/switch-on.png`，日志 `tmp/r2-evidence-switch.log`。
+## 4. 门禁结果（`b92194cd` 源码树）
 
-## 4. 门禁结果（待补）
+| 门禁 | 结果 | 说明 |
+| --- | --- | --- |
+| `go test -count=1 ./...` | 44 包通过，0 失败 | 容器 `heavy-s17`，限 6 核，`TZ=Asia/Shanghai` |
+| `go vet ./...` | 0 | 同上 |
+| `gofmt -l` | 4 个基线文件 | 与基线一致，无本需求新增 |
+| G7 定向（钉版 `golang:1.27.1`） | 全过 | 见第 6 节 |
+| C2/M-101 与 needs_review 相关 | 全过 | `TestNeedsReviewIsNotRetriedAutomatically`、`TestStartupClosesTheEnginesInterruptedBatch`、`TestRecoverPausesAnInterruptedWrite`、`TestManagerDoesNotWriteWhenRecoveryFails` 等 |
+| API 行为钉子 | 全过 | null `current_priority`、needs_review 撤回入口、unknown 卡、自动批次、撤回计数 |
+| `pnpm type-check` | 0 | |
+| `pnpm lint:antd` | deprecated/a11y/usage/performance 均 0 | |
+| `pnpm check-i18n` | 4546 键，无缺口 | |
+| `pnpm check-css-modules` / `check:motion` / `check:style-tokens` / `check:feedback` | 全过 | |
+| `pnpm verify:secrets` | 通过 | |
+| `pnpm check:bundle` | 通过 | 加载边界与体积阈值 |
+| `pnpm test:components` | 60 文件 / 479 测试通过 | 全量 |
+| `pnpm check:ui`（逐场景） | 7/9 通过 | `quota-lending`、`oauth-management`、`omc-settings`、`quota-lending-managed-entry/settings/idle/paused/failed` 通过 |
+| `pnpm check:ui` 剩余 2 条 | **红（非基线）** | `quota-lending-managed-running`、`quota-lending-managed-narrow`：探针仍断言记录列表 3 行，页面上 F-8 起把撤回也算一次写入，实际 4 行；属于探针与产品合同的规格差，待 S28/PM 定，未自行放宽断言 |
+| `pnpm demo:generate --check` / `pnpm check:demo` | 通过 | 数据集 157 响应 / 20 条路由 |
+| `pnpm check-docs` | 9 missing-path + 22 line-reference | 与基线 9+22 完全相同，无新增 |
+| `pnpm test:self` | 530/540，10 条红 | 全部为基线（见第 5 节） |
 
-## 5. 基线红对照与未跑项目（待补）
+## 5. 基线红对照与未跑项目
 
-## 6. G7 在钉版 1.27.1 上的重验（待补）
+- **`test:self` 10 条红**，与基线 `c0b11942` 上的同一命令同样失败：`scripts/fixed-waits.test.mjs:82`、`scripts/native-release.test.mjs:47/89/127`、`scripts/prebuilt-web.test.mjs:52/94/107/118/136`、`scripts/usage-tps.test.mjs:6`。后八条的直接原因是本机没有 `go` 与 Windows 上的 `symlink`/`tar` 权限，属环境基线。`fixed-waits` 的一条是既有计数棘轮。
+- **`check-docs` 9 + 22**：全部落在 `docs/delivery/2026-11-12-omc-three-credential-quota/impl-plan.md`，与基线相同。
+- **`internal/quota` 的 `TestParsePluginQuotaWindowsOllamaCookie`**：默认本机时区下红，`TZ=UTC` 绿；基线红。`TZ=UTC` 复跑该包通过。
+- **未跑**：`check:ui --all`（88 个场景）本轮没有整轮跑；逐场景覆盖了本需求相关的 9 个，其余与本次改动无关。`verify:full` / `verify:e2e` / `verify:race` 按简报不在本轮范围。
+
+## 6. G7 在钉版 1.27.1 上的重验
+
+全部在 `golang:1.27.1` 容器内、`TZ=Asia/Shanghai`、`--cpus=6` 跑：
+
+- 符合资格但读数暂不可比：`TestJoinWithoutUsableAdviceStillStartsIdle` 通过——加入后是 `idle` + `reading_stale`，不写任何卡（writer 调用 0），`NextEarliestMS == nil`。
+- 空清单加入进待命、0 PATCH、无下次最早：同上一条断言（`env.writer.callCount() == 0`、`len(result.Applies) == 0`、`NextEarliestMS == nil`）。
+- 无池与全缺长窗拒绝：`TestJoinRejectsUnmanageableProviders` 通过（无池 → `ErrProviderNotManageable`；全部 `no_long_window` → `ErrProviderNotManageable`）。
+- 陈旧的非空确认单不开启：`TestJoinWithAConfirmedSheetDoesNotStartWhenAdviceExpired` 通过。
+- 与 G3/needs_review 的保护不冲突：`TestJoinDoesNotStartOnAReviewBatch`、`TestNeedsReviewIsNotRetriedAutomatically`、`TestJoinDoesNotStartWhenACardWasSkipped` 均通过。
+- 应用请求 null、结果不确定与撤回入口：`TestLendingApplyAcceptsAnExplicitNullCurrentPriority`、`TestAnUncertainCardIsRetriedByReadingTheLiveValue`、`TestJoinReturnsTheRevertPointer` 与 `internal/api` 的撤回测试均通过。
 
 ## 7. 本轮之后
 
-- S18 报的 R-5（HTTP `WriteTimeout=30s` 与批次写预算相撞）已交 S19，修复提交到达后另起一轮补合、重编新文件名并重验受影响的 Go/app/API；前端与未变化部分的通过证据可复用。因此 **`tmp/omc-lending-b92194cd.exe` 不是最终验收版**。
+- S18 报的 R-5（HTTP `WriteTimeout=30s` 与批次写预算相撞）已交 S19；S28 的逻辑合同同步（`264b016e`）也在同一受控窗口补合。两者都已收口并进入第 8 节，`tmp/omc-lending-b92194cd.exe` 只代表本节点的冻结树。
+
+## 8. 补合轮：R-5 与 S28 逻辑合同同步（源码 HEAD `226ac296`）
+
+`b92194cd` 冻结树之后，按两个精确提交号补合，未动来源分支、未推送、未合 `dev`：
+
+| 顺序 | 来源提交 | 合并提交 | 冲突 |
+| --- | --- | --- | --- |
+| 1 | `264b016e`（S28：逻辑套件同步 4 参/稳定码合同，加 `priority_known` 守卫） | `29a2209c` | 无 |
+| 2 | `8806280e`（S19：R-5，三条批次写路由的 HTTP 写期限按批次预算放宽） | `68836a75` | 无 |
+| 3 | `226ac296`（数据集输入摘要：R-5 改了清单内的 `management_quota_lending_managed.go`） | 直接提交 | — |
+
+### 8.1 二进制
+
+- 重编：`cmd /c start /belownormal /wait cmd /c pnpm build`（`web/dist` 同步进 `internal/web/dist`，`index.html` 字节一致），再用 `golang:1.27.1`（`go1.27.1 linux/amd64`）、`CGO_ENABLED=0 GOOS=windows GOARCH=amd64`、`-trimpath -tags timetzdata`、原卷、`--network none`、`--cpus=6` 编译。
+- 产物 `E:\works\Newoahil__oh-my-cpa\11-30-t7-s2-codex\tmp\omc-lending-226ac296.exe`：65,895,424 字节，SHA-256 `57A4DDAC866A26BD765244A318A3DE13FA0957C83C159316696D53809230F33B`。
+- 先在 `68836a75` 编过一次，两产物字节完全相同（`226ac296` 只改 `deploy/cloudflare/data/provenance.json`，不进二进制），因此最终文件名按实际源码 HEAD 记。
+- 旧产物 `tmp/omc-lending.exe`、`tmp/omc-lending-69bd063a.exe`、`tmp/omc-lending-b92194cd.exe` 均未覆盖。
+
+### 8.2 应用起得来的三项证据（只连进程内假 CPA，端口 18811/18812/18813）
+
+- 全新数据目录 `tmp/lending-r2c-fresh3`：`schema_migrations` 67 条，末八条 `65,66,67,68,69,70,71,72`。
+- 默认：`GET /api/v1/management/quota/lending/settings` → `{"enabled":false,…}`；`/quota-lending` 上「按推荐配置」0 个、「加入托管」0 个。
+- `PUT enabled:true` 后：`apply=1`、`join=1`，`first text="按推荐配置"`，页面无错误。日志 `tmp/r2c-two-buttons-fresh.log`，截图 `tmp/lending-proof/switch-off.png` / `switch-on.png`（14:30，新二进制；旧基点同名截图另存 `*-b92194cd.png`）。
+- `node scripts/acceptance/lending-experience-env.mjs --check` 用新二进制：22/22 通过，日志 `tmp/r2c-evidence-check.log`。
+
+### 8.3 本轮重跑的门禁
+
+| 门禁 | 结果 | 说明 |
+| --- | --- | --- |
+| `scripts/test-lending-managed.ts` | 7/7 通过 | 冻结树两条红消除（4 参调用、pool_id 断言、稳定码） |
+| `pnpm test:logic` | 92 套通过 | |
+| `web/tests` 受影响 13 文件（逐个单跑） | 134 条全过 | lending-advice 27、lending-apply 25、managed-copy 4、entry 6、join 18、pause-all 3、records 8、settings 8、status 19、tag 4、degraded 2、mount 6、page 4 |
+| `pnpm type-check` | 0 | |
+| `pnpm lint:antd` | 全 0 | |
+| `pnpm check-i18n` | 4546 键 | |
+| `go test ./internal/quota ./internal/lending ./internal/managed` | `quota` 默认时区红（基线 `TestParsePluginQuotaWindowsOllamaCookie`，`TZ=UTC` 绿），`lending`、`managed` ok | 容器 `heavy-s17`，6 核 |
+| `go test -count=1 ./internal/api` | ok（198.5s） | R-5 改了 api，整包重跑 |
+| `go vet` 受影响 4 包 | 0 | `quota`、`lending`、`managed`、`api` |
+| `gofmt -l` 变更文件 | 空 | |
+| `pnpm check:demo` / demo 输入摘要 | 通过 | 157 响应 / 20 路由；`responses.json` 重导字节一致（`D0E9C699…`），只更新 digest |
+| `pnpm test:self` | 530/540，10 条红 | 与冻结树相同的基线集合，无新增 |
+| `pnpm check-docs` | 9 + 22 | 与基线一致 |
+| `pnpm check:ui` 本需求 9 场景 | 7 通过 / 2 红 | 两条红与冻结树同因：`quota-lending-managed-running`、`quota-lending-managed-narrow` 的探针仍等 3 行记录，而 S28 起撤回也算一次写入、夹具是 4 行；未放宽断言，待 S28/PM 定 |
+
+### 8.4 本轮结论
+
+- R-5 与 S28 逻辑补丁都已进入源码树，R-5 的 API 定向与整包测试均通过；前端逻辑两条红已修。
+- 二进制 `tmp/omc-lending-226ac296.exe` 含 `264b016e`，可用作后续验收的构建产物；但 `check:ui` 的 2 条规格红、独立复审与最终复测尚未完成，**仍不是最终验收版**。
