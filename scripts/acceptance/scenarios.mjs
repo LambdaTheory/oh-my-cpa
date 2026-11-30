@@ -121,8 +121,10 @@ const configBackupsLog = [];
 const routingLive = routingFixtures();
 const managedEntry = managedEntryScenario();
 const managedSettings = managedSettingsScenario();
-const managedStates = ['running', 'idle', 'paused', 'failed']
-  .map((state) => ({ state, scenario: managedStateScenario(state) }));
+const managedRunning = managedStateScenario('running');
+const managedIdle = managedStateScenario('idle');
+const managedPaused = managedStateScenario('paused');
+const managedFailed = managedStateScenario('failed');
 const managedNarrow = managedNarrowScenario();
 
 const routeErrorFixtures = () => [
@@ -334,12 +336,30 @@ export const SCENARIOS = [
     options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedSettings.clock) },
     run: managedSettings.run,
   },
-  ...managedStates.map(({ state, scenario }) => ({
-    id: `quota-lending-managed-${state}`,
-    name: `the ${state} bar reads the same on every pool of one provider, with only the actions that state allows`,
-    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(scenario.clock) },
-    run: scenario.run,
-  })),
+  {
+    id: 'quota-lending-managed-running',
+    name: 'the running bar reads the same on every pool of one provider, with only the actions that state allows',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedRunning.clock) },
+    run: managedRunning.run,
+  },
+  {
+    id: 'quota-lending-managed-idle',
+    name: 'the idle bar reads the same on every pool of one provider, with only the actions that state allows',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedIdle.clock) },
+    run: managedIdle.run,
+  },
+  {
+    id: 'quota-lending-managed-paused',
+    name: 'the paused bar reads the same on every pool of one provider, with only the actions that state allows',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedPaused.clock) },
+    run: managedPaused.run,
+  },
+  {
+    id: 'quota-lending-managed-failed',
+    name: 'the failed bar reads the same on every pool of one provider, with only the actions that state allows',
+    options: { viewport: { width: 1440, height: 900 }, routes: managedFixtures(managedFailed.clock) },
+    run: managedFailed.run,
+  },
   {
     id: 'quota-lending-managed-narrow',
     name: 'the managed bar fits a phone, its records stack, and the leave confirmation takes the width',
