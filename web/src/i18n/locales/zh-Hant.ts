@@ -4378,7 +4378,6 @@ export const ZH_HANT: Readonly<Record<string, string>> = {
   "quota.lending.managed.exit_title": "退出 {provider} 的託管？",
   "quota.lending.managed.exit_body": "退出後 OMC 不再自動調，已經設好的數字保持不變，不會改回去。",
   "quota.lending.managed.exit_confirm": "退出託管",
-  "quota.lending.managed.records_title": "調節記錄",
   "quota.lending.managed.record_time_source": "{time} · {source}",
   "quota.lending.managed.record_reason": "原因：{reason}",
   "quota.lending.managed.record_reason_manual": "按推薦配置",

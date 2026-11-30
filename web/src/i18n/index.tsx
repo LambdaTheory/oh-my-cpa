@@ -3615,7 +3615,6 @@ const DICT: Record<string, [string, string]> = {
   'quota.lending.managed.exit_title': ['退出 {provider} 的托管？', 'Leave managed mode for {provider}?'],
   'quota.lending.managed.exit_body': ['退出后 OMC 不再自动调，已经设好的数字保持不变，不会改回去。', 'After leaving, OMC no longer adjusts automatically; the numbers already set stay as they are and are not changed back.'],
   'quota.lending.managed.exit_confirm': ['退出托管', 'Leave managed mode'],
-  'quota.lending.managed.records_title': ['调节记录', 'Adjustment records'],
   'quota.lending.managed.record_time_source': ['{time} · {source}', '{time} · {source}'],
   'quota.lending.managed.record_reason': ['原因：{reason}', 'Reason: {reason}'],
   'quota.lending.managed.record_reason_manual': ['按推荐配置', 'Set from advice'],

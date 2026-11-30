@@ -4378,7 +4378,6 @@ export const MS: Readonly<Record<string, string>> = {
   "quota.lending.managed.exit_title": "Keluar daripada mod diurus untuk {provider}?",
   "quota.lending.managed.exit_body": "Selepas keluar, OMC tidak lagi melaras secara automatik; nombor yang telah ditetapkan kekal dan tidak diubah semula.",
   "quota.lending.managed.exit_confirm": "Keluar mod diurus",
-  "quota.lending.managed.records_title": "Rekod pelarasan",
   "quota.lending.managed.record_time_source": "{time} · {source}",
   "quota.lending.managed.record_reason": "Sebab: {reason}",
   "quota.lending.managed.record_reason_manual": "Ditetapkan daripada cadangan",
