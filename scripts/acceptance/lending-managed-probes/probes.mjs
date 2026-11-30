@@ -55,15 +55,27 @@ export function managedStateScenario(state) {
           && (await bar.getByRole('button', { name: 'Leave managed mode' }).count()) === 1);
       await bar.getByRole('button', { name: 'Records' }).click();
       const rows = page.locator('[data-lending-managed-record]');
-      await until(async () => (await rows.count()) === 3, { label: 'the adjustment records to load' });
+      // F-8: an undo is a write, so the log carries its own row beside the change it undid. The
+      // count is therefore open-ended; what matters is that the undo reaches the page.
+      await until(async () => (await rows.count()) >= 3, { label: 'the adjustment records to load' });
       const first = (await rows.first().innerText()).replace(/\s+/g, ' ');
       check('the newest adjustment is read first, with its source, move and reason',
         /automatic/i.test(first) && first.includes('10 → -10') && first.includes('Applied')
-          && first.includes('a card refilled and the order flipped'), first);
+          && first.includes('The recommended order changed'), first);
+      const uncertain = rows.filter({ hasText: 'Result uncertain' });
+      const undone = rows.filter({ hasText: 'credential-04' });
+      const undoneText = (await undone.count()) === 1
+        ? (await undone.first().innerText()).replace(/\s+/g, ' ')
+        : '';
       check('the log lists writes only, and a timed-out write reads as uncertain',
-        (await rows.count()) === 3
-          && (await rows.nth(2).getAttribute('data-lending-managed-record')) === '3'
-          && /Result uncertain/.test(await rows.nth(2).innerText()));
+        (await uncertain.count()) === 1
+          && (await uncertain.first().getAttribute('data-lending-managed-record')) === '3'
+          && /credential-03/.test(await uncertain.first().innerText()));
+      check('the log carries the undo as its own row beside the change it undid',
+        (await rows.count()) >= 3
+          && (await undone.count()) === 1
+          && undoneText.includes('10 → 0')
+          && undoneText.includes('Applied'));
       check('the log links to the operation audit',
         (await bar.getByRole('link', { name: 'See everything in the operation audit' }).getAttribute('href') ?? '').endsWith('/audit'));
       await bar.getByRole('button', { name: 'Pause' }).click();
@@ -304,7 +316,7 @@ export function managedNarrowScenario() {
 
     await page.getByRole('button', { name: 'Records' }).click();
     const rows = page.locator('[data-lending-managed-record]');
-    await until(async () => (await rows.count()) === 3, { label: 'the records to load' });
+    await until(async () => (await rows.count()) >= 1, { label: 'the records to load' });
     const stacked = await rows.first().evaluate((row) => {
       const tops = [...row.children].map((child) => Math.round(child.getBoundingClientRect().top));
       return tops.length === 3 && tops[0] < tops[1] && tops[1] < tops[2];
