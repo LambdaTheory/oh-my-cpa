@@ -131,7 +131,7 @@ describe('managed copy with the real catalog', () => {
     expect(container.textContent).not.toContain('{');
   });
 
-  it('does not print braces when a configure-first card cannot be read', () => {
+  it('leaves a configure-first card out of the list when its priority cannot be read', () => {
     const card: LendingCard = {
       auth_index: 'a1',
       name: 'codex-a.json',
@@ -148,7 +148,35 @@ describe('managed copy with the real catalog', () => {
     wrap(
       <LendingManagedJoinDialog open provider="codex" pools={[pool({ cards: [card] })]} onClose={() => {}} />,
     );
-    expect(screen.getByText('A 现在 — → 设成 10')).toBeTruthy();
+    // A card whose current number cannot be read is not an item to confirm a write on, so the
+    // configure-first list has nothing to name (PRD v1.0.5).
+    expect(document.querySelector('[data-lending-managed-join-dialog]')).not.toBeNull();
+    expect(document.querySelector('[data-lending-managed-join-card="a1"]')).toBeNull();
+    expect(screen.queryByText(/A 现在/)).toBeNull();
+    expect(screen.getByText('加入后只在先后变了才调')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('{');
+  });
+
+  it('names a known card in the configure-first list with its two numbers', () => {
+    const card: LendingCard = {
+      auth_index: 'a1',
+      name: 'codex-a.json',
+      display_name: 'A',
+      role: 'suggested',
+      priority_known: true,
+      priority: 0,
+      priority_is_default: false,
+      is_comparable: false,
+      can_edit_priority: true,
+      suggested_priority: 10,
+      needs_change: true,
+      reason_codes: [],
+    };
+    wrap(
+      <LendingManagedJoinDialog open provider="codex" pools={[pool({ cards: [card] })]} onClose={() => {}} />,
+    );
+    expect(document.querySelector('[data-lending-managed-join-card="a1"]')).not.toBeNull();
+    expect(screen.getByText('A 现在 0 → 设成 10')).toBeTruthy();
     expect(document.body.textContent).not.toContain('{');
   });
 
