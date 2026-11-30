@@ -34,6 +34,9 @@ type fakeGateway struct {
 	applyOnFailure bool
 	// failAuthAfterPatch makes every readback fail, leaving the write uncertain.
 	failAuthAfterPatch bool
+	// failAuthReads makes only the next N readbacks fail, so a test can model one
+	// unavailable readback followed by a good one.
+	failAuthReads int
 	// afterPatch runs after the Nth successful patch, so a test can cancel the
 	// caller's context in the middle of a batch.
 	afterPatch func(int)
@@ -51,8 +54,14 @@ type fakeGateway struct {
 func (g *fakeGateway) AuthFiles(context.Context) (management.AuthFilesResponse, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.failAuthAfterPatch && len(g.patches) > 0 {
-		return management.AuthFilesResponse{}, errors.New("credential list unavailable")
+	if len(g.patches) > 0 {
+		if g.failAuthReads > 0 {
+			g.failAuthReads--
+			return management.AuthFilesResponse{}, errors.New("credential list unavailable")
+		}
+		if g.failAuthAfterPatch {
+			return management.AuthFilesResponse{}, errors.New("credential list unavailable")
+		}
 	}
 	files := make([]management.AuthFile, 0, len(g.files))
 	for _, file := range g.files {

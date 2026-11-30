@@ -508,7 +508,15 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 	defer cancelWrite()
 	stopped := false
 	failureReason := ""
-	needsReview := false
+	// snapshotUnrecorded holds the outcome of each card's last snapshot write.
+	// Only a card whose final status is applied or unknown makes the batch
+	// needs_review when that write failed: refused and readback_mismatch prove
+	// CPA did not keep the new value, so a lost snapshot there must not turn a
+	// nothing_written batch into a review item.
+	snapshotUnrecorded := make([]bool, len(cards))
+	recordSnapshot := func(plan cardPlan, state string) {
+		snapshotUnrecorded[plan.index] = !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, state, &result)
+	}
 	for _, plan := range ordered {
 		if stopped {
 			cards[plan.index].Status = CardNotAttempted
@@ -559,9 +567,7 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 				// The request was in flight when the budget ran out, so CPA may already
 				// hold the new value. A readback would spend budget the batch no longer
 				// has, so the card stays unknown and its snapshot stays revertible.
-				if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotUncertain, &result) {
-					needsReview = true
-				}
+				recordSnapshot(plan, SnapshotUncertain)
 				e.completeAdjustment(ctx, adjustmentID, AdjustmentUncertain, ErrorWriteUnknown, session, &result)
 				cards[plan.index].Status = CardUnknown
 				cards[plan.index].ErrorCode = ErrorWriteUnknown
@@ -584,15 +590,11 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 			// A timeout, a 5xx or a connection lost mid-request may have left CPA
 			// with the new value. Mark the snapshot uncertain before anything
 			// else, then let one readback decide what is true now.
-			if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotUncertain, &result) {
-				needsReview = true
-			}
+			recordSnapshot(plan, SnapshotUncertain)
 			live, known := e.readLivePriority(ctx, session, plan)
 			switch {
 			case known && live == plan.target:
-				if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotWritten, &result) {
-					needsReview = true
-				}
+				recordSnapshot(plan, SnapshotWritten)
 				e.recordApplied(ctx, session, batch, plan, adjustmentID, &result)
 				cards[plan.index].Status = CardApplied
 				cards[plan.index].NewPriority = intPointer(plan.target)
@@ -600,7 +602,7 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 				continue
 			case known && live == priorityOrZero(plan.oldPriority):
 				// The readback proves CPA still holds the old number.
-				_ = e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotPending, &result)
+				recordSnapshot(plan, SnapshotPending)
 				e.completeAdjustment(ctx, adjustmentID, "failure", ErrorCPARejected, session, &result)
 				cards[plan.index].Status = CardRefused
 				cards[plan.index].ErrorCode = ErrorCPARejected
@@ -628,9 +630,7 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 			// The PATCH returned in time but the budget is now gone. The write may have
 			// landed, so it is unknown rather than applied, and no further CPA call is
 			// made on this batch's behalf.
-			if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotUncertain, &result) {
-				needsReview = true
-			}
+			recordSnapshot(plan, SnapshotUncertain)
 			e.completeAdjustment(ctx, adjustmentID, AdjustmentUncertain, ErrorWriteUnknown, session, &result)
 			cards[plan.index].Status = CardUnknown
 			cards[plan.index].ErrorCode = ErrorWriteUnknown
@@ -646,9 +646,7 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 			// PATCH answered success but the readback was unavailable. That is
 			// still an uncertain result, so the snapshot stays revertible and
 			// one more readback gets a chance to settle it.
-			if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotUncertain, &result) {
-				needsReview = true
-			}
+			recordSnapshot(plan, SnapshotUncertain)
 			live, known = e.readLivePriority(ctx, session, plan)
 			if !known {
 				e.completeAdjustment(ctx, adjustmentID, AdjustmentUncertain, ErrorWriteUnknown, session, &result)
@@ -664,7 +662,7 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 		if live != plan.target {
 			// A readback that succeeds with anything else proves the write did
 			// not take effect as asked; the card is not marked written.
-			_ = e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotPending, &result)
+			recordSnapshot(plan, SnapshotPending)
 			e.completeAdjustment(ctx, adjustmentID, "failure", ErrorReadbackMismatch, session, &result)
 			cards[plan.index].Status = CardReadbackMismatch
 			cards[plan.index].ErrorCode = ErrorReadbackMismatch
@@ -676,13 +674,22 @@ func (e *Engine) writeCards(ctx context.Context, session Session, batch Batch, o
 			continue
 		}
 
-		if !e.setSnapshotState(ctx, batch.ID, plan.result.AuthIndex, SnapshotWritten, &result) {
-			needsReview = true
-		}
+		recordSnapshot(plan, SnapshotWritten)
 		e.recordApplied(ctx, session, batch, plan, adjustmentID, &result)
 		cards[plan.index].Status = CardApplied
 		cards[plan.index].NewPriority = intPointer(plan.target)
 		counts.Applied++
+	}
+
+	needsReview := false
+	for index := range cards {
+		if !snapshotUnrecorded[index] {
+			continue
+		}
+		switch cards[index].Status {
+		case CardApplied, CardUnknown:
+			needsReview = true
+		}
 	}
 
 	summary := BatchSummary{

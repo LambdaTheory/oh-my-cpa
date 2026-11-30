@@ -811,3 +811,95 @@ func TestApplyUncertainWriteWithoutSnapshotIsNeedsReviewAndRevertible(t *testing
 		t.Fatalf("revert = %+v priority = %d, want the old value restored", reverted, gateway.files[0].Priority)
 	}
 }
+
+// Scenario A (S15 9.8): a 5xx where CPA kept the old value, and the snapshot
+// write fails. The card is definitely not written, so the batch stays
+// nothing_written and must not open a review/revert entry.
+func TestApply5xxWithoutChangeAndLostSnapshotIsNothingWritten(t *testing.T) {
+	store := newFakeStore()
+	store.failMarkSnapshot = true
+	gateway := &fakeGateway{
+		files:        []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}},
+		failPatchAt:  1,
+		patchFailure: &management.HTTPError{StatusCode: http.StatusBadGateway},
+	}
+	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), singleCardApply("codex-a", intPtr(0), 10))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardRefused {
+		t.Fatalf("card = %+v, want refused: the readback proves CPA kept the old value", result.Cards[0])
+	}
+	if result.Result != BatchNothingWritten || result.ReasonCode != ReasonRefused {
+		t.Fatalf("batch = %s/%s, want nothing_written/refused", result.Result, result.ReasonCode)
+	}
+	latest, err := engine.LatestRevertableBatch(context.Background(), testPoolID)
+	if err != nil || latest != nil {
+		t.Fatalf("latest = %+v err = %v, want no revert entry for a batch that wrote nothing", latest, err)
+	}
+}
+
+// Scenario D (S15 9.8): the PATCH answers success, the first readback is
+// unavailable, the second proves CPA kept the old value, and the snapshot write
+// fails. The card is definitely not written; the batch must stay
+// nothing_written/readback_mismatch, not needs_review.
+func TestApplyReadbackMismatchWithLostSnapshotIsNothingWritten(t *testing.T) {
+	store := newFakeStore()
+	store.failMarkSnapshot = true
+	gateway := &fakeGateway{
+		files:         []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}},
+		keepStale:     true,
+		failAuthReads: 1,
+	}
+	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), singleCardApply("codex-a", intPtr(0), 10))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardReadbackMismatch {
+		t.Fatalf("card = %+v, want readback_mismatch", result.Cards[0])
+	}
+	if result.Result != BatchNothingWritten || result.ReasonCode != ReasonReadbackMismatch {
+		t.Fatalf("batch = %s/%s, want nothing_written/readback_mismatch", result.Result, result.ReasonCode)
+	}
+	latest, err := engine.LatestRevertableBatch(context.Background(), testPoolID)
+	if err != nil || latest != nil {
+		t.Fatalf("latest = %+v err = %v, want no revert entry for a batch that wrote nothing", latest, err)
+	}
+}
+
+// Scenario E (S15 9.8): a 5xx reached CPA and the readback proves the new value
+// landed, but the snapshot cannot be stored. The card is applied, so the batch
+// is needs_review and the revert stays reachable.
+func TestApply5xxThatReachedCPAWithLostSnapshotIsNeedsReview(t *testing.T) {
+	store := newFakeStore()
+	store.failMarkSnapshot = true
+	gateway := &fakeGateway{
+		files:          []management.AuthFile{{AuthIndex: "codex-a", Name: "codex-a.json", Priority: 0}},
+		failPatchAt:    1,
+		patchFailure:   &management.HTTPError{StatusCode: http.StatusBadGateway},
+		applyOnFailure: true,
+	}
+	advice := adviceWith(testPoolID, advisedCard("codex-a", "codex-a.json", 0, 10))
+	engine := New(store, nil, testClock(), testOptions())
+
+	result, err := engine.Apply(context.Background(), testSession(gateway, advice), singleCardApply("codex-a", intPtr(0), 10))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if result.Cards[0].Status != CardApplied {
+		t.Fatalf("card = %+v, want applied: the readback proves the write landed", result.Cards[0])
+	}
+	if result.Result != BatchNeedsReview || result.ReasonCode != ReasonSnapshotNotRecorded {
+		t.Fatalf("batch = %s/%s, want needs_review/snapshot_not_recorded", result.Result, result.ReasonCode)
+	}
+	latest, err := engine.LatestRevertableBatch(context.Background(), testPoolID)
+	if err != nil || latest == nil || latest.ID != result.BatchID {
+		t.Fatalf("latest = %+v err = %v, want the needs_review batch offered for revert", latest, err)
+	}
+}

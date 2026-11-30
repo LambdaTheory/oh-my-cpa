@@ -2561,10 +2561,12 @@ PATCH.
 Every outcome record - snapshot state, adjustment result, batch summary - is written with a
 context detached from the request, so a client that disconnects mid-batch cannot leave a
 written card without the snapshot that makes it revertible. When the snapshot still cannot
-be stored after one retry, the batch becomes `needs_review` and a revert still compares the
-live value. `RecoverInterrupted` closes batches a restarted process left `running` as
-`interrupted`, turns their unresolved snapshots into `uncertain`, and fails their attempt
-rows; the managed loop calls it once at startup.
+be stored after one retry and the card ended `applied` or `unknown`, the batch becomes
+`needs_review`; a card the readback proved refused or unchanged keeps the batch's definite
+result. A `needs_review` revert still compares the live value. `RecoverInterrupted` closes
+batches a restarted process left `running` as `interrupted`, turns their unresolved
+snapshots into `uncertain`, and fails their attempt rows; the managed loop calls it once at
+startup.
 
 A batch stores each written card's pre-write priority. The revert preview classifies every
 snapshot against the live roster (`restore`, `skipped_changed`, `already_restored`,

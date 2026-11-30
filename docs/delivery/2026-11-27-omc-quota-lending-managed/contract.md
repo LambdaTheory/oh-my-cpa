@@ -189,7 +189,7 @@ summary: "额度拆借二期接口契约：按推荐配置的逐张批量写、�
 8. 写完读回一次凭证列表，核对这张卡是本批目标。读回是新数字 → `applied`；读回是别的确定值 → `readback_mismatch`；读回读不到、或列表里已经没有这张卡 → `unknown`（结果不确定）。
 9. PATCH 报错要分两类。**确定没写**：CPA 明确 4xx 拒绝（408 除外）或连接根本没发出 → `refused`。**不确定**：超时、5xx、连接中途断开、请求被取消 → 快照立刻记 `uncertain`，再尽力读回一次：现值等于目标 → 当作 `applied`（快照转 `written`），现值等于写前值 → `refused`，读回也读不到 → `unknown`。`unknown` 的调节记录与审计记 `uncertain`，不记 `failure`。
 10. 一张 `refused` / `readback_mismatch` / `record_failed` / `unknown`，后面的卡一律 `not_attempted`；已写的保留。`unknown` 也算这张没成。
-11. 记账（快照状态、调节结果、批次汇总）用与请求取消无关的上下文：客户端断开不能让已写的卡失去撤回。快照标不上就重试一次，仍不上把批次记为 `needs_review`，撤回仍按现值判断。
+11. 记账（快照状态、调节结果、批次汇总）用与请求取消无关的上下文：客户端断开不能让已写的卡失去撤回。快照标不上就重试一次；仍不上时，只有这张卡最终是 `applied` 或 `unknown`（已写成或可能已写成）才把批次记为 `needs_review`，`refused` / `readback_mismatch` 是确定没写、批次结果不变。撤回仍按现值判断。
 12. 整批释放写锁；写批次汇总与审计。响应里的 `warnings` 只放稳定代码，错误原文进日志。
 13. 整批有总时限 `OMCPA_LENDING_BATCH_TIMEOUT`（默认 2 分钟）。时限只约束写卡，不约束收尾记账；到时限时在途那张 `unknown`、后面 `not_attempted`，批次 `reason_code = batch_timeout`。
 14. 重试：只带这一张重新 `/apply`。写前先读现值——现值已是本批要设的数 → `already_applied`，不写、不发 PATCH，补一条 `success` 调节记录（原因「重试时读到已是 X」）；现值仍是清单上的「现在」→ 写；两者都不是 → `skipped_changed`。
