@@ -174,3 +174,19 @@ PM 裁定为探针陈旧：记录无条件列出撤回行（PRD v1.0.5「记录�
 - 突变核验：把撤回行的内容过滤改成永不匹配 → `the log carries the undo as its own row beside the change it undid` 变红；恢复后通过。
 - 单跑：`node scripts/check-ui.mjs --scenario quota-lending-managed-running` → `1 scenario(s) passed in 7.7s`；`node scripts/check-ui.mjs --scenario quota-lending-managed-narrow` → `1 scenario(s) passed in 5.2s`。
 - 二进制不需要重编：探针只在 `scripts/acceptance/`，Go 二进制只嵌 `internal/web/dist`；`tmp/omc-lending-5c6a23d2.exe`（同字节 SHA-256 `57A4DDAC…30F33B`）仍是本轮构建产物。
+
+## 9. 发布条件：配平顺序仍在修订（PM / Ayachi 2026-11-30 17:25）
+
+配平顺序仍在修订。现行建议按「下一次回满更晚」排先后，运营负责人要求的是「先烧快重置且不结转的余量」，两者相反。修订方案只作为设计通过，另开需求实施，**本轮不改**。
+
+因此本轮交付同时满足三条，缺一条不发：
+
+| 条件 | 本轮状态 | 证据 |
+| --- | --- | --- |
+| 「一键配置 / 加入托管」总开关保持默认关 | 成立，未改动 | `migrations/070_quota_lending_managed.sql:51` 的 `web_enabled INTEGER NOT NULL DEFAULT 0`；`internal/config/config.go:806` 在 `OMCPA_LENDING_ENABLED` 未设时跟随网页开关，默认关；`docs/operations.md:268` 记录该默认值。全新库实测见第 3 节与 8.2 节：`enabled:false`，页面两个按钮都是 0 |
+| 交付材料不得声称配平顺序已修好 | 成立 | 本目录下搜「配平」无命中，此前材料从未这样写；本节是唯一提及，写的是「仍在修订」 |
+| 只读页面（建议展示）照常发 | 成立 | 拆借建议页、OAuth 入口、托管状态条与记录都是只读展示；写优先级只在总开关打开后出现 |
+
+若最终结论或发版说明要提到配平顺序，只写这一句：**配平顺序仍在修订，暂不要开启托管写优先级。**
+
+这条不压缩其它收口：R-5（`8806280e`）、C1（`1007780c`）、前端修复与复测按原节奏继续。`prd.md`、`contract.md`、`requirements.md` 由 S30 与 S19 各自同步，本轮未动。
