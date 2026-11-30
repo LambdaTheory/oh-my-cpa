@@ -157,7 +157,7 @@ export function managedAdjustments(now = Date.now()) {
         new_priority: null,
         reason: 'the write timed out and the read-back did not finish',
         result: 'uncertain',
-        error_code: 'timeout',
+        error_code: 'unknown',
         batch_id: 'probe-batch-3',
       },
       {

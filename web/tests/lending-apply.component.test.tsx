@@ -192,7 +192,12 @@ describe('set from advice', () => {
         { auth_index: 'secondary', name: 'synthetic-secondary', status: 'applied', old_priority: 0, target_priority: -10, new_priority: -10, error_code: '', message: '' },
         { auth_index: 'third', name: 'synthetic-third', status: 'refused', old_priority: 0, target_priority: -20, new_priority: null, error_code: '', message: '' },
       ],
-    }).mockResolvedValueOnce(success({ batch_id: 'batch-2' }));
+    }).mockResolvedValueOnce({
+      ...success({ batch_id: 'batch-2' }),
+      cards: [
+        { auth_index: 'third', name: 'synthetic-third', status: 'applied', old_priority: 0, target_priority: -20, new_priority: -20, error_code: '', message: '' },
+      ],
+    });
     const { container } = renderView({
       lending: overview([pool([
         card({ auth_index: 'primary', name: 'synthetic-primary', tier: 1 }),
@@ -217,7 +222,43 @@ describe('set from advice', () => {
       pool_id: 'codex:pro',
       cards: [{ auth_index: 'third', name: 'synthetic-third', current_priority: 0, target_priority: -20 }],
     });
-    expect(await screen.findByText('This one is in effect')).toBeTruthy();
+    // Nothing follows the retried card, so the retry closes as a written batch with every row in
+    // effect; "this one is in effect" would suggest cards were left behind (PRD v1.0.3, 6.3).
+    expect(await screen.findByText('Written')).toBeTruthy();
+    expect(document.querySelector('[data-lending-result-card="third"]')?.textContent).toContain('In effect');
+    expect(screen.queryByText(/This one is in effect/)).toBeNull();
+    expect(screen.queryByText(/remaining/)).toBeNull();
+    expectNoPlaceholders();
+  });
+
+  it('numbers the failed card among the attempted ones, without counting a pre-write skip', async () => {
+    applyMock.mockResolvedValueOnce({
+      ...success({ result: 'partial' }),
+      counts: { requested: 3, applied: 1, failed: 1, skipped: 1, not_attempted: 0 },
+      cards: [
+        { auth_index: 'primary', name: 'synthetic-primary', status: 'applied', old_priority: 0, target_priority: -10, new_priority: -10, error_code: '', message: '' },
+        { auth_index: 'secondary', name: 'synthetic-secondary', status: 'skipped_changed', old_priority: 25, target_priority: -20, new_priority: 25, error_code: '', message: '' },
+        { auth_index: 'third', name: 'synthetic-third', status: 'refused', old_priority: 0, target_priority: -30, new_priority: null, error_code: '', message: '' },
+      ],
+    });
+    const { container } = renderView({
+      lending: overview([pool([
+        card({ auth_index: 'primary', name: 'synthetic-primary', tier: 1, suggested_priority: -10, needs_change: true }),
+        card({ auth_index: 'secondary', name: 'synthetic-secondary', tier: 2, suggested_priority: -20, needs_change: true }),
+        card({ auth_index: 'third', name: 'synthetic-third', tier: 3, suggested_priority: -30, needs_change: true }),
+      ])]),
+      nowMS: NOW,
+    });
+    fireEvent.click(container.querySelector('[data-lending-apply="codex:pro"]') as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    // The skip keeps its own row but consumes no number: the refused card is the second one this
+    // batch attempted, not the third row of the list (PRD v1.0.4, 6.3).
+    expect(await screen.findByText('Wrote 1; number 2 failed')).toBeTruthy();
+    expect(screen.getByText('Changed since the list; not written')).toBeTruthy();
+    expect(screen.getByText('Not written: CPA refused the change')).toBeTruthy();
+    expect(screen.queryByText(/number 3/)).toBeNull();
+    expectNoPlaceholders();
   });
 
   it('reports an uncertain card without saying it was not written, and retries only that card', async () => {
