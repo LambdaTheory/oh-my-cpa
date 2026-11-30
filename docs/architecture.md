@@ -2538,7 +2538,10 @@ changed nothing, so it is retried once on the next pass and only then stops host
 `gateway_unavailable` or `record_unavailable`. An unconfirmed card is retried by reading
 the live value first: a value that already arrived is `already_applied` and uses none of
 the day's writes, and only a second unconfirmed result pauses with `unknown`. An
-unrecorded batch pauses with `needs_review`. The status bar's next instant is a lower
+unrecorded batch pauses with `needs_review`. An in-pass automatic retry counts only the
+cards that failed and now read `applied` or `already_applied`; a card the retry skipped,
+refused, or left unknown still stops hosting, because a skip after the first write changed
+the group maximum is not a success. The status bar's next instant is a lower
 bound, never a promise. Both the web switch and `OMCPA_LENDING_ENABLED` are halves of
 one master switch; while it is off nothing is written, including a revert (ADR 0122), and
 only hosting and waiting providers are paused.
