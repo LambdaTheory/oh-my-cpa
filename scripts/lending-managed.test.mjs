@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import { startLendingHarness } from './acceptance/lending-managed/harness.mjs';
+import { restartApplication } from './acceptance/lending-managed/app-restart.mjs';
 import {
   expectNoWrites,
   expectOnlyPriorityFields,
@@ -249,4 +250,154 @@ test('a restart also abandons a held control request so a server can close', asy
   await untilCondition(() => harness.fakeCpa.fixture.writeCount() === 1, 'the held write arriving');
   await harness.stop();
   await assert.rejects(pending);
+});
+
+test('a drop rule applies the write and still breaks the connection', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    await harness.control.addWriteRule({ nth: 1, drop: { apply: true } });
+    await assert.rejects(harness.client.patchPriority('codex-demo-a.json', 5));
+    await expectPriority(harness.client, 'codex-demo-a.json', 5);
+    expectWrites(await harness.control.requests(), [{ name: 'codex-demo-a.json', priority: 5 }]);
+  });
+});
+
+test('a drop rule leaves the value alone when it breaks the connection', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    await harness.control.addWriteRule({ nth: 1, drop: { apply: false } });
+    await assert.rejects(harness.client.patchPriority('codex-demo-a.json', 5));
+    await expectPriority(harness.client, 'codex-demo-a.json', 0);
+  });
+});
+
+test('a read rule fails the first credential-list read after a write', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    await harness.control.addReadRule({ after: 'write', nth: 1, respond: { status: 500 } });
+    assert.equal((await harness.client.patchPriority('codex-demo-a.json', 3)).status, 200);
+    const failed = await fetch(`${harness.cpaURL}/v8/management/credentials`, {
+      headers: { Authorization: `Bearer ${harness.client.managementKey}` },
+    });
+    assert.equal(failed.status, 500);
+    const files = await harness.client.credentials();
+    assert.ok(files.some((file) => file.name === 'codex-demo-a.json'));
+  });
+});
+
+test('a read rule leaves one card out of the list for a set number of reads', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    await harness.control.addReadRule({ after: 'write', nth: 1, times: 2, omit: ['codex-demo-d.json'] });
+    assert.equal((await harness.client.patchPriority('codex-demo-a.json', 3)).status, 200);
+    const read = async () => (await fetch(`${harness.cpaURL}/v8/management/credentials`, {
+      headers: { Authorization: `Bearer ${harness.client.managementKey}` },
+    })).json();
+    assert.equal((await read()).files.some((file) => file.name === 'codex-demo-d.json'), false);
+    assert.equal((await read()).files.some((file) => file.name === 'codex-demo-d.json'), false);
+    assert.equal((await read()).files.some((file) => file.name === 'codex-demo-d.json'), true);
+  });
+});
+
+test('read rules can be listed, replaced and cleared over the control door', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    await harness.control.addReadRule({ after: 'write', nth: 1, respond: { status: 502 } });
+    assert.equal((await harness.control.readRules()).length, 1);
+    await harness.control.setReadRules([{ after: 'write', nth: 2, respond: { status: 503 } }]);
+    assert.deepEqual((await harness.control.readRules()).map((rule) => rule.nth), [2]);
+    await harness.control.clearReadRules();
+    assert.equal((await harness.control.readRules()).length, 0);
+  });
+});
+
+test('taking the listener away refuses new connections and the same port comes back', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    const { port } = new URL(harness.cpaURL);
+    const readCredentials = () => fetch(`${harness.cpaURL}/v8/management/credentials`, {
+      headers: { Authorization: `Bearer ${harness.client.managementKey}` },
+    });
+
+    await harness.control.setListening(false);
+    // A refused connection is the socket's refusal, not an error answer from the
+    // fixture: the process is gone as far as a caller can tell.
+    await assert.rejects(readCredentials(), (error) => {
+      const code = error?.cause?.code ?? error?.code ?? '';
+      return code === 'ECONNREFUSED' || /fetch failed/.test(error?.message ?? '');
+    });
+    assert.ok(Number.isFinite(await harness.control.now()), 'the control door is a separate server and still answers');
+
+    const restored = await harness.control.setListening(true);
+    assert.equal(String(restored.port), port, 'the listener comes back on the address it left');
+    assert.ok((await readCredentials()).ok, 'the same gateway answers again');
+  });
+});
+
+test('a secret scene hides its fake tokens from the list and returns them in the file download', async () => {
+  await withHarness({ fixture: 'managedBatch', lendingSecret: true }, async (harness) => {
+    const listed = (await harness.client.credentials()).find((file) => file.name === 'codex-demo-a.json');
+    assert.equal(listed.access_token, undefined);
+    assert.equal(listed.refresh_token, undefined);
+    assert.equal(listed.api_key, undefined);
+
+    const response = await fetch(`${harness.cpaURL}/v8/management/credentials/download?name=codex-demo-a.json`, {
+      headers: { Authorization: `Bearer ${harness.client.managementKey}` },
+    });
+    assert.equal(response.status, 200);
+    const file = await response.json();
+    assert.equal(file.access_token, 'FAKE-SECRET-batch-a-access');
+    assert.equal(file.refresh_token, 'FAKE-SECRET-batch-a-refresh');
+    assert.equal(file.api_key, 'FAKE-SECRET-batch-a-apikey');
+  });
+});
+
+test('the refill-soon scene clears one seat and leaves the other on its own clock', async () => {
+  await withHarness({ fixture: 'managedRefillSoon' }, async (harness) => {
+    const read = async (index) => (await apiCall(harness, 'https://chatgpt.com/backend-api/wham/usage', index)).rate_limit.secondary_window;
+    const a = await read('auth-lend-refill-a');
+    const b = await read('auth-lend-refill-b');
+    assert.equal(a.used_percent, 45);
+    assert.ok(a.reset_after_seconds > 140 && a.reset_after_seconds <= 150, `seat a refills in ${a.reset_after_seconds}s`);
+    assert.equal(b.used_percent, 40);
+    assert.ok(b.reset_after_seconds > 3 * 86_400 - 10, `seat b refills in ${b.reset_after_seconds}s`);
+    assert.equal(await harness.client.priorityOf('codex-demo-a.json'), 0);
+
+    await harness.control.advanceClock(160_000);
+    const refilled = await read('auth-lend-refill-a');
+    assert.equal(refilled.used_percent, 0, 'the refilled window comes back empty');
+    assert.equal(refilled.reset_at - a.reset_at, 604_800, 'and its next refill is one period out');
+    assert.equal((await read('auth-lend-refill-b')).reset_at, b.reset_at, 'the other seat did not roll');
+  });
+});
+
+test('the mixed-window scene has a ranked Pro seat and a Plus seat with only the five-hour window', async () => {
+  await withHarness({ fixture: 'managedMixedWindow' }, async (harness) => {
+    const pro = (await apiCall(harness, 'https://chatgpt.com/backend-api/wham/usage', 'auth-lend-mixed-a')).rate_limit;
+    assert.equal(pro.secondary_window.used_percent, 12);
+    const plus = (await apiCall(harness, 'https://chatgpt.com/backend-api/wham/usage', 'auth-lend-mixed-plus-a')).rate_limit;
+    assert.equal(plus.secondary_window, undefined, 'a Plus seat has no long window to rank');
+    assert.equal(plus.primary_window.used_percent, 20);
+    assert.equal(await harness.client.priorityOf('codex-demo-plus-b.json'), 0);
+  });
+});
+
+test('the ollama scene carries two credential entries, no priority and no seeded reading', async () => {
+  await withHarness({ fixture: 'managedOllama' }, async (harness) => {
+    const ollama = (await harness.client.credentials()).filter((file) => file.provider === 'ollama');
+    assert.deepEqual(ollama.map((file) => file.name), ['ollama-plugin-demo-a.json', 'ollama-plugin-demo-b.json']);
+    for (const file of ollama) {
+      assert.equal(file.type, 'ollama');
+      assert.equal('priority' in file, false, 'a seat nobody configured carries no number');
+    }
+    assert.deepEqual(harness.fakeCpa.fixture.lendingAuthIndexes(), [], 'the scene seeds entries, not readings');
+  });
+});
+
+test('restarting the application stops it before relaunching and logs in again', async () => {
+  const order = [];
+  const relaunched = { pid: 12 };
+  const restarted = await restartApplication({
+    stop: async () => { order.push('stop'); },
+    launch: () => { order.push('launch'); return relaunched; },
+    waitUntilReady: async () => { order.push('ready'); },
+    login: async () => { order.push('login'); return 'session-2'; },
+  });
+  assert.deepEqual(order, ['stop', 'launch', 'ready', 'login']);
+  assert.equal(restarted.appProcess, relaunched);
+  assert.equal(restarted.session, 'session-2');
 });

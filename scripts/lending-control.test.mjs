@@ -48,6 +48,15 @@ test('a control body that is not JSON is a 400', async () => {
   });
 });
 
+test('a listen request without a boolean is a 400 and leaves the gateway up', async () => {
+  await withHarness({ fixture: 'managedBatch' }, async (harness) => {
+    const { status, body } = await controlCall(harness, 'POST', '/listen', { up: 'yes' });
+    assert.equal(status, 400);
+    assert.match(body.error, /up: true or false/);
+    assert.ok((await harness.client.credentials()).length > 0, 'a refused request did not close the listener');
+  });
+});
+
 test('a priority write that names no card or no number is a 400', async () => {
   await withHarness({ fixture: 'managedBatch' }, async (harness) => {
     const missingName = await controlCall(harness, 'POST', '/priority', { priority: 1 });

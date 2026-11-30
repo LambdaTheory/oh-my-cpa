@@ -54,6 +54,12 @@ export function fakeCpaControl(fakeCpa, method, path, body = {}) {
     }
     case 'POST /restart':
       return { restored: fixture.restart() };
+    case 'POST /listen': {
+      if (typeof body?.up !== 'boolean') throw new ControlError(400, 'listen needs up: true or false');
+      // Refusing connections is a state of the listener, not a rule: the route
+      // resolves once the same port either stopped accepting or accepts again.
+      return fixture.setListening(body.up).then((port) => ({ listening: body.up, port }));
+    }
     case 'GET /write-rules':
       return { rules: fixture.writeRules() };
     case 'PUT /write-rules': {
@@ -68,6 +74,21 @@ export function fakeCpaControl(fakeCpa, method, path, body = {}) {
     }
     case 'DELETE /write-rules':
       fixture.clearWriteRules();
+      return { rules: [] };
+    case 'GET /read-rules':
+      return { rules: fixture.readRules() };
+    case 'PUT /read-rules': {
+      if (!Array.isArray(body?.rules)) throw new ControlError(400, 'read-rules needs a rules array');
+      fixture.setReadRules(body.rules);
+      return { rules: fixture.readRules() };
+    }
+    case 'POST /read-rules': {
+      if (body?.rule == null || typeof body.rule !== 'object') throw new ControlError(400, 'read-rules needs a rule object');
+      fixture.addReadRule(body.rule);
+      return { rules: fixture.readRules() };
+    }
+    case 'DELETE /read-rules':
+      fixture.clearReadRules();
       return { rules: [] };
     case 'POST /write-persistence': {
       if (typeof body?.name !== 'string' || body.name === '') throw new ControlError(400, 'write-persistence needs a credential name');
@@ -117,7 +138,7 @@ export function createLendingControlServer({ fakeCpa, extraRoutes = {} } = {}) {
         send(result?.status ?? 200, result?.payload ?? {});
         return;
       }
-      const payload = fakeCpaControl(fakeCpa, request.method, url.pathname, body);
+      const payload = await fakeCpaControl(fakeCpa, request.method, url.pathname, body);
       if (payload == null) throw new ControlError(404, `unknown control route: ${route}`);
       send(200, payload);
     } catch (error) {

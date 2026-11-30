@@ -1211,10 +1211,14 @@ export function probeLending(state, now = Date.now(), options = {}) {
  * `seedMS` fixes the reset instants at seed time: the hero scene must drift
  * exactly as a real reading would, so a later read may not re-anchor "4 days out".
  */
-export function createCpaLendingFixture(name, { seedMS = Date.now() } = {}) {
+export function createCpaLendingFixture(name, { seedMS = Date.now(), secret = false } = {}) {
   const fixture = CPA_FIXTURES[name];
   if (!fixture) throw new Error(`unknown CPA lending fixture: ${name}`);
   const prefix = fixture.prefix ?? `lend-${name}`;
+  // F-SECRET: a scene can carry three obviously fake tokens per card. They exist
+  // so a suite can search every response for them; a real credential's file has
+  // this shape, and the console must never echo it.
+  const secretScene = name.replace(/^managed/, '').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
   const authFiles = fixture.cards.map((item) => ({
     id: `${prefix}-${item.key}`,
     auth_index: `${prefix}-${item.key}`,
@@ -1254,6 +1258,11 @@ export function createCpaLendingFixture(name, { seedMS = Date.now() } = {}) {
     websockets: false,
     using_api: false,
     excluded_models: [],
+    ...(secret ? {
+      access_token: `FAKE-SECRET-${secretScene}-${item.key}-access`,
+      refresh_token: `FAKE-SECRET-${secretScene}-${item.key}-refresh`,
+      api_key: `FAKE-SECRET-${secretScene}-${item.key}-apikey`,
+    } : {}),
   }));
   const byKey = new Map(fixture.cards.map((item) => [`${prefix}-${item.key}`, item]));
 
@@ -2010,6 +2019,55 @@ const CPA_FIXTURES = {
     cards: [
       { key: 'a', name: 'codex-demo-a.json', label: 'codex-demo-a', remaining: 55, resetSeconds: 1.5 * 86_400, priority: 0 },
       { key: 'b', name: 'codex-demo-b.json', label: 'codex-demo-b', remaining: 60, resetSeconds: 3 * 86_400, priority: 0 },
+    ],
+  },
+
+  // One seat refills within a couple of minutes while the other waits days: the
+  // advice flips on wall time alone, which is the "just refilled, reading not
+  // refreshed yet" state. After the refill the window moves one period out, so the
+  // lead does not flip back on the next tick.
+  managedRefillSoon: {
+    prefix: 'auth-lend-refill',
+    cards: [
+      { key: 'a', name: 'codex-demo-a.json', label: 'codex-demo-a', remaining: 55, resetSeconds: 150, priority: 0 },
+      { key: 'b', name: 'codex-demo-b.json', label: 'codex-demo-b', remaining: 60, resetSeconds: 3 * 86_400, priority: 0 },
+    ],
+  },
+
+  // One provider, two plans: the Pro pool ranks two seats; the Plus pool has only
+  // the five-hour window on either seat, so that pool has no advice while the
+  // provider still does.
+  managedMixedWindow: {
+    prefix: 'auth-lend-mixed',
+    cards: [
+      { key: 'a', name: 'codex-demo-a.json', label: 'codex-demo-a', planType: 'pro', remaining: 88, resetSeconds: 4 * 86_400, priority: 0 },
+      { key: 'b', name: 'codex-demo-b.json', label: 'codex-demo-b', planType: 'pro', remaining: 40, resetSeconds: 2 * 86_400, priority: 0 },
+      {
+        key: 'plus-a', name: 'codex-demo-plus-a.json', label: 'codex-demo-plus-a', planType: 'plus',
+        longWindow: false, shortRemaining: 80, shortResetSeconds: 5400, priority: 0,
+      },
+      {
+        key: 'plus-b', name: 'codex-demo-plus-b.json', label: 'codex-demo-plus-b', planType: 'plus',
+        longWindow: false, shortRemaining: 60, shortResetSeconds: 9000, priority: 0,
+      },
+    ],
+  },
+
+  // Ollama's windows are the plugin's group buckets, not a Codex-style long
+  // window, so neither seat can be ranked. The scene seeds the credential entries
+  // and leaves them out of the refresh pass, which is the "no reading" shape: it
+  // must still not produce a pool.
+  managedOllama: {
+    prefix: 'auth-lend-ollama',
+    cards: [
+      {
+        key: 'a', name: 'ollama-plugin-demo-a.json', label: 'ollama-plugin-demo-a',
+        type: 'ollama', provider: 'ollama', models: [], longWindow: false, priority: null, noQuotaRead: true,
+      },
+      {
+        key: 'b', name: 'ollama-plugin-demo-b.json', label: 'ollama-plugin-demo-b',
+        type: 'ollama', provider: 'ollama', models: [], longWindow: false, priority: null, noQuotaRead: true,
+      },
     ],
   },
 };

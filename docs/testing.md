@@ -1315,6 +1315,7 @@ client.
 | Inject a write answer | `addWriteRule(rule)`, `setWriteRules(rules)`, `clearWriteRules()`, `writeRules()` | `POST /write-rules {rule}`, `PUT /write-rules {rules}`, `DELETE /write-rules`, `GET /write-rules` |
 | Choose which writes a rule covers | `writeCount()`, `resetWriteCounters()` | `POST /write-counters/reset`; `GET /requests` reports the count |
 | Simulate a gateway restart | `restart()` | `POST /restart` |
+| Refuse connections, then accept again | `setListening(up)` | `POST /listen {up}` |
 | Edit a number as if elsewhere | `setPriority(name, value)`, `controlWrites()` | `POST /priority {name, priority}`, `GET /control-writes` |
 | Refill one card now | `refill(name)` | `POST /refill {name}` |
 | Withdraw one card's persistence | `setWritePersistence(name, durable)` | `POST /write-persistence {name, durable}` |
@@ -1326,8 +1327,18 @@ the request. Matches are `name`, `provider` (the credential's type or provider),
 write since the server started or the counters were reset). Answers are
 `respond {status, error, body}`, `delayMs` (answer late, still apply), `hang`
 (never answer; a restart or shutdown abandons it), `skipApply` (answer 200,
-change nothing), and `volatile` (apply, but forget on restart). `times` defaults
+change nothing), `volatile` (apply, but forget on restart), and `drop {apply}`
+(read the whole request, then destroy the connection before any answer; `apply:
+true` changes the card first, `apply: false` leaves it alone). `times` defaults
 to one attempt; `times: 0` keeps the rule answering until it is cleared.
+
+A read rule spoils the credential-list read instead of a write. It is added,
+replaced and cleared through the same `GET/PUT/POST/DELETE /read-rules` routes
+and `readRules()`/`setReadRules()`/`addReadRule()`/`clearReadRules()` in-process.
+`after: 'write'` starts counting from the most recent write, `nth` is the 1-based
+read it starts at, and `times` covers that many consecutive reads (default one).
+`respond {status, error}` fails the read; `omit` leaves the named files out of
+the list and keeps everything else.
 
 Recipes:
 
@@ -1363,6 +1374,43 @@ Recipes:
   virtual-auth message. Real CPA refuses plugin virtual credentials and accepts
   writes to runtime-only cards (they only change memory); the fixture refuses
   both so a caller that writes a card the console disables cannot pass here.
+- **Connection dropped mid-write.** `{nth: 1, drop: {apply: true}}` reads the
+  request, applies it, then destroys the socket; `{apply: false}` drops it
+  without changing the card. The caller sees a broken write whose outcome it
+  cannot know, which is "result uncertain", and a later credential read says
+  whether the gateway applied it. `GET /requests` still shows the call arrived.
+- **Write succeeded, readback cannot see it.** `{after: 'write', nth: 1,
+  respond: {status: 500}}` fails the first credential-list read after a write;
+  `{after: 'write', nth: 1, times: 2, omit: ['codex-demo-d.json']}` leaves that
+  card out of the next two reads. Both make the console's post-write read
+  inconclusive without touching the write itself.
+- **Gateway unreachable.** `POST /listen {up: false}` closes the listener and
+  drops open connections; the next call to the fake CPA is refused by the OS
+  (`ECONNREFUSED`), the way a stopped process answers. `{up: true}` listens again
+  on the same port. The control port is a separate server, so the environment
+  stays drivable while the gateway is down. Take the listener away *after* the
+  page has loaded, or the page cannot render at all.
+- **Restart only the application.** `POST /app/restart` in the experience
+  environment stops the application process alone and relaunches it with the
+  same environment variables, port and data directory; the fake CPA, its clock
+  and its seeded cards are untouched, and the state file's `appPid` moves to the
+  new process. The environment signs in again after the relaunch for its own API
+  calls, and a browser suite signs in again too: the page session issued before
+  the stop may be gone. This is the supported form of the manual step in the
+  acceptance cases (stop the app, keep everything else); killing the process by
+  hand is only needed when the case asks for a kill, not a restart.
+- **Secrets stay in the card file.** `createCpaLendingFixture(name, {secret:
+  true})` (or `createFakeCpaServer({lendingFixture, lendingSecret: true})`) gives
+  every card `access_token`, `refresh_token` and `api_key` set to
+  `FAKE-SECRET-<scene>-<card>-access|refresh|apikey` (for `managedBatch`, seat a:
+  `FAKE-SECRET-batch-a-access`). The credential list is metadata-only, so only
+  `GET /credentials/download?name=…` returns them. Search every console response
+  — events, export, notifications, the quota payload — for those three strings.
+- **Public URL passthrough.** The experience environment passes
+  `OMCPA_PUBLIC_URL` to the application when it is set in its own environment
+  (`$env:OMCPA_PUBLIC_URL = 'http://127.0.0.1:<app-port>/omc'`), and passes an
+  empty value when it is not. The other `OMCPA_*` variables already travel the
+  same way.
 
 Scenes for the managed-write suites, all with invented names:
 
@@ -1373,6 +1421,9 @@ Scenes for the managed-write suites, all with invented names:
 | `managedNoLongWindow` | An antigravity pool whose seats lack the long window: a disabled managed button |
 | `managedRuntimeOnly` | A pool with one `runtime_only` seat: the "cannot change" row |
 | `managedFlip` | Two seats whose order flips after one refills: a managed adjustment |
+| `managedRefillSoon` | Seat a refills in 150 seconds while b waits three days: the advice flips on wall time, and "just refilled, reading not refreshed" is reachable without moving the clock |
+| `managedMixedWindow` | Codex Pro (88% / 40%) beside Codex Plus seats that only have the five-hour window: one provider with and without advice |
+| `managedOllama` | Two ollama plugin credentials with no long window and no seeded reading: entries that must not form a pool |
 
 The assert helpers in `scripts/acceptance/lending-managed/assertions.mjs` read
 the write log: how many credential writes happened, their exact order and
