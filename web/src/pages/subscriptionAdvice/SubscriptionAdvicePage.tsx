@@ -7,6 +7,8 @@ import { PageLoading } from '../../components/common/PageLoading';
 import { ArrowLeftOutlined, DollarOutlined } from '../../components/icons';
 import { LoadFailure } from '../../components/feedback';
 import { languageLocale, useI18n, useT } from '../../i18n';
+import { useTimeZone } from '../../utils/TimeZoneProvider';
+import { getDateTimeFormatter } from '../../utils/dateTimeFormat';
 import { OAUTH_MANAGEMENT_PATH, hasPreviousHistoryEntry } from '../../types/quotaLendingMount';
 import {
   SUBSCRIPTION_ADVICE_BACK_LABEL_KEY,
@@ -46,7 +48,7 @@ interface SubscriptionAdvicePageProps {
 
 type ShellState =
   | { status: 'loading' }
-  | { status: 'failed'; reading: SubscriptionAdviceReading | null; error: unknown }
+  | { status: 'failed'; error: unknown }
   | { status: 'loaded'; reading: SubscriptionAdviceReading };
 
 /**
@@ -68,9 +70,9 @@ function retainedReading(reader: SubscriptionAdviceReader): SubscriptionAdviceRe
  * The subscription advice page: which plan to buy, per class of card.
  *
  * This is the page shell. The header carries the title, the data coverage small note and the price
- * entry; the body carries the empty state, a failed read and the two class blocks with the quota
- * vacuum. The blocks themselves are P12-P17, so until they exist the body names that once rather
- * than drawing an empty grid that would read as "no class has anything to say".
+ * entry; the body carries the empty state, a failed read and, from P12, the two class blocks with
+ * the quota vacuum. Until those blocks exist a reading shows nothing below the header rather than
+ * an explanation, which AC-30 keeps off the main screen.
  *
  * A failed read keeps the previous reading and its time on screen: the result is a daily one, and
  * yesterday's is still a better answer than a page that went blank while the read recovers.
@@ -78,13 +80,15 @@ function retainedReading(reader: SubscriptionAdviceReader): SubscriptionAdviceRe
 export const SubscriptionAdvicePage: React.FC<SubscriptionAdvicePageProps> = ({ reader = readWithoutEndpoint }) => {
   const t = useT();
   const { lang } = useI18n();
+  // The console's time zone, not the browser's: every other timestamp on the console is painted in
+  // the zone the reader chose, and a stale-result line in a different zone reads as a wrong time.
+  const timeZone = useTimeZone();
   const navigate = useNavigate();
   const { key } = useLocation();
-  const [state, setState] = React.useState<ShellState>(() => (
-    retainedReading(reader) === null
-      ? { status: 'loading' }
-      : { status: 'failed', reading: retainedReading(reader), error: undefined }
-  ));
+  // Always start loading, even when a previous reading is retained: the retained reading is only a
+  // fallback for a read that actually fails, so a revisit must not paint a failure before the read
+  // has returned.
+  const [state, setState] = React.useState<ShellState>({ status: 'loading' });
   const [attempt, setAttempt] = React.useState(0);
   // The router stores its position in `history.state.idx`. Index 0 - or no state, as on a direct
   // open - has nothing behind it, so the back control must not be offered there.
@@ -103,20 +107,25 @@ export const SubscriptionAdvicePage: React.FC<SubscriptionAdvicePageProps> = ({ 
       },
       (error: unknown) => {
         if (cancelled) return;
-        setState({ status: 'failed', reading: retainedReading(reader), error });
+        setState({ status: 'failed', error });
       },
     );
     return () => { cancelled = true; };
   }, [reader, attempt]);
 
-  const reading = state.status === 'loaded' ? state.reading : state.status === 'failed' ? state.reading : null;
+  // A failure shows yesterday's answer only after it is established that this read failed; the
+  // loading state never borrows it.
+  const reading = state.status === 'loaded' ? state.reading : state.status === 'failed' ? retainedReading(reader) : null;
   const failure = state.status === 'failed' ? state.error : undefined;
   const coverage = reading?.coverageDays;
   const generatedAt = reading?.generatedAtMS ?? null;
-  const lastResultTime = generatedAt === null ? '' : new Date(generatedAt).toLocaleString(languageLocale(lang), {
+  // Empty when the fallback reading carries no instant: the stale-result line says "Showing the
+  // result from {time}", and an empty time would render as "from" with nothing after it.
+  const lastResultTime = generatedAt === null ? '' : getDateTimeFormatter(languageLocale(lang), {
+    timeZone,
     dateStyle: 'medium',
     timeStyle: 'short',
-  });
+  }).format(generatedAt);
 
   return (
     <div className={`terminal-page terminal-page-stack ${styles.page}`} data-subscription-advice="page">
@@ -152,7 +161,8 @@ export const SubscriptionAdvicePage: React.FC<SubscriptionAdvicePageProps> = ({ 
         <LoadFailure
           tone="warning"
           title={t('subscription_advice.read_failed')}
-          detail={t('subscription_advice.last_result', { time: lastResultTime })}
+          detail={lastResultTime === '' ? undefined : t('subscription_advice.last_result', { time: lastResultTime })}
+          error={lastResultTime === '' ? failure : undefined}
           onRetry={() => setAttempt((count) => count + 1)}
         />
       )}
@@ -160,11 +170,6 @@ export const SubscriptionAdvicePage: React.FC<SubscriptionAdvicePageProps> = ({ 
         <EmptyState title={t('subscription_advice.empty_title')}>
           <Link to={OAUTH_MANAGEMENT_PATH}>{t('subscription_advice.empty_go_oauth')}</Link>
         </EmptyState>
-      )}
-      {(state.status === 'loaded' || (state.status === 'failed' && reading !== null)) && coverage !== null && (
-        <p className={styles.pending} data-subscription-advice-pending="blocks">
-          {t('subscription_advice.pending_blocks')}
-        </p>
       )}
     </div>
   );

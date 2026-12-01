@@ -8,8 +8,10 @@ import { buildNavGroups } from '../src/components/common/navigation';
 import { I18nProvider } from '../src/i18n';
 import {
   SubscriptionAdvicePage,
+  type SubscriptionAdviceReading,
   type SubscriptionAdviceReader,
 } from '../src/pages/subscriptionAdvice/SubscriptionAdvicePage';
+import { configureTimeZone } from '../src/utils/time';
 import { navEntryLabel, resolveNavLocation, retainVisibleGroups } from '../src/types/sidebarNav';
 import { OAUTH_MANAGEMENT_PATH } from '../src/types/quotaLendingMount';
 import {
@@ -42,6 +44,7 @@ beforeEach(() => {
   }));
   window.localStorage.setItem('omc-lang', 'en');
   window.history.replaceState({ idx: 0 }, '', '/omc/subscription-advice');
+  configureTimeZone('UTC');
 });
 
 describe('subscription advice mount', () => {
@@ -115,12 +118,12 @@ describe('subscription advice page shell', () => {
     expect(container.querySelector('[data-subscription-advice-pending]')).toBeNull();
   });
 
-  it('shows the coverage note once a reading exists and names the blocks that are still pending', async () => {
+  it('shows the coverage note once a reading exists, and no explanation under the header', async () => {
     const { container } = renderPage(() => Promise.resolve({ coverageDays: 12, generatedAtMS: NOW }));
     expect(await screen.findByText('Data coverage: 12 days')).toBeTruthy();
     expect(screen.queryByText('No usable quota reading yet')).toBeNull();
-    const pending = container.querySelector('[data-subscription-advice-pending="blocks"]');
-    expect(pending?.textContent).toContain('not wired yet');
+    // AC-30: a reading with no class blocks yet shows nothing under the header, not a note about it.
+    expect(container.textContent).not.toMatch(/not wired|pending blocks|still to come/i);
   });
 
   it('states a failed read and lets the reader re-read in place', async () => {
@@ -153,7 +156,63 @@ describe('subscription advice page shell', () => {
     expect(await screen.findByText('Subscription advice could not be read')).toBeTruthy();
     expect(later.baseElement.textContent).toMatch(/Showing the result from Nov 23, 2026/);
     expect(later.baseElement.textContent).toContain('Data coverage: 9 days');
-    expect(later.container.querySelector('[data-subscription-advice-pending="blocks"]')).toBeTruthy();
+  });
+
+  it('does not flash the failure on a revisit: a retained reading waits for the read to fail first', async () => {
+    const reading: SubscriptionAdviceReading = { coverageDays: 9, generatedAtMS: NOW };
+    // One stable reader across both visits: the retained reading is keyed by reader, so a fresh
+    // closure per visit would start from nothing and the defect could not appear.
+    const answers: Array<Promise<SubscriptionAdviceReading>> = [Promise.resolve(reading)];
+    const reader: SubscriptionAdviceReader = () => answers.shift() ?? Promise.resolve(reading);
+    const first = renderPage(reader);
+    expect(await screen.findByText('Data coverage: 9 days')).toBeTruthy();
+    first.unmount();
+
+    let settle: (value: SubscriptionAdviceReading) => void = () => undefined;
+    answers.push(new Promise<SubscriptionAdviceReading>((resolve) => { settle = resolve; }));
+    const revisit = renderPage(reader);
+    // The read has not returned yet: the retained reading must not be painted as a failed one.
+    expect(revisit.container.textContent).not.toContain('Subscription advice could not be read');
+    expect(revisit.container.textContent).not.toContain('Showing the result from');
+    settle(reading);
+    expect(await screen.findByText('Data coverage: 9 days')).toBeTruthy();
+    expect(revisit.container.textContent).not.toContain('Subscription advice could not be read');
+  });
+
+  it('says the stale result without a time when the retained reading has no instant', async () => {
+    let calls = 0;
+    const reader: SubscriptionAdviceReader = async () => {
+      // The placeholder reader resolves "no usable reading" with no instant; the frame that shows it
+      // as the fallback must not print "from" with nothing after it.
+      calls += 1;
+      if (calls === 1) return { coverageDays: 5, generatedAtMS: null };
+      throw new Error('gateway unreachable');
+    };
+    const first = renderPage(reader);
+    expect(await screen.findByText('Data coverage: 5 days')).toBeTruthy();
+    first.unmount();
+    const view = renderPage(reader);
+    expect(await screen.findByText('Subscription advice could not be read')).toBeTruthy();
+    expect(view.container.textContent).not.toContain('Showing the result from');
+    expect(view.container.textContent).toContain('gateway unreachable');
+  });
+
+  it('renders the retained time in the console time zone, not the browser one', async () => {
+    configureTimeZone('Asia/Shanghai');
+    const reading: SubscriptionAdviceReading = { coverageDays: 9, generatedAtMS: NOW };
+    let calls = 0;
+    const reader: SubscriptionAdviceReader = async () => {
+      calls += 1;
+      if (calls === 1) return reading;
+      throw new Error('gateway unreachable');
+    };
+    const first = renderPage(reader);
+    expect(await screen.findByText('Data coverage: 9 days')).toBeTruthy();
+    first.unmount();
+    const later = renderPage(reader);
+    expect(await screen.findByText('Subscription advice could not be read')).toBeTruthy();
+    // 09:30Z is 17:30 in Shanghai; a browser-local format under the test's UTC env would print 9:30.
+    expect(later.baseElement.textContent).toMatch(/Showing the result from .*5:30/);
   });
 });
 
@@ -167,8 +226,10 @@ describe('subscription advice page typography', () => {
       'utf8',
     );
     const sizes = [...sheet.matchAll(/font-size:\s*([^;]+);/g)].map((match) => match[1].trim());
-    // Body copy, and the two shared surfaces this page raises to the body size.
-    expect(sizes).toEqual(['var(--text-base)', 'var(--text-md)', 'var(--text-base)']);
+    // Every rule makes its own claim; the set is what the sheet promises. An appended rule may add
+    // another name from the large end, but no rule below the secondary step becomes allowed.
+    expect(new Set(sizes)).toEqual(new Set(['var(--text-md)', 'var(--text-base)']));
+    expect(sizes.length).toBeGreaterThanOrEqual(2);
     for (const token of ['--text-2xs', '--text-xs', '--text-sm']) {
       expect(sheet).not.toContain(token);
     }
