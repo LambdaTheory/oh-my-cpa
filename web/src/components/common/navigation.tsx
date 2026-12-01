@@ -5,6 +5,7 @@ import {
   CloudServerOutlined,
   CodeSandboxOutlined,
   ControlOutlined,
+  CreditCardOutlined,
   DashboardOutlined,
   DollarOutlined,
   HistoryOutlined,
@@ -25,6 +26,7 @@ import { isRenderableLogoURL } from '../../types/pluginOAuthProviders';
 import { isDemoMode } from '../../types/demoMode';
 import type { NavEntry, NavGroup } from '../../types/sidebarNav';
 import { QUOTA_LENDING_NAV_LABEL_KEY, QUOTA_LENDING_PATH } from '../../types/quotaLendingMount';
+import { SUBSCRIPTION_ADVICE_NAV_LABEL_KEY, SUBSCRIPTION_ADVICE_PATH } from '../../types/subscriptionAdviceMount';
 
 export { PLUGIN_PAGE_ROUTE_PREFIX };
 
@@ -76,11 +78,12 @@ export const STATIC_NAV_GROUPS: readonly NavGroup[] = [
     key: 'capabilities',
     labelKey: 'nav.group.capabilities',
     items: [
-      // Mature first, newest last: a named set of models, one key per repository, and the
-      // cross-credential lending advice.
+      // Mature first, newest last: a named set of models, one key per repository, the
+      // cross-credential lending advice, then the subscription advice built on the same readings.
       { key: '/model-groups', labelKey: 'nav.model_groups', icon: <AppstoreOutlined /> },
       { key: '/repo-keys', labelKey: 'repo_keys.title', icon: <BranchesOutlined /> },
       { key: QUOTA_LENDING_PATH, labelKey: QUOTA_LENDING_NAV_LABEL_KEY, icon: <SwapOutlined /> },
+      { key: SUBSCRIPTION_ADVICE_PATH, labelKey: SUBSCRIPTION_ADVICE_NAV_LABEL_KEY, icon: <CreditCardOutlined /> },
     ],
   },
   {

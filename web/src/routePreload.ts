@@ -15,6 +15,7 @@ import {
   loadConfigPage,
   loadOAuthManagementPage,
   loadQuotaLendingPage,
+  loadSubscriptionAdvicePage,
   loadLegacyOAuthManagementRedirect,
   loadSystemPage,
   loadPluginsPage,
@@ -22,6 +23,7 @@ import {
   loadOmcSettingsPage,
 } from './routePages';
 import { QUOTA_LENDING_PATH } from './types/quotaLendingMount';
+import { SUBSCRIPTION_ADVICE_PATH } from './types/subscriptionAdviceMount';
 
 const ROUTE_LOADERS: Record<string, () => Promise<unknown>> = {
   '/usage/events': loadUsageEventsPage,
@@ -40,6 +42,7 @@ const ROUTE_LOADERS: Record<string, () => Promise<unknown>> = {
   '/config': loadConfigPage,
   '/oauth-management': loadOAuthManagementPage,
   [QUOTA_LENDING_PATH]: loadQuotaLendingPage,
+  [SUBSCRIPTION_ADVICE_PATH]: loadSubscriptionAdvicePage,
   '/auth-files': loadLegacyOAuthManagementRedirect,
   '/system': loadSystemPage,
   '/plugins': loadPluginsPage,
