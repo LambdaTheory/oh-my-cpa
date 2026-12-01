@@ -1,0 +1,29 @@
+/* The subscription advice page's own surface. The shell owns one line until P12-P17 draw the
+   class blocks and the vacuum block; the header's title and small note stay with PageHeader. */
+
+.page {
+  min-width: 0;
+}
+
+.pending {
+  margin: 0;
+  padding: 16px 0;
+  border-top: 1px solid var(--border-soft);
+  color: var(--fg-2);
+  font-size: var(--text-base);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+/* AC-25: nothing on this screen reads below the secondary step. The shared notice and empty state
+   are built for dense regions where a 10px code and a 13px line are right; here they are the page's
+   own statement, so only this page's descendants raise them. */
+.page :global(.omc-notice-label) {
+  font-size: var(--text-md);
+}
+
+.page :global(.omc-notice-title),
+.page :global(.empty-state-title) {
+  color: var(--fg);
+  font-size: var(--text-base);
+}

@@ -1008,6 +1008,10 @@ const DICT: Record<string, [string, string]> = {
   'nav.oauth': ['OAuth 登录', 'OAuth sign-in'],
   'nav.quota': ['OAuth 配额', 'OAuth quota'],
   'nav.quota_lending': ['额度拆借', 'Quota lending'],
+  'nav.subscription_advice': [
+    '订阅建议',
+    'Subscription advice',
+  ],
   'nav.logs': ['日志查看', 'Logs'],
   'nav.audit': ['操作审计', 'Audit trail'],
   'nav.usage_events': ['请求记录', 'Request Events'],
@@ -3552,6 +3556,17 @@ const DICT: Record<string, [string, string]> = {
   'quota.lending.entry_change_one': ['额度拆借 · 1 张要改', 'Quota lending · 1 to change'],
   'quota.lending.entry_change_other': ['额度拆借 · {n} 张要改', 'Quota lending · {n} to change'],
   'quota.lending.entry_plain': ['额度拆借', 'Quota lending'],
+  // Subscription advice. The wording follows the PRD's glossary (§5.1): 类 = class, 主力 =
+  // planning, 力工 = labour, 数据覆盖 = data coverage, 额度真空期 = quota vacuum. The main screen
+  // never restates a state its own controls already express, so most of this block is what the
+  // shell shows when it has no result to draw yet.
+  'subscription_advice.coverage': ['数据覆盖 {days} 天', 'Data coverage: {days} days'],
+  'subscription_advice.price_action': ['填价格', 'Enter prices'],
+  'subscription_advice.empty_title': ['还没有可用的额度读数', 'No usable quota reading yet'],
+  'subscription_advice.empty_go_oauth': ['去 OAuth 管理刷新额度', 'Refresh quota in OAuth management'],
+  'subscription_advice.read_failed': ['暂时读不到订阅建议', 'Subscription advice could not be read'],
+  'subscription_advice.last_result': ['显示的是 {time} 的结果', 'Showing the result from {time}'],
+  'subscription_advice.pending_blocks': ['两类建议格和额度真空期还没接上，这一屏先把页面和入口放出来。', 'The two class blocks and the quota vacuum are not wired yet; this screen delivers the page and its entry.'],
   'quota.lending.managed.join': ['加入托管', 'Join managed mode'],
   'quota.lending.managed.join_title': ['把 {provider} 的凭证交给 OMC 托管？', 'Hand {provider} credentials to OMC?'],
   'quota.lending.managed.join_all_pools': ['包括 {provider} 下所有的池。', 'Covers every pool under {provider}.'],
