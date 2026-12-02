@@ -14,17 +14,27 @@ import {
   SUBSCRIPTION_ADVICE_BACK_LABEL_KEY,
   SUBSCRIPTION_ADVICE_NAV_LABEL_KEY,
 } from '../../types/subscriptionAdviceMount';
+import type { SubscriptionAdviceResponse } from '../../types/subscriptionAdvice';
+import { ClassGrid } from './ClassGrid';
+import { subscriptionAdvicePreview } from './gridModel';
 import styles from './page.module.css';
 
 /**
- * What the page header and the body need from the daily result before P12-P17 draw their blocks:
- * the coverage small note, and the instant the reading was produced, for the stale-failure line.
+ * What the page header and the body need from the daily result before P8 serves it: the coverage
+ * small note, the instant the reading was produced, and - once P12's grid exists - the whole
+ * response the cells draw from.
  */
 export interface SubscriptionAdviceReading {
   /** Days from the earliest usable reading to now; `null` when there is no reading at all. */
   coverageDays: number | null;
   /** When the daily result was produced; `null` while the read is not connected. */
   generatedAtMS: number | null;
+  /**
+   * The typed daily result the grid draws. P8 supplies it from the real endpoint; until then the
+   * placeholder reader resolves the labelled preview, so the grid has a shape to stand on without
+   * claiming anything is connected.
+   */
+  advice?: SubscriptionAdviceResponse | null;
 }
 
 export type SubscriptionAdviceReader = () => Promise<SubscriptionAdviceReading>;
@@ -36,14 +46,21 @@ export type SubscriptionAdviceReader = () => Promise<SubscriptionAdviceReading>;
  * inventing one: the page then shows the state AC-23 asks for instead of a blank frame. P8 swaps
  * this for the real request; nothing else on the page changes with it.
  */
-const readWithoutEndpoint: SubscriptionAdviceReader = () => Promise.resolve({
-  coverageDays: null,
-  generatedAtMS: null,
-});
+// Built once: the preview is a typed stand-in for the endpoint, not a new object per read.
+const preview = subscriptionAdvicePreview();
+const previewReading: SubscriptionAdviceReading = {
+  coverageDays: preview.coverage_days,
+  generatedAtMS: preview.generated_at_ms,
+  advice: preview,
+};
+
+const readWithoutEndpoint: SubscriptionAdviceReader = () => Promise.resolve(previewReading);
 
 interface SubscriptionAdvicePageProps {
   /** Injected by the browser check and by P8; the route mounts the page with the default. */
   reader?: SubscriptionAdviceReader;
+  /** P14 owns the price panel; the grid's controls hand the intent up here. */
+  onFillPrice?: () => void;
 }
 
 type ShellState =
@@ -77,7 +94,7 @@ function retainedReading(reader: SubscriptionAdviceReader): SubscriptionAdviceRe
  * A failed read keeps the previous reading and its time on screen: the result is a daily one, and
  * yesterday's is still a better answer than a page that went blank while the read recovers.
  */
-export const SubscriptionAdvicePage: React.FC<SubscriptionAdvicePageProps> = ({ reader = readWithoutEndpoint }) => {
+export const SubscriptionAdvicePage: React.FC<SubscriptionAdvicePageProps> = ({ reader = readWithoutEndpoint, onFillPrice }) => {
   const t = useT();
   const { lang } = useI18n();
   // The console's time zone, not the browser's: every other timestamp on the console is painted in
@@ -126,6 +143,9 @@ export const SubscriptionAdvicePage: React.FC<SubscriptionAdvicePageProps> = ({ 
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(generatedAt);
+  const advice = reading?.advice ?? null;
+  const hasCoverage = coverage !== null && coverage !== undefined;
+  const fillPrice = onFillPrice ?? (() => undefined);
 
   return (
     <div className={`terminal-page terminal-page-stack ${styles.page}`} data-subscription-advice="page">
@@ -143,7 +163,13 @@ export const SubscriptionAdvicePage: React.FC<SubscriptionAdvicePageProps> = ({ 
             )}
             {/* The panel is P14. The entry exists now so the page keeps one primary action; it is
                 disabled, so it cannot promise a panel that is not there. */}
-            <Button type="primary" icon={<DollarOutlined />} disabled data-subscription-advice-price="pending">
+            <Button
+              type="primary"
+              icon={<DollarOutlined />}
+              onClick={onFillPrice}
+              disabled={onFillPrice === undefined}
+              data-subscription-advice-price={onFillPrice === undefined ? 'pending' : 'open'}
+            >
               {t('subscription_advice.price_action')}
             </Button>
           </>
@@ -170,6 +196,10 @@ export const SubscriptionAdvicePage: React.FC<SubscriptionAdvicePageProps> = ({ 
         <EmptyState title={t('subscription_advice.empty_title')}>
           <Link to={OAUTH_MANAGEMENT_PATH}>{t('subscription_advice.empty_go_oauth')}</Link>
         </EmptyState>
+      )}
+      {/* The grid is P12. A reading with no usable quotas keeps the empty state above instead. */}
+      {advice !== null && hasCoverage && (
+        <ClassGrid advice={advice} refreshPath={OAUTH_MANAGEMENT_PATH} onFillPrice={fillPrice} />
       )}
     </div>
   );
