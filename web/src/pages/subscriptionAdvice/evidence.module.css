@@ -1,0 +1,302 @@
+/* The "see the evidence" panel for one class: a collapsed disclosure that, when opened, reads down
+   the five blocks of 5.4 - cycles, capacity, demand, value for money, light use - and ends on the
+   update and validity line. Everything here reads at the secondary step or larger (AC-25): body and
+   captions at 13-14px, nothing below 12px. Colours come from the console tokens, so both themes draw
+   from the same declarations. */
+
+.evidence {
+  min-width: 0;
+}
+
+/* A plain disclosure, not a boxed section: the summary is the "see the evidence" toggle and the
+   chevron is the browser's own marker, so no label has to say "expand" (AC-30). */
+.details {
+  min-width: 0;
+}
+
+.summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  font-weight: 600;
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.summary:hover,
+.summary:focus-visible {
+  color: var(--fg);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 8px;
+  min-width: 0;
+}
+
+/* Each block is a titled group. The title is a small heading; the block underneath speaks for
+   itself, with no lead-in sentence (AC-30). */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.section-title {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+/* The "按量折算" marker rides the capacity and demand headings. It is a quiet qualifier, not a
+   second title, so it drops the heading weight and keeps a little air (AC-7). */
+.section-title .hint {
+  margin-left: 8px;
+  font-weight: 400;
+}
+
+/* The row list shared by cycles, capacity, demand and light use. */
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+  color: var(--fg);
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+}
+
+.row-key {
+  color: var(--fg-2);
+  font-size: var(--text-md);
+}
+
+.row-value {
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+/* The provenance tag: measured, estimated or operator-entered. It is a quiet outline so three tags
+   on one line never shout, but each keeps its own word so kind is never guessed from placement
+   (AC-6). */
+.kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.kind[data-kind='measured'] {
+  border-color: color-mix(in srgb, var(--success) 55%, var(--border));
+  color: var(--success);
+}
+
+.kind[data-kind='estimated'] {
+  border-style: dashed;
+}
+
+.kind[data-kind='operator'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.error {
+  color: var(--fg-2);
+  font-size: var(--text-md);
+}
+
+/* Secondary figures (raw balance, weighted value, no-estimate reason) read at 13px, so they use the
+   body-secondary step that clears the 4.5:1 minimum in both themes; --muted does not (AC-25, L3). */
+.muted {
+  color: var(--fg-2);
+  font-size: var(--text-md);
+}
+
+.hint {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--text-md);
+}
+
+.missing {
+  color: var(--fg-2);
+  font-size: var(--text-md);
+}
+
+/* ---------------------------------------------------------------- economics */
+
+/* The value-for-money table is a real table on a wide screen and a stack of small cards on a phone
+   (AC-24). The header row and body rows are laid out by the media query below, not by a fixed
+   min-width, so it never forces a horizontal scroll. */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+}
+
+.table th {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--fg);
+  vertical-align: top;
+}
+
+/* The selected card - the one the top-up would buy from - is marked on the row, not by a sentence. */
+.table tr[data-selected='true'] td {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.table tr[data-selected='true'] .card-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.card-name {
+  overflow-wrap: anywhere;
+}
+
+/* Two figures on one unit cell: the raw granted amount (as entered) above the weighted comparison
+   value, kept apart so a subjective factor never reads as a vendor number (AC-61). */
+.tps {
+  display: block;
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  white-space: nowrap;
+}
+
+/* The grant cell carries two values in separate sub-rows: the raw balance as the operator entered
+   it, and the quality-weighted comparison value below it (AC-61). They are stacked, never merged
+   onto one line, so a subjective factor cannot pass for a vendor figure. */
+.weighted {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tps-hint {
+  margin-left: 4px;
+  color: var(--fg-2);
+  font-size: var(--text-md);
+}
+
+.cell-button {
+  margin-top: 2px;
+}
+
+/* ---------------------------------------------------------------- underused */
+
+.underused-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.reason {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--muted) 18%, transparent);
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.detail {
+  color: var(--fg-2);
+  font-size: var(--text-md);
+}
+
+.lending-link {
+  color: var(--accent);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* The update and validity line, and the note that a capacity estimate is low when usage happened
+   outside OMC. Both are quiet secondary text. */
+.validity {
+  margin: 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Phone width (AC-24): each table row becomes its own stacked card, each cell on its own line with
+   its header word beside it, so nothing overflows the viewport and no horizontal scroll appears. */
+@media (max-width: 760px) {
+  .table thead {
+    display: none;
+  }
+
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+
+  .table tr {
+    margin-bottom: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+  }
+
+  .table td {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 3px 0;
+    border-bottom: 0;
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--fg-2);
+    font-size: var(--text-md);
+  }
+}

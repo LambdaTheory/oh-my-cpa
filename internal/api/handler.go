@@ -138,6 +138,11 @@ type Handler struct {
 	// managed runs the quota-lending managed hosting loop and its console routes.
 	// Nil in a demo and in handler tests that do not wire it.
 	managed *managed.Service
+	// adviceSnapshot keeps the most recent successful subscription-advice state so
+	// a later read that fails can answer it with its own generated_at_ms instead of
+	// a blank 500 (AC-23, P8-6). It is in-process only: the daily result's
+	// persistence (P7) is deferred, so a restart starts without one.
+	adviceSnapshot adviceSnapshotState
 }
 
 // SetAutomation installs the account auto-management service the HTTP routes and
@@ -456,6 +461,16 @@ func (h *Handler) routes() chi.Router {
 				v1.Post("/management/quota/lending/managed/providers/{provider}/pause", h.postManagedLendingPause)
 				v1.Post("/management/quota/lending/managed/providers/{provider}/resume", h.postManagedLendingResume)
 				v1.Get("/management/quota/{authIndex}", h.getCredentialQuotaDetail)
+				// Subscription advice: the read side is recomputed on each open
+				// (no stored daily result), and the write side edits only OMC's
+				// own tables (P10). Registered here, once, for both groups.
+				v1.Get("/management/subscription-advice", h.getSubscriptionAdvice)
+				v1.Get("/management/subscription-advice/vacuum", h.getSubscriptionAdviceVacuum)
+				v1.Get("/management/subscription-advice/catalog", h.getSubscriptionAdviceCatalog)
+				v1.Get("/management/subscription-advice/summary", h.getSubscriptionAdviceSummary)
+				v1.Put("/management/subscription-advice/settings", h.putSubscriptionAdviceSettings)
+				v1.Put("/management/subscription-advice/prices", h.putSubscriptionAdvicePrices)
+				v1.Put("/management/subscription-advice/catalog", h.putSubscriptionAdviceCatalog)
 				// Account-level auto-management: the adopted roster, the resolved
 				// master switch, and the per-account switches, one-time batch
 				// adoption, cancel and manual recovery time.

@@ -1,0 +1,1656 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>评审：订阅建议栏目</title>
+<style>
+/* 视觉规范（与前面的评审页同一套变量）
+   - 字号只有六级：12 辅助 · 13 说明 · 14 正文 · 16 小标题 · 20 标题 · 28 大标题和大数字
+   - 间距用 4 的倍数：4 / 8 / 12 / 16 / 24 / 32；圆角三档：8 小件 · 12 卡片 · 16 大面板，胶囊用 999
+   - 颜色只用下面的变量，浅色深色两套都要能看；状态色：红 = 要处理 / 失败，橙 = 注意 / 卡住，蓝 = 进行中 / 信息，品牌绿 = 通过 / 完成
+   - 导航、标题、按钮不用 emoji；不引用任何外部资源，断网也能看 */
+:root {
+  --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-16: 16px; --fs-20: 20px; --fs-28: 28px;
+  --sp-4: 4px; --sp-8: 8px; --sp-12: 12px; --sp-16: 16px; --sp-24: 24px; --sp-32: 32px;
+  --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-pill: 999px;
+  --font: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Mono", ui-monospace, Consolas, monospace;
+  --bg: #f4f3ef; --panel: #ffffff; --panel-2: #f7f6f2; --line: #e6e3db; --text: #1f1e1b; --muted: #6f6b63; --faint: #9a968d;
+  --brand: #2f6f5e; --brand-soft: #e2efe9; --brand-text: #ffffff;
+  --red: #c2410c; --red-soft: #fdebdf; --orange: #b7791f; --orange-soft: #fbf1d9; --blue: #2563eb; --blue-soft: #e3ebfd;
+  --violet: #7c3aed; --violet-soft: #efe7fd; --gray-soft: #eeece6;
+  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 14px rgba(0,0,0,.05);
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #141413; --panel: #1d1d1b; --panel-2: #242421; --line: #33322e; --text: #ecebe6; --muted: #a6a29a; --faint: #78756e;
+  --brand: #6cc3a8; --brand-soft: #1f3530; --brand-text: #10201b;
+  --red: #fb8a5c; --red-soft: #3a2216; --orange: #f2c15b; --orange-soft: #392e15; --blue: #8fb1ff; --blue-soft: #1c2742;
+  --violet: #b99cff; --violet-soft: #2a2140; --gray-soft: #2a2a27; --shadow: 0 1px 2px rgba(0,0,0,.3); } }
+:root[data-theme="dark"] {
+  --bg: #141413; --panel: #1d1d1b; --panel-2: #242421; --line: #33322e; --text: #ecebe6; --muted: #a6a29a; --faint: #78756e;
+  --brand: #6cc3a8; --brand-soft: #1f3530; --brand-text: #10201b;
+  --red: #fb8a5c; --red-soft: #3a2216; --orange: #f2c15b; --orange-soft: #392e15; --blue: #8fb1ff; --blue-soft: #1c2742;
+  --violet: #b99cff; --violet-soft: #2a2140; --gray-soft: #2a2a27; --shadow: 0 1px 2px rgba(0,0,0,.3); }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font: 400 var(--fs-14)/1.7 var(--font); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+h1 { font-size: var(--fs-28); line-height: 1.25; margin: 0; } h2 { font-size: var(--fs-20); line-height: 1.35; margin: 0; } h3 { font-size: var(--fs-16); line-height: 1.4; margin: 0; }
+p { margin: 0 0 var(--sp-8); } ul, ol { margin: 0; padding-left: 20px; } a { color: var(--brand); } small, .small { font-size: var(--fs-12); }
+[hidden] { display: none !important; }
+button { font: inherit; font-size: var(--fs-14); cursor: pointer; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: var(--sp-4) var(--sp-12); }
+button:hover { border-color: var(--brand); }
+button.primary { background: var(--brand); color: var(--brand-text); border-color: var(--brand); }
+button.on { background: var(--orange-soft); border-color: var(--orange); }
+button:focus-visible, a:focus-visible, textarea:focus-visible, summary:focus-visible, .opt:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+header.top { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
+.bar { max-width: 1240px; margin: 0 auto; padding: var(--sp-8) var(--sp-16); display: flex; gap: var(--sp-8) var(--sp-12); align-items: center; flex-wrap: wrap; }
+.ttl { font-size: var(--fs-16); font-weight: 600; flex: 1 1 240px; min-width: 0; }
+.prog { display: flex; align-items: center; gap: var(--sp-8); color: var(--muted); font-size: var(--fs-13); flex: 1 1 320px; flex-wrap: wrap; }
+.track { flex: 0 0 64px; height: 6px; background: var(--panel-2); border-radius: var(--r-pill); overflow: hidden; border: 1px solid var(--line); }
+.fill { height: 100%; width: 0; background: var(--brand); transition: width .2s; }
+.n-pass { color: var(--brand); } .n-ask { color: var(--orange); } .n-fix { color: var(--red); }
+.chips { display: flex; gap: var(--sp-4); flex-wrap: wrap; }
+.chip { display: inline-flex; gap: var(--sp-4); align-items: center; padding: 0 var(--sp-8); border-radius: var(--r-pill); border: 1px dashed var(--faint); color: var(--muted); font-size: var(--fs-12); line-height: 1.8; text-decoration: none; }
+.chip.set { border-style: solid; border-color: var(--brand); color: var(--brand); background: var(--brand-soft); font-weight: 600; }
+.chip.diff { border-style: solid; border-color: var(--orange); color: var(--orange); background: var(--orange-soft); font-weight: 600; }
+.layout { max-width: 1240px; margin: 0 auto; padding: var(--sp-16); display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-24); }
+.layout > * { min-width: 0; }
+nav { position: sticky; top: 96px; align-self: start; font-size: var(--fs-13); max-height: calc(100vh - 112px); overflow: auto; }
+nav a { display: flex; gap: var(--sp-8); align-items: baseline; padding: var(--sp-4) var(--sp-8); border-radius: var(--r-sm); color: var(--text); text-decoration: none; }
+nav a:hover { background: var(--panel-2); } nav .lb { flex: 1; min-width: 0; } nav .badge { color: var(--orange); font-size: var(--fs-12); font-weight: 600; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: var(--r-pill); border: 1px solid var(--faint); align-self: center; }
+.dot.v-pass { background: var(--brand); border-color: var(--brand); } .dot.v-ask { background: var(--orange); border-color: var(--orange); } .dot.v-fix { background: var(--red); border-color: var(--red); }
+.only-open .scr.v-pass, .only-open nav a.v-pass, .only-open .uitem.v-pass { display: none; }
+.scr { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-24); margin-bottom: var(--sp-24); box-shadow: var(--shadow); scroll-margin-top: 112px; }
+.scr-h { display: flex; gap: var(--sp-12); align-items: center; flex-wrap: wrap; margin-bottom: var(--sp-12); }
+.scr-h h2, .scr-h h1, .scr-h h3 { flex: 1 1 320px; min-width: 0; }
+.no { flex: none; display: inline-grid; place-items: center; min-width: 28px; height: 28px; border-radius: var(--r-pill); background: var(--brand); color: var(--brand-text); font-size: var(--fs-14); font-weight: 600; }
+.no.q { background: var(--orange); color: var(--panel); }
+.lead { font-size: var(--fs-16); line-height: 1.7; margin: 0 0 var(--sp-16); }
+.kicker { color: var(--brand); font-size: var(--fs-13); font-weight: 600; margin: 0 0 var(--sp-4); }
+.hint { color: var(--muted); font-size: var(--fs-13); } .muted { color: var(--muted); }
+.vd { display: inline-flex; gap: var(--sp-4); flex-wrap: wrap; }
+.vd button { font-size: var(--fs-13); padding: 0 var(--sp-12); border-radius: var(--r-pill); line-height: 1.9; }
+.vd button[data-v="pass"] { border-color: var(--brand); } .vd button[data-v="ask"] { border-color: var(--orange); } .vd button[data-v="fix"] { border-color: var(--red); }
+.vd button[data-v].on { font-weight: 600; color: var(--panel); }
+.vd button[data-v="pass"].on { background: var(--brand); color: var(--brand-text); } .vd button[data-v="ask"].on { background: var(--orange); } .vd button[data-v="fix"].on { background: var(--red); }
+.vd button[data-c] { color: var(--muted); }
+.thread { margin: var(--sp-8) 0 var(--sp-12); padding: var(--sp-8) var(--sp-12); border-left: 3px solid var(--orange); background: var(--orange-soft); border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+.thread .c { margin: 0 0 var(--sp-4); } .thread .meta { color: var(--muted); font-size: var(--fs-12); }
+.thread .meta button { font-size: var(--fs-12); padding: 0 var(--sp-4); margin-left: var(--sp-4); }
+textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: var(--sp-8); }
+.row { display: flex; gap: var(--sp-8); margin-top: var(--sp-8); flex-wrap: wrap; align-items: center; }
+dialog { width: min(760px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); color: var(--text); padding: var(--sp-16); }
+dialog h3 { margin: 0 0 var(--sp-8); } dialog::backdrop { background: rgba(0,0,0,.4); }
+dialog textarea.out { height: 50vh; font-family: var(--mono); font-size: var(--fs-13); }
+.pill { display: inline-flex; align-items: center; padding: 0 var(--sp-8); border-radius: var(--r-pill); font-size: var(--fs-12); line-height: 1.8; border: 1px solid transparent; white-space: nowrap; }
+.pill.brand { background: var(--brand-soft); color: var(--brand); border-color: var(--brand); font-weight: 600; }
+.pill.warn { background: var(--orange-soft); color: var(--orange); border-color: var(--orange); }
+.pill.info { background: var(--blue-soft); color: var(--blue); border-color: var(--blue); }
+.pill.bad { background: var(--red-soft); color: var(--red); border-color: var(--red); }
+.pill.ghost { background: transparent; color: var(--muted); border-color: var(--line); }
+.pill.gray { background: var(--gray-soft); color: var(--muted); }
+.push { margin-left: auto; }
+.howto { border: 1px solid var(--blue); background: var(--blue-soft); border-radius: var(--r-md); padding: var(--sp-12) var(--sp-16); font-size: var(--fs-13); margin-top: var(--sp-12); }
+.fig { margin: var(--sp-16) 0; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); padding: var(--sp-16); }
+figcaption { color: var(--muted); font-size: var(--fs-13); margin-top: var(--sp-8); }
+details { margin-top: var(--sp-12); } summary { cursor: pointer; font-weight: 600; padding: var(--sp-4) 0; }
+/* ── 界面线框：顶栏（标题 + 「示意数据」角标）、页头、横幅 ── 容器宽度窄时（手机、分栏）自动换成两行 */
+.mock { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); overflow: hidden; }
+.mk-bar { display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; padding: var(--sp-4) var(--sp-12); background: var(--panel-2); border-bottom: 1px solid var(--line); font-size: var(--fs-13); color: var(--muted); }
+.mk-bar button { font-size: var(--fs-13); padding: 0 var(--sp-12); border-radius: var(--r-pill); line-height: 1.9; }
+.mk-bar button.on { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); font-weight: 600; }
+.demo { margin-left: auto; font-style: normal; font-size: var(--fs-12); line-height: 1.8; padding: 0 var(--sp-8); border-radius: var(--r-pill); border: 1px dashed var(--faint); color: var(--muted); background: var(--panel); white-space: nowrap; }
+.mock-body { padding: var(--sp-16); container-type: inline-size; }
+.pg-h { display: flex; align-items: center; gap: var(--sp-8) var(--sp-12); flex-wrap: wrap; margin-bottom: var(--sp-12); }
+.pg-t { font-size: var(--fs-20); font-weight: 600; }
+.cvt { display: inline-flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-8); border-radius: var(--r-pill); border: 1px solid var(--blue); background: var(--blue-soft); color: var(--blue); font-size: var(--fs-12); line-height: 1.8; white-space: nowrap; }
+.setb { display: inline-flex; align-items: center; padding: 0 var(--sp-12); border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--panel); font-size: var(--fs-13); line-height: 1.9; white-space: nowrap; }
+.bn { display: flex; gap: var(--sp-8) var(--sp-12); flex-wrap: wrap; align-items: center; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--orange); background: var(--orange-soft); border-radius: var(--r-sm); font-size: var(--fs-14); margin-bottom: var(--sp-8); }
+.bn.plain { border-color: var(--line); background: var(--panel-2); }
+.bn .lk { color: var(--blue); font-size: var(--fs-13); margin-left: auto; }
+/* ── 一组一行：组名 · 结论 · 一句话 · 去处。结论的形状、颜色、文字三样都不同，不靠颜色一项 ── */
+.grs { display: block; }
+.gr { display: grid; grid-template-columns: minmax(0, 1.15fr) 140px minmax(0, 2fr) 104px; gap: var(--sp-4) var(--sp-16); align-items: center; padding: var(--sp-12) 0; border-top: 1px solid var(--line); }
+.gr > .vb { min-width: 0; width: 100%; }
+.gr:first-child { border-top: 0; }
+.gr-id b { display: block; font-size: var(--fs-16); }
+.gr-id small { display: block; color: var(--muted); font-size: var(--fs-13); }
+.gr-s { font-size: var(--fs-14); line-height: 1.5; }
+.gr-go { display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; justify-content: flex-end; font-size: var(--fs-13); }
+.gr-go a, .gr-go .lk { color: var(--blue); text-decoration: none; white-space: nowrap; }
+.vb { display: inline-flex; align-items: center; justify-content: center; min-width: 104px; padding: var(--sp-4) var(--sp-12); border-radius: var(--r-pill); font-size: var(--fs-16); font-weight: 600; border: 2px solid var(--line); background: var(--panel-2); color: var(--text); white-space: nowrap; }
+.vb::before { content: ""; flex: none; width: 10px; height: 10px; margin-right: var(--sp-8); background: currentColor; opacity: .8; }
+.vb.add { background: var(--orange-soft); border-color: var(--orange); } .vb.add::before { background: linear-gradient(currentColor, currentColor) center / 100% 2px no-repeat, linear-gradient(currentColor, currentColor) center / 2px 100% no-repeat; }
+.vb.up { background: var(--orange-soft); border-color: var(--orange); } .vb.up::before { width: 0; height: 0; background: none; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid currentColor; }
+.vb.keep { background: var(--brand-soft); border-color: var(--brand); } .vb.keep::before { border-radius: 50%; }
+.vb.hold { background: var(--gray-soft); border-color: var(--faint); } .vb.hold::before { border-radius: 50%; background: none; border: 2px solid currentColor; }
+.vb.stop { background: var(--blue-soft); border-color: var(--blue); } .vb.stop::before { border-radius: 2px; }
+.vb.unk { background: transparent; border: 2px dashed var(--faint); color: var(--muted); } .vb.unk::before { border-radius: 50%; background: none; border: 2px dashed currentColor; }
+.vb.dir { background: transparent; border-style: dashed; } .vb.dir.t-tight { border-color: var(--orange); } .vb.dir.t-ok { border-color: var(--brand); } .vb.dir.t-idle { border-color: var(--blue); }
+.cv { display: flex; align-items: center; gap: var(--sp-8); }
+.cvb { position: relative; flex: 1; min-width: 48px; height: 10px; border-radius: var(--r-pill); background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; }
+.cvb i { display: block; height: 100%; background: var(--brand); } .cvb b { position: absolute; top: -1px; bottom: -1px; width: 2px; background: var(--text); }
+.cv span { font-size: var(--fs-13); color: var(--muted); white-space: nowrap; }
+.gr .fold { grid-column: 1 / -1; margin-top: var(--sp-4); }
+.ev { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: var(--sp-8); align-items: baseline; padding: var(--sp-4) 0; border-top: 1px dashed var(--line); font-size: var(--fs-13); }
+.ev:first-child { border-top: 0; }
+.fold { margin-top: var(--sp-8); border: 1px dashed var(--line); border-radius: var(--r-sm); padding: 0 var(--sp-12); background: var(--panel); font-size: var(--fs-13); }
+.fold > summary { font-weight: 400; color: var(--blue); display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; }
+.fold > summary::before { content: "›"; display: inline-block; color: var(--muted); font-weight: 600; transition: transform .15s; }
+.fold[open] > summary::before { transform: rotate(90deg); }
+.fold .wb { padding: var(--sp-4) 0 var(--sp-8); }
+@container (max-width: 560px) {
+  .gr { grid-template-columns: minmax(0, 1fr) auto; }
+  .gr > .vb { width: auto; }
+  .gr-s, .gr .cv { grid-column: 1 / -1; } .gr-go { grid-column: 1 / -1; justify-content: flex-start; }
+  .vb { min-width: 0; font-size: var(--fs-14); }
+}
+/* ── 第一屏：原话、四个问题、数据现状、四条理解 ── */
+.s0g { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--sp-16); align-items: start; margin-bottom: var(--sp-16); }
+.quote { border-left: 4px solid var(--brand); background: var(--brand-soft); border-radius: 0 var(--r-md) var(--r-md) 0; padding: var(--sp-12) var(--sp-16); font-size: var(--fs-16); line-height: 1.7; margin-bottom: var(--sp-12); }
+.quote small { display: block; color: var(--muted); font-size: var(--fs-13); margin-top: var(--sp-4); }
+.qas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-8); }
+.qa { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); padding: var(--sp-12); display: flex; flex-direction: column; gap: var(--sp-8); }
+.qa b { font-size: var(--fs-14); } .qa .as { display: flex; gap: var(--sp-8); flex-wrap: wrap; align-items: center; margin-top: auto; }
+.qa .vb { min-width: 0; font-size: var(--fs-14); padding: 0 var(--sp-12); }
+.st { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); padding: var(--sp-12) var(--sp-16); display: grid; gap: var(--sp-8); }
+.st-h { display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; font-size: var(--fs-14); font-weight: 600; }
+.st .cv { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: var(--sp-8); } .st .cv em { font-style: normal; font-size: var(--fs-13); line-height: 1.4; }
+.st .cv em small { display: block; color: var(--muted); font-size: var(--fs-12); }
+.st .cv .cvb { height: 14px; }
+.ugrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-12); margin: var(--sp-12) 0; }
+.uitem { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); padding: var(--sp-12) var(--sp-16); display: flex; flex-direction: column; gap: var(--sp-8); min-width: 0; }
+.uitem.v-pass { border-color: var(--brand); } .uitem.v-ask { border-color: var(--orange); } .uitem.v-fix { border-color: var(--red); }
+.uitem-h { display: flex; gap: var(--sp-8) var(--sp-12); flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.uitem-h > b { font-size: var(--fs-14); flex: 1 1 200px; min-width: 0; }
+.uf { display: flex; gap: var(--sp-8); flex-wrap: wrap; align-items: center; min-height: 36px; font-size: var(--fs-13); color: var(--muted); }
+.mrail { display: inline-flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); padding: var(--sp-4) var(--sp-8); font-size: var(--fs-12); }
+.cross { text-decoration: line-through; }
+/* ── 左侧导航（从真实数据画）和相邻页面的对照 ── */
+.rail { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); padding: var(--sp-8); font-size: var(--fs-13); min-width: 0; }
+.rg { margin-bottom: var(--sp-8); } .rg:last-child { margin-bottom: 0; }
+.rg-t { font-size: var(--fs-12); color: var(--faint); padding: 0 var(--sp-8); }
+.rg.hl { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: var(--r-sm); } .rg.hl .rg-t { color: var(--brand); font-weight: 600; }
+.ri { display: flex; align-items: center; gap: var(--sp-8); padding: 2px var(--sp-8); border-radius: var(--r-sm); border: 1px solid transparent; }
+.ri::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 3px; background: var(--gray-soft); border: 1px solid var(--line); }
+.ri.new { background: var(--brand-soft); border-color: var(--brand); font-weight: 600; } .ri.new::before { background: var(--brand); border-color: var(--brand); }
+.ri .pill { margin-left: auto; }
+.rails { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp-12); align-items: start; }
+.rel { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-8); }
+.rt { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); padding: var(--sp-12); display: flex; flex-direction: column; gap: var(--sp-8); min-width: 0; }
+.rt.new { border: 2px solid var(--brand); background: var(--brand-soft); }
+.rt b { font-size: var(--fs-16); } .rt .q { font-size: var(--fs-14); line-height: 1.5; } .rt .ms { display: flex; gap: var(--sp-4); flex-wrap: wrap; margin-top: auto; }
+.rel-top { display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; font-size: var(--fs-13); color: var(--muted); margin-bottom: var(--sp-8); }
+.rel-top i { flex: 1; min-width: 32px; height: 0; border-top: 2px dashed var(--faint); }
+/* ── D2 的尺子 ── */
+.rul { position: relative; height: 56px; margin: var(--sp-24) var(--sp-8) var(--sp-4); }
+.rul-ax { position: absolute; left: 0; right: 0; top: 28px; height: 10px; border-radius: var(--r-pill); border: 1px solid var(--line); background: linear-gradient(90deg, var(--blue-soft) 0 var(--lo), var(--brand-soft) var(--lo) var(--hi), var(--orange-soft) var(--hi) 100%); }
+.rul-ln { position: absolute; top: 20px; width: 2px; height: 26px; background: var(--text); } .rul-ln span { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-size: var(--fs-12); white-space: nowrap; color: var(--muted); }
+.rul-dot { position: absolute; top: 25px; width: 16px; height: 16px; border-radius: 50%; background: var(--text); border: 2px solid var(--panel); transform: translateX(-50%); display: grid; place-items: center; }
+.rul-dot span { position: absolute; top: 100%; font-size: var(--fs-12); color: var(--text); font-weight: 600; margin-top: 2px; }
+.rul-res { display: flex; gap: var(--sp-8); flex-wrap: wrap; align-items: center; font-size: var(--fs-13); }
+.rul-res .vb { min-width: 0; font-size: var(--fs-13); padding: 0 var(--sp-8); border-width: 1px; }
+/* ── D3 / 第 8 屏的时间线：一行一组，竖线是「今天」 ── */
+.tl { display: grid; gap: var(--sp-8); }
+.tl-r { display: grid; grid-template-columns: 140px minmax(0, 1fr) 136px; gap: var(--sp-8); align-items: center; font-size: var(--fs-13); line-height: 1.4; }
+.tl-b { position: relative; height: 16px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--panel-2); overflow: hidden; }
+.tl-b i { position: absolute; top: 0; bottom: 0; background: var(--brand); opacity: .85; } .tl-b i.new { background: repeating-linear-gradient(45deg, var(--orange-soft) 0 4px, var(--orange) 4px 6px); opacity: 1; }
+.tl-b u { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); } .tl-b s { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--faint); }
+.tl-b em { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--blue); }
+.tl-ax { display: grid; grid-template-columns: 140px minmax(0, 1fr) 136px; gap: var(--sp-8); font-size: var(--fs-12); color: var(--muted); }
+.tl-ax .ax { position: relative; height: 18px; } .tl-ax .ax span { position: absolute; top: 0; white-space: nowrap; }
+.dict.one { grid-template-columns: minmax(0, 1fr); } .dict.one > div { grid-template-columns: 96px minmax(0, 1fr); }
+/* ── 设定面板、套餐目录、飞书卡片、OAuth 页头、手机框 ── */
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-16); align-items: start; }
+.pair.w { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); }
+.tile { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); padding: var(--sp-12); display: flex; flex-direction: column; gap: var(--sp-8); min-width: 0; }
+.tile.after { border-color: var(--brand); } .tile-h { display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; }
+.eg { border: 1px solid var(--brand); background: var(--brand-soft); border-radius: var(--r-md); padding: var(--sp-12) var(--sp-16); margin-top: var(--sp-16); }
+.eg .k { color: var(--brand); margin-right: var(--sp-8); }
+.dw { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); overflow: hidden; }
+.dw-h { display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; padding: var(--sp-8) var(--sp-16); background: var(--panel-2); border-bottom: 1px solid var(--line); font-size: var(--fs-14); }
+.dw-r { display: grid; grid-template-columns: 112px minmax(0, 1.3fr) minmax(0, 1fr); gap: var(--sp-4) var(--sp-16); padding: var(--sp-8) var(--sp-16); border-top: 1px solid var(--line); align-items: center; }
+.dw-r:first-of-type { border-top: 0; } .dw-r > b { font-size: var(--fs-14); }
+.dw-r .dflt { color: var(--muted); font-size: var(--fs-13); }
+.ctl { display: flex; gap: var(--sp-4) var(--sp-8); flex-wrap: wrap; align-items: center; font-size: var(--fs-13); }
+.inp { display: inline-flex; align-items: center; min-width: 84px; padding: 0 var(--sp-12); border: 1px dashed var(--orange); border-radius: var(--r-sm); background: var(--orange-soft); color: var(--orange); font-size: var(--fs-13); line-height: 1.9; }
+.inp.plain { border-style: solid; border-color: var(--line); background: var(--panel); color: var(--muted); }
+.cp { display: inline-flex; align-items: center; padding: 0 var(--sp-12); border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: var(--fs-13); line-height: 1.9; }
+.cp.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+.tg { display: inline-flex; align-items: center; gap: var(--sp-8); } .tg::before { content: ""; width: 28px; height: 16px; border-radius: var(--r-pill); background: var(--gray-soft); border: 1px solid var(--faint); box-shadow: inset 12px 0 0 -6px var(--faint); }
+.tg.on::before { background: var(--brand); border-color: var(--brand); box-shadow: inset -12px 0 0 -6px var(--panel); }
+.tbl { width: 100%; border-collapse: collapse; margin: var(--sp-4) 0 var(--sp-8); }
+.tbl th, .tbl td { border: 1px solid var(--line); padding: var(--sp-4) var(--sp-8); text-align: left; font-size: var(--fs-13); vertical-align: top; }
+.tbl th { background: var(--panel-2); color: var(--muted); font-weight: 400; } .tbl td b { font-size: var(--fs-14); }
+.tw { overflow-x: auto; }
+.px { display: inline-flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-8); border-radius: var(--r-sm); font-size: var(--fs-13); line-height: 1.9; white-space: nowrap; border: 1px dashed var(--orange); background: var(--orange-soft); color: var(--orange); }
+.px.chk { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); } .px.ok { border-style: solid; border-color: var(--brand); background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+.steps { display: flex; gap: var(--sp-8); flex-wrap: wrap; align-items: center; font-size: var(--fs-13); } .steps .ar { color: var(--faint); }
+.oa { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-12) var(--sp-16); background: var(--panel); }
+.stat { display: flex; gap: var(--sp-8) var(--sp-12); flex-wrap: wrap; align-items: center; font-size: var(--fs-13); color: var(--muted); margin-top: var(--sp-4); }
+.entry { display: inline-flex; align-items: center; gap: var(--sp-4); font-family: var(--mono); font-size: var(--fs-13); color: var(--blue); white-space: nowrap; }
+.entry.plain { color: var(--muted); } .entry.hot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.fs { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); overflow: hidden; max-width: 420px; }
+.fs-h { background: var(--blue-soft); border-bottom: 1px solid var(--blue); padding: var(--sp-8) var(--sp-12); font-size: var(--fs-14); font-weight: 600; color: var(--text); }
+.fs-b { padding: var(--sp-12); display: grid; gap: var(--sp-8); font-size: var(--fs-14); } .fs-b .li { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: var(--sp-8); align-items: baseline; }
+.fs-b .li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--orange); }
+.fs-f { padding: var(--sp-8) var(--sp-12); border-top: 1px solid var(--line); display: flex; gap: var(--sp-8); align-items: center; }
+.fs-f .fb { border: 1px solid var(--blue); color: var(--blue); border-radius: var(--r-sm); padding: 0 var(--sp-12); font-size: var(--fs-13); line-height: 1.9; }
+.phones { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 390px)); gap: var(--sp-16); justify-content: center; align-items: start; }
+.phone { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); overflow: hidden; min-width: 0; }
+.ph-bar { display: flex; gap: var(--sp-8); align-items: center; background: var(--panel-2); border-bottom: 1px solid var(--line); padding: var(--sp-4) var(--sp-12); font-size: var(--fs-13); color: var(--muted); }
+.dict { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--sp-8) var(--sp-16); }
+.dict > div { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: var(--sp-8); align-items: center; font-size: var(--fs-13); } .dict .vb { min-width: 0; width: 100%; font-size: var(--fs-14); padding: 0 var(--sp-8); }
+/* ── 请老板定的事：汇总与选项卡片 ── */
+.dsum { border: 1px solid var(--orange); background: var(--orange-soft); border-radius: var(--r-md); padding: var(--sp-12) var(--sp-16); margin-top: var(--sp-16); }
+.dsum h3 { margin-bottom: var(--sp-8); }
+.dsum-r { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--sp-4) var(--sp-12); align-items: baseline; padding: var(--sp-4) 0; border-top: 1px dashed var(--orange); font-size: var(--fs-14); }
+.dsum-r:first-of-type { border-top: 0; } .dsum-r a { font-weight: 600; text-decoration: none; }
+.scr.q { border-color: var(--orange); } .scr.q.is-set { border-color: var(--brand); } .only-open .scr.q.is-set { display: none; }
+.opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-12); margin-top: var(--sp-12); }
+.opt { position: relative; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); padding: var(--sp-12) var(--sp-16); cursor: pointer; display: flex; flex-direction: column; gap: var(--sp-8); min-width: 0; }
+.opt:hover { border-color: var(--brand); } .opt.on { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand); background: var(--brand-soft); }
+.opt-h { display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; } .opt-t { font-weight: 600; font-size: var(--fs-14); flex: 1 1 140px; min-width: 0; }
+.lt { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: var(--r-pill); border: 1px solid var(--faint); font-size: var(--fs-13); font-weight: 600; background: var(--panel); }
+.opt.on .lt { background: var(--brand); color: var(--brand-text); border-color: var(--brand); }
+.opt p { margin: 0; font-size: var(--fs-13); } .opt .why b { color: var(--brand); font-weight: 600; } .opt .cost { color: var(--muted); } .opt .cost b { color: var(--orange); font-weight: 600; }
+.opt .mini { pointer-events: none; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel-2); padding: var(--sp-8); }
+.opt.own { grid-column: 1 / -1; cursor: default; } .opt.own textarea { display: none; } .opt.own.on textarea { display: block; }
+.dq-ctl { display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; margin-top: var(--sp-12); } .dq-ctl .state { color: var(--muted); font-size: var(--fs-13); }
+@media (max-width: 1100px) { .rel { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); } }
+@media (max-width: 860px) {
+  .s0g, .pair, .pair.w, .ugrid, .qas { grid-template-columns: minmax(0, 1fr); }
+  .dw-r { grid-template-columns: minmax(0, 1fr); } .tl-r, .tl-ax { grid-template-columns: 96px minmax(0, 1fr); } .tl-r > :last-child, .tl-ax > :last-child { grid-column: 1 / -1; }
+}
+.cvb { display: flex; } .cvb i { flex: none; } .cvb i.new { background: repeating-linear-gradient(45deg, var(--orange-soft) 0 4px, var(--orange) 4px 6px); }
+.cvb b.wk { background: var(--faint); }
+.lk { color: var(--blue); font-size: var(--fs-13); white-space: nowrap; }
+.tbl td .lk { margin-left: var(--sp-4); }
+/* ── 选项卡里的小示意图 ── */
+.opt .mini { container-type: inline-size; }
+.mini .tl-r { grid-template-columns: 80px minmax(0, 1fr) auto; font-size: var(--fs-12); gap: var(--sp-4) var(--sp-8); }
+.mini .tl { gap: var(--sp-8); } .mini .tl-b { height: 12px; }
+.tl-b.wk::after, .tl-b.mo::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+.tl-b.wk::after { background-image: repeating-linear-gradient(90deg, transparent 0 calc(11.667% - 1px), var(--faint) calc(11.667% - 1px) 11.667%); }
+.tl-b.mo::after { background-image: repeating-linear-gradient(90deg, transparent 0 calc(50% - 1px), var(--faint) calc(50% - 1px) 50%); }
+.mrow { display: flex; gap: var(--sp-8); align-items: center; justify-content: space-between; flex-wrap: wrap; padding: var(--sp-4) 0; border-top: 1px solid var(--line); font-size: var(--fs-13); }
+.mrow:first-of-type { border-top: 0; } .mrow.off { color: var(--faint); } .mrow .vb { min-width: 0; font-size: var(--fs-13); padding: 0 var(--sp-8); border-width: 1px; }
+.mrow .cp, .mrow .pill { flex: none; }
+.mini .tbl th, .mini .tbl td { font-size: var(--fs-12); } .mini .px { font-size: var(--fs-12); }
+.mini .rail { border: 0; padding: 0; } .mini .bn { font-size: var(--fs-13); margin-bottom: var(--sp-4); }
+.mini .fs { max-width: none; } .mini .fs-b { font-size: var(--fs-13); gap: var(--sp-4); padding: var(--sp-8); } .mini .fs-h { font-size: var(--fs-13); }
+.mini .chips2 { display: flex; gap: var(--sp-4); flex-wrap: wrap; margin-bottom: var(--sp-4); }
+ul.plain { display: grid; gap: var(--sp-8); padding-left: 20px; font-size: var(--fs-14); line-height: 1.6; }
+/* ── 对比度修正：浅色深色两套里，小字都不低于 4.5:1。带颜色的小标、按钮只靠底色与边框表意，字用主文字色 ── */
+.pill.warn, .pill.info, .pill.bad, .px, .px.chk, .px.ok, .inp, .cvt, .mk-bar button.on { color: var(--text); }
+.pill.ghost { background: var(--panel); }
+.n-ask { color: var(--text); }
+.no.q { background: var(--orange-soft); color: var(--text); border: 2px solid var(--orange); }
+.vd button[data-v="ask"].on { background: var(--orange-soft); border-color: var(--orange); color: var(--text); }
+.vd button[data-v="fix"].on { background: var(--red-soft); border-color: var(--red); color: var(--text); }
+.opt .cost b { color: var(--red); }
+.rg-t, .steps .ar { color: var(--muted); } .mrow.off { color: var(--muted); } .quote small { color: var(--text); }
+/* ── 折叠项的箭头不单独占一行；窄屏时目录表一行一张小卡，选项卡里的时间线保持三列 ── */
+.fold > summary { display: block; position: relative; padding-left: var(--sp-16); }
+.fold > summary::before { position: absolute; left: 0; top: 0; }
+.fold > summary .pill { margin-left: var(--sp-8); }
+@media (max-width: 760px) {
+  .tbl.stack, .tbl.stack tbody, .tbl.stack tr, .tbl.stack td { display: block; width: 100%; }
+  .tbl.stack thead { display: none; }
+  .tbl.stack tr { border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); padding: var(--sp-8) var(--sp-12); margin-bottom: var(--sp-8); }
+  .tbl.stack td { border: 0; position: relative; padding: var(--sp-4) 0 var(--sp-4) 92px; min-height: 28px; white-space: normal; }
+  .tbl.stack td::before { content: attr(data-l); position: absolute; left: 0; top: var(--sp-4); width: 84px; color: var(--muted); font-size: var(--fs-13); line-height: 1.9; }
+  .tbl.stack td:first-child { padding: 0 0 var(--sp-8); min-height: 0; } .tbl.stack td:first-child::before { content: none; }
+  .mini .tl-r { grid-template-columns: 80px minmax(0, 1fr) auto; } .mini .tl-r > :last-child { grid-column: auto; }
+}
+/* ── 状态靠控件和数据本身表达：没有结论的行（进度、断更、读不到）用一整格；说明只用淡灰的数据短句 ── */
+.gr > .gr-wide { grid-column: 2 / 4; }
+.gr-go .tx { color: var(--muted); font-size: var(--fs-13); white-space: nowrap; }
+.ev .px { justify-self: start; }
+/* 第一屏：一行放下原话和数据现状，四个问句一排，五条理解三列；一个方块是一个完整周期 */
+.s0g { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); margin-bottom: var(--sp-12); } .s0g .quote { margin-bottom: 0; height: 100%; }
+.qas.r4 { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: var(--sp-12); } .qas.r5 { grid-template-columns: minmax(0, 136fr) minmax(0, 206fr) minmax(0, 178fr) minmax(0, 150fr) minmax(0, 178fr); margin-bottom: var(--sp-12); } .qas.r5 .qa .flag { margin: 0; } .vx.mini.nl { --lab: 0px; column-gap: 0; } .vx.mini.nl .vg-l { display: none; }
+.ugrid.u3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-8); margin: var(--sp-8) 0; } .ugrid.u3 > :last-child { grid-column: span 2; }
+.uitem-h > b { flex: 1 1 100%; } .mrail.one { flex-direction: row; align-items: center; gap: var(--sp-8); }
+.cyc { display: flex; gap: var(--sp-4); flex-wrap: wrap; } .cyc i { display: block; width: 22px; height: 12px; border-radius: 3px; background: var(--brand); opacity: .85; }
+.st .cv { grid-template-columns: 116px minmax(0, 1fr); }
+@media (max-width: 860px) { .s0g { grid-template-columns: minmax(0, 1fr); } .s0g .quote { height: auto; } .qas.r4, .qas.r5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ugrid.u3 { grid-template-columns: minmax(0, 1fr); } .ugrid.u3 > :last-child { grid-column: auto; } }
+.dw-r { grid-template-columns: 112px minmax(0, 1fr); }
+.sk { display: inline-block; width: 56px; height: 12px; border-radius: var(--r-pill); background: var(--gray-soft); border: 1px solid var(--line); }
+.tl.two .tl-r, .tl.two .tl-ax { grid-template-columns: 140px minmax(0, 1fr); }
+.tl-b.m { background-image: linear-gradient(90deg, transparent 20.7%, var(--faint) 20.7% calc(20.7% + 1px), transparent calc(20.7% + 1px)), linear-gradient(90deg, transparent 40.7%, var(--faint) 40.7% calc(40.7% + 1px), transparent calc(40.7% + 1px)), linear-gradient(90deg, transparent 61.3%, var(--faint) 61.3% calc(61.3% + 1px), transparent calc(61.3% + 1px)), linear-gradient(90deg, transparent 82%, var(--faint) 82% calc(82% + 1px), transparent calc(82% + 1px)); }
+.tl-b.dts { overflow: visible; margin-bottom: 14px; }
+.tl-b .dt { position: absolute; top: calc(100% + 1px); transform: translateX(-50%); font-size: var(--fs-12); line-height: 1.2; color: var(--text); white-space: nowrap; }
+.tl-b i.g { background: var(--brand); opacity: 1; } .tl-b i.band { background: var(--brand-soft); border: 2px solid var(--brand); border-radius: 4px; opacity: 1; }
+@container (max-width: 560px) { .gr > .gr-wide { grid-column: 1 / -1; } }
+@media (max-width: 860px) {
+  .tl.two .tl-r, .tl.two .tl-ax { grid-template-columns: 96px minmax(0, 1fr); } .tl.two .tl-r > :last-child, .tl.two .tl-ax > :last-child { grid-column: auto; }
+}
+@media (max-width: 760px) { .tbl.stack td:empty { display: none; } }
+/* ── 额度真空期：一条共用时间线，每张卡一行；斜纹是用完等重置，红色底纹是整组都没额度，条末竖线是重置点 ── */
+.vx { container-type: inline-size; --lab: 96px; --days: 8; font-size: var(--fs-13); line-height: 1.5; } .vx i { font-style: normal; }
+.vx-ax, .vg { display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); column-gap: var(--sp-8); }
+.vx .ax { grid-column: 2; position: relative; height: 22px; }
+.vx .ax span { position: absolute; top: 0; transform: translateX(-50%); color: var(--muted); white-space: nowrap; }
+.vx .ax span.now { color: var(--text); font-weight: 600; }
+.vg { margin-top: var(--sp-8); padding-top: var(--sp-8); border-top: 1px solid var(--line); }
+.vg-h { grid-column: 1 / -1; display: flex; gap: var(--sp-4) var(--sp-8); align-items: baseline; flex-wrap: wrap; min-height: 28px; }
+.vg-h b { font-size: var(--fs-16); } .vg-h small { color: var(--muted); }
+.vg-l { grid-column: 1; display: flex; gap: var(--sp-4) var(--sp-8); align-items: flex-start; flex-wrap: wrap; min-height: 40px; line-height: 16px; }
+.vg-l .pill { line-height: 16px; } .vg-l.vs { color: var(--muted); }
+.vt { grid-column: 2; position: relative; height: 16px; margin-bottom: 24px; }
+.vt::before { content: ""; position: absolute; inset: 0; border-radius: var(--r-sm); background: var(--brand); opacity: .85; }
+.vt.vs { height: 22px; margin-bottom: 8px; } .vt.vs::before { display: none; }
+.vt.unk::before { background: none; border: 1px dashed var(--faint); opacity: 1; }
+.sg { position: absolute; top: 0; bottom: 0; border-radius: 4px; z-index: 1; background: repeating-linear-gradient(45deg, var(--orange-soft) 0 4px, var(--orange) 4px 6px); border: 1px solid var(--orange); }
+.sg.est { border-style: dashed; opacity: .6; }
+.rp { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); z-index: 2; }
+.vx .lb { position: absolute; z-index: 4; top: calc(100% + 3px); transform: translateX(-50%); white-space: nowrap; line-height: 1.2; padding: 0 var(--sp-4); border-radius: 4px; background: var(--panel); }
+.vx .lb.l1 { display: none; }
+.cs { position: absolute; top: 0; bottom: 0; display: grid; place-items: center; border-radius: 4px; border: 1px solid var(--faint); background: var(--gray-soft); }
+.cs.full { background: var(--brand-soft); border-color: var(--brand); }
+.cs.zero { background: repeating-linear-gradient(135deg, var(--red-soft) 0 4px, var(--red) 4px 6px); border-color: var(--red); }
+.cs b { background: var(--panel); border-radius: var(--r-pill); padding: 0 var(--sp-8); line-height: 1.5; font-weight: 600; }
+.cs.thin b { display: none; }
+.vg-ov { grid-column: 2; position: relative; pointer-events: none; z-index: 3; background-image: repeating-linear-gradient(90deg, transparent 0, transparent calc(100% / var(--days) - 1px), var(--line) calc(100% / var(--days) - 1px), var(--line) calc(100% / var(--days))); }
+.vg-ov .td { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); opacity: .75; }
+.bd { position: absolute; top: -2px; bottom: -2px; border-left: 2px solid var(--red); border-right: 2px solid var(--red); }
+.bd::before { content: ""; position: absolute; inset: 0; background: var(--red-soft); opacity: .7; }
+.bd::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, transparent 0 6px, var(--red) 6px 7px); opacity: .3; }
+.bd.est { border-left-style: dashed; border-right-style: dashed; }
+.bl { position: absolute; bottom: calc(100% + 2px); left: 50%; transform: translateX(-50%); display: flex; gap: var(--sp-4); align-items: center; white-space: nowrap; padding: 0 var(--sp-8); border: 1px solid var(--red); border-radius: var(--r-pill); background: var(--panel); }
+.vg-f { grid-column: 1 / -1; display: flex; gap: var(--sp-8); flex-wrap: wrap; padding-top: var(--sp-4); }
+.vx-bh { display: flex; gap: var(--sp-8) var(--sp-12); align-items: center; flex-wrap: wrap; margin: var(--sp-12) 0 var(--sp-4); }
+.vx-bh b { font-size: var(--fs-16); }
+.vx-sk { display: flex; gap: var(--sp-12); align-items: center; padding: var(--sp-8) 0; border-top: 1px solid var(--line); }
+.vx.mini { --lab: 44px; font-size: var(--fs-12); }
+.vx.mini .vg { margin-top: 0; padding-top: 0; border-top: 0; }
+.vx.mini .vt { height: 12px; margin-bottom: 8px; } .vx.mini .vg-l { min-height: 20px; line-height: 12px; } .vx.mini .vg-l .pill, .vx.mini .lb { display: none !important; }
+.vx.mini .ax { height: 18px; } .vx .ax span.r { transform: translateX(-100%); }
+@container (max-width: 560px) {
+  .vx { --lab: 72px; }
+  .vx .ax span.e, .vx .ax span.r { display: none; }
+  .vx .lb.l2 { display: none; } .vx .lb.l1 { display: block; }
+  .vg-h.hb { min-height: 56px; }
+  .vx.mini { --lab: 44px; }
+}
+.lgd { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-12) var(--sp-16); }
+.lgd > div { display: grid; gap: var(--sp-8); min-width: 0; } .lgd .vt { grid-column: 1; margin-bottom: 0; }
+.sg.open { right: 0; border-right: 0; border-radius: 4px 0 0 4px; background: repeating-linear-gradient(45deg, var(--orange-soft) 0 4px, var(--orange) 4px 6px); -webkit-mask-image: linear-gradient(90deg, #000 40%, transparent); mask-image: linear-gradient(90deg, #000 40%, transparent); }
+/* 本版改动的标：新屏标题旁「新增」，已有屏改动处「已改」 */
+ul.plain .flag { margin: 0 var(--sp-8) 0 0; }
+.flag { display: inline-flex; align-items: center; margin-left: var(--sp-8); padding: 0 var(--sp-8); border-radius: var(--r-pill); border: 1px solid var(--violet); background: var(--violet-soft); color: var(--text); font-size: var(--fs-12); font-weight: 600; line-height: 1.8; vertical-align: middle; white-space: nowrap; }
+@media (max-width: 860px) {
+  header.top { position: static; }
+  .layout { grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); padding: var(--sp-12); }
+  nav { position: static; max-height: 160px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); padding: var(--sp-4); }
+  .scr { padding: var(--sp-16); } .prog { flex-basis: 100%; }
+}
+/* ── OMC 线框：样式贴合控制台现有页面（docs/design.md 与 web/src/index.css）。令牌值照抄，深色取 OMC Dark、浅色取 OMC Light，跟页面主题走；
+   字体族同控制台，字号仍取这页的六级（控制台的 10、11 并入 12，22 并入 20）；圆角 4px，卡片 1px 边框、没有阴影和渐变，条 6px 高，次要文字用 fg-2 以保 4.5:1 ── */
+.omc { --o-bg: #ffffff; --o-surface: #f6f6f8; --o-fg: #1c1c1e; --o-fg2: #505055; --o-muted: #787880; --o-border: #e5e5ea; --o-soft: #f1f1f4; --o-accent: #005d8f; --o-primary: #004a73; --o-ok: #059669; --o-warn: #b45309; --o-bad: #dc2626;
+  --o-font: "Sarasa Mono SC", "Sarasa UI SC", "Sarasa Term SC", "更纱黑体 SC", "Berkeley Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  background: var(--o-bg); color: var(--o-fg); font-family: var(--o-font); line-height: 1.5; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .omc { --o-bg: #121214; --o-surface: #1c1c1f; --o-fg: #f4f4f6; --o-fg2: #a1a1aa; --o-muted: #71717a; --o-border: #2c2c30; --o-soft: #212124; --o-accent: #00a2fb; --o-primary: #0579bd; --o-ok: #10b981; --o-warn: #f59e0b; --o-bad: #ef4444; } }
+:root[data-theme="dark"] .omc { --o-bg: #121214; --o-surface: #1c1c1f; --o-fg: #f4f4f6; --o-fg2: #a1a1aa; --o-muted: #71717a; --o-border: #2c2c30; --o-soft: #212124; --o-accent: #00a2fb; --o-primary: #0579bd; --o-ok: #10b981; --o-warn: #f59e0b; --o-bad: #ef4444; }
+.omc .o-title { font-size: var(--fs-20); font-weight: 700; line-height: 1.3; margin: 0; }
+.omc .o-head { display: flex; align-items: center; gap: var(--sp-8) var(--sp-12); flex-wrap: wrap; margin-bottom: var(--sp-16); }
+.omc .o-head .push { margin-left: auto; }
+.omc .o-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-4); height: 32px; padding: 0 var(--sp-12); border: 1px solid var(--o-border); border-radius: 4px; background: var(--o-bg); color: var(--o-fg); font-size: var(--fs-13); line-height: 1; white-space: nowrap; }
+.omc .o-btn.pri { background: var(--o-primary); border-color: var(--o-primary); color: #ffffff; }
+.omc .o-btn.sm { height: 24px; padding: 0 var(--sp-8); font-size: var(--fs-12); }
+.omc .o-btn.hot { border-color: var(--o-accent); color: var(--o-accent); }
+.omc .o-tag { --t: var(--o-fg2); display: inline-flex; align-items: center; gap: var(--sp-4); height: 22px; padding: 0 7px; border: 1px solid var(--o-border); border-radius: 4px; background: var(--o-bg); color: var(--o-fg2); font-size: var(--fs-12); line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.omc .o-tag.ok { --t: var(--o-ok); } .omc .o-tag.warn { --t: var(--o-warn); } .omc .o-tag.bad { --t: var(--o-bad); } .omc .o-tag.acc { --t: var(--o-accent); }
+.omc .o-tag.ok, .omc .o-tag.warn, .omc .o-tag.bad, .omc .o-tag.acc { color: color-mix(in srgb, var(--t) 60%, var(--o-fg)); border-color: color-mix(in srgb, var(--t) 36%, transparent); background: color-mix(in srgb, var(--t) 10%, transparent); }
+.omc .o-tag.dash { border-style: dashed; }
+.omc .o-pip { flex: none; width: 7px; height: 7px; border-radius: 2px; background: var(--t, var(--o-fg2)); }
+.omc .o-link { color: var(--o-accent); font-size: var(--fs-13); white-space: nowrap; }
+.omc .o-in { display: inline-flex; align-items: center; min-width: 72px; height: 24px; padding: 0 var(--sp-8); border: 1px solid var(--o-border); border-radius: 4px; background: var(--o-bg); color: var(--o-fg2); font-size: var(--fs-13); line-height: 1; white-space: nowrap; }
+.omc .o-in.val { color: var(--o-fg); } .omc .o-in.hot { border-color: var(--o-accent); }
+.omc .o-cells { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-16); }
+.omc .o-card { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; padding: var(--sp-16); border: 1px solid var(--o-border); border-radius: 4px; background: var(--o-surface); }
+.omc .o-ch { display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; min-width: 0; }
+.omc .o-ch .push { margin-left: auto; }
+.omc .o-cn { font-size: var(--fs-16); font-weight: 600; line-height: 1.4; }
+.omc .o-meta { color: var(--o-fg2); font-size: var(--fs-13); }
+.omc .o-rows { display: flex; flex-direction: column; }
+.omc .o-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--sp-4) var(--sp-12); align-items: center; padding: var(--sp-8) 0; border-top: 1px solid var(--o-border); font-size: var(--fs-13); }
+.omc .o-row:first-child { border-top: 0; }
+.omc .o-rn { font-size: var(--fs-14); font-weight: 600; min-width: 0; }
+.omc .o-rd { display: inline-flex; align-items: center; gap: var(--sp-8); }
+.omc .o-bar { display: block; width: 56px; height: 6px; flex: none; border-radius: 2px; overflow: hidden; background: var(--o-border); }
+.omc .o-bar i { display: block; height: 100%; background: var(--o-ok); } .omc .o-bar i.w { background: var(--o-warn); } .omc .o-bar i.b { background: var(--o-bad); } .omc .o-bar.prog i { background: var(--o-accent); }
+.omc .o-val { min-width: 4ch; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.omc .o-cap { color: var(--o-fg2); font-size: var(--fs-12); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.omc .o-prog { display: flex; align-items: center; gap: var(--sp-8); font-size: var(--fs-13); } .omc .o-prog .o-bar { width: auto; flex: 1 1 96px; max-width: 220px; }
+.omc .o-band { padding: var(--sp-8) var(--sp-12); border: 1px solid var(--o-border); border-radius: 4px; background: var(--o-surface); font-size: var(--fs-13); }
+.omc .o-card .o-band { background: var(--o-bg); }
+.omc .o-adv { display: flex; align-items: center; gap: var(--sp-8) var(--sp-12); flex-wrap: wrap; padding: var(--sp-8) var(--sp-12); border: 1px solid color-mix(in srgb, var(--o-accent) 40%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--o-accent) 8%, var(--o-bg)); font-size: var(--fs-14); }
+.omc .o-adv.dir { border-style: dashed; } .omc .o-adv b { font-weight: 600; } .omc .o-adv .o-btn { margin-left: auto; }
+.omc .o-sk { display: inline-block; width: 56px; height: 12px; border-radius: 2px; background: var(--o-border); }
+.omc .o-skl { display: flex; gap: var(--sp-12); align-items: center; padding: var(--sp-8) 0; }
+@container (max-width: 640px) { .omc .o-cells, .mock-body.omc .o-cells { grid-template-columns: minmax(0, 1fr); } .omc .o-row { grid-template-columns: minmax(0, 1fr) auto; } .omc .o-row > .o-cap { grid-column: 1 / -1; } }
+/* ── 覆盖条（主屏每格一条）与共用时间线（第 5 屏）：有额度是淡绿底，没额度的一段实测实心红、估算虚线框，重置点一条竖线，今天一条竖线；力工顶上的一段在条下画蓝色括号 ── */
+.omc .o-strip { position: relative; height: 12px; border-radius: 2px; background: color-mix(in srgb, var(--o-ok) 26%, var(--o-bg)); }
+.omc .o-strip .v { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--o-bad); }
+.omc .o-strip .v.est { background: color-mix(in srgb, var(--o-bad) 22%, var(--o-bg)); border: 1px dashed var(--o-bad); }
+.omc .o-strip .td, .omc .o-ov .td { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--o-fg); }
+.omc .o-strip .pl { position: absolute; bottom: calc(100% + 4px); display: flex; gap: var(--sp-4); align-items: center; white-space: nowrap; padding: 0 var(--sp-8); border: 1px solid var(--o-bad); border-radius: 4px; background: var(--o-bg); color: var(--o-fg); font-size: var(--fs-12); line-height: 1.6; transform: translateX(-50%); }
+.omc i { font-style: normal; }
+.omc .o-strip .pl .ty { margin-left: var(--sp-4); color: var(--o-fg2); }
+.omc .o-strip .br, .omc .o-t .br { position: absolute; top: calc(100% + 2px); height: 8px; border: 2px solid var(--o-accent); border-top: 0; border-radius: 0 0 2px 2px; }
+.omc .o-strip .br span, .omc .o-t .br span { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); white-space: nowrap; color: var(--o-accent); font-size: var(--fs-12); font-weight: 600; }
+.omc .o-tl { --lab: 96px; --days: 8; font-size: var(--fs-13); line-height: 1.5; }
+.omc .o-ax, .omc .o-g { display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); column-gap: var(--sp-8); }
+.omc .o-ax .ax { grid-column: 2; position: relative; height: 22px; }
+.omc .o-ax .ax span { position: absolute; top: 0; transform: translateX(-50%); color: var(--o-fg2); font-size: var(--fs-12); white-space: nowrap; }
+.omc .o-ax .ax span.now { color: var(--o-fg); font-weight: 600; }
+.omc .o-g { margin-top: var(--sp-8); padding-top: var(--sp-8); border-top: 1px solid var(--o-border); }
+.omc .o-gh { grid-column: 1 / -1; display: flex; gap: var(--sp-4) var(--sp-8); align-items: center; flex-wrap: wrap; min-height: 28px; }
+.omc .o-gh.hb { min-height: 36px; }
+.omc .o-l { grid-column: 1; display: flex; gap: var(--sp-4) var(--sp-8); align-items: flex-start; flex-wrap: wrap; min-height: 40px; line-height: 16px; font-weight: 600; }
+.omc .o-l.vs { color: var(--o-fg2); font-weight: 400; }
+.omc .o-t { grid-column: 2; position: relative; height: 16px; margin-bottom: 24px; border-radius: 2px; background: color-mix(in srgb, var(--o-ok) 26%, var(--o-bg)); }
+.omc .o-t.vs { height: 22px; margin-bottom: 8px; background: none; }
+.omc .o-t.o-f { height: 18px; margin-bottom: 8px; background: none; }
+.omc .o-t.unk { background: none; border: 1px dashed var(--o-muted); }
+.omc .o-sg { position: absolute; top: 0; bottom: 0; z-index: 1; border-radius: 2px; background: var(--o-bad); }
+.omc .o-sg.est { background: color-mix(in srgb, var(--o-bad) 22%, var(--o-bg)); border: 1px dashed var(--o-bad); }
+.omc .o-sg.open { right: 0; border-radius: 2px 0 0 2px; border-right: 0; background: var(--o-bad); -webkit-mask-image: linear-gradient(90deg, #000 40%, transparent); mask-image: linear-gradient(90deg, #000 40%, transparent); }
+.omc .o-rp { position: absolute; top: -3px; bottom: -3px; z-index: 2; width: 2px; margin-left: -1px; background: var(--o-fg); }
+.omc .o-lb { position: absolute; z-index: 4; top: calc(100% + 3px); transform: translateX(-50%); padding: 0 var(--sp-4); background: var(--o-bg); color: var(--o-fg2); font-size: var(--fs-12); line-height: 1.2; white-space: nowrap; }
+.omc .o-lb.l1 { display: none; }
+.omc .o-c { position: absolute; top: 0; bottom: 0; display: grid; place-items: center; border: 1px solid var(--o-border); border-radius: 2px; background: var(--o-surface); }
+.omc .o-c.full { background: color-mix(in srgb, var(--o-ok) 26%, var(--o-bg)); border-color: color-mix(in srgb, var(--o-ok) 50%, transparent); }
+.omc .o-c.zero { background: color-mix(in srgb, var(--o-bad) 22%, var(--o-bg)); border-color: var(--o-bad); }
+.omc .o-c b { padding: 0 var(--sp-8); border-radius: 2px; background: var(--o-bg); font-size: var(--fs-12); font-weight: 600; line-height: 1.5; }
+.omc .o-c.thin b { display: none; }
+.omc .o-ov { grid-column: 2; position: relative; z-index: 3; pointer-events: none; background-image: repeating-linear-gradient(90deg, transparent 0, transparent calc(100% / var(--days) - 1px), var(--o-border) calc(100% / var(--days) - 1px), var(--o-border) calc(100% / var(--days))); }
+.omc .o-bd { position: absolute; top: -2px; bottom: -2px; border-left: 2px solid var(--o-bad); border-right: 2px solid var(--o-bad); background: color-mix(in srgb, var(--o-bad) 12%, transparent); }
+.omc .o-bd.est { border-left-style: dashed; border-right-style: dashed; }
+.omc .o-bl { position: absolute; bottom: calc(100% + 2px); left: 50%; transform: translateX(-50%); display: flex; gap: var(--sp-4); align-items: center; padding: 0 var(--sp-8); border: 1px solid var(--o-bad); border-radius: 4px; background: var(--o-bg); color: var(--o-fg); font-size: var(--fs-12); white-space: nowrap; }
+.omc .o-bl.r { left: auto; right: 0; transform: none; }
+.omc .o-gf { grid-column: 1 / -1; display: flex; gap: var(--sp-8); flex-wrap: wrap; padding-top: var(--sp-4); }
+.omc .o-lgd { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-12) var(--sp-16); font-size: var(--fs-13); }
+.omc .o-lgd > div { display: grid; gap: var(--sp-8); min-width: 0; } .omc .o-lgd .o-t { grid-column: 1; margin-bottom: 0; }
+@container (max-width: 560px) {
+  .omc .o-tl { --lab: 72px; }
+  .omc .o-ax .ax span.e, .omc .o-ax .ax span.r { display: none; }
+  .omc .o-lb.l2 { display: none; } .omc .o-lb.l1 { display: block; }
+  .omc .o-gh.hb { min-height: 56px; align-items: flex-start; }
+}
+/* ── 第 1 屏的小图、性价比、需要量与已有量、决定卡里的小示意 ── */
+.omc .o-cov { padding-top: 26px; }
+.omc .o-tk { position: relative; height: 44px; }
+.omc .o-tk span { position: absolute; bottom: 0; transform: translateX(-50%); color: var(--o-fg2); font-size: var(--fs-12); white-space: nowrap; }
+.omc .o-tk span.l { transform: none; } .omc .o-tk span.now { color: var(--o-fg); font-weight: 600; }
+.omc .o-pfh, .omc .o-pr { display: grid; grid-template-columns: 64px 112px minmax(0, 1fr) 64px 120px; gap: var(--sp-4) var(--sp-12); align-items: center; padding: var(--sp-8); }
+.omc .o-pfh { padding-top: 0; color: var(--o-fg2); font-size: var(--fs-12); border-bottom: 1px solid var(--o-border); }
+.omc .o-pfh .o-tag { margin-left: var(--sp-4); }
+.omc .o-pr { border-top: 1px solid var(--o-border); font-size: var(--fs-13); } .omc .o-pr .o-in { min-width: 0; width: 100%; justify-content: center; }
+.omc .o-pfh + .o-pr { border-top: 0; }
+.omc .o-pr.pick { box-shadow: inset 2px 0 0 var(--o-accent); background: color-mix(in srgb, var(--o-accent) 6%, transparent); }
+.omc .o-pr.pick .o-rn::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 2px; background: var(--o-accent); vertical-align: middle; }
+.omc .o-pb { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; }
+.omc .o-pt { position: relative; flex: 1; min-width: 40px; height: 8px; border-radius: 2px; background: var(--o-border); overflow: hidden; }
+.omc .o-pt i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--o-accent); }
+.omc .o-pt i.gh { background: none; border: 1px dashed var(--o-accent); border-left: 0; border-radius: 0 2px 2px 0; }
+.omc .o-nb { position: relative; display: block; height: 10px; border-radius: 2px; background: var(--o-border); }
+.omc .o-nb i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 2px; }
+.omc .o-nb i.have { background: var(--o-ok); }
+.omc .o-nb i.gap { border: 1px dashed var(--o-warn); border-radius: 0 2px 2px 0; background: color-mix(in srgb, var(--o-warn) 22%, var(--o-bg)); }
+.omc .o-nb b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--o-fg); }
+.omc .o-nl { display: flex; justify-content: space-between; gap: var(--sp-4) var(--sp-8); flex-wrap: wrap; color: var(--o-fg2); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.o-mini { padding: var(--sp-8) var(--sp-12); border: 1px solid var(--o-border); border-radius: 4px; }
+.omc .o-mr { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-4) 0; }
+.omc .o-mr .o-rn { flex: none; min-width: 36px; font-size: var(--fs-13); } .omc .o-mr .o-strip { flex: 1; }
+.o-mp .o-pr { grid-template-columns: 40px minmax(0, 1fr) auto auto; padding: 2px 0; border-top: 0; }
+.omc .o-strip.sm { height: 8px; margin: var(--sp-4) 0 14px; }
+.omc .o-strip .ld { position: absolute; top: 0; bottom: 0; border: 1px solid var(--o-accent); border-radius: 2px; background: color-mix(in srgb, var(--o-accent) 30%, var(--o-bg)); }
+.omc .o-tag.tog { border-color: transparent; background: transparent; color: var(--o-fg2); } .omc .o-tag.tog.on { border-color: var(--o-border); background: var(--o-surface); color: var(--o-fg); }
+.omc .o-note { display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; color: var(--o-fg2); font-size: var(--fs-13); }
+@container (max-width: 560px) { .omc .o-pfh, .omc .o-pr { grid-template-columns: 52px minmax(0, 1fr) 48px; } .omc .o-pfh > :nth-child(2), .omc .o-pr > :nth-child(2), .omc .o-pfh > :nth-child(5), .omc .o-pr > :nth-child(5) { display: none; } }
+/* ── 第 1 屏的三个问句、第 13 屏的原决定与折叠 ── */
+.qas.r3 { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: var(--sp-12); }
+.qa .o-mini, .uf .o-mini { flex: 1 1 160px; min-width: 0; } .qa .o-mini { padding: var(--sp-4) var(--sp-8); } .opt .o-mini { pointer-events: none; }
+.tile .dsum-r { border-top: 1px dashed var(--line); } .tile .dsum-r:first-of-type { border-top: 0; }
+.dsum-r.pre a, .dsum-r.pre > span { font-weight: 600; text-decoration: none; }
+.pre-all { margin: 0 0 var(--sp-24); } .pre-all > .wb { padding-top: var(--sp-8); } .pre-all .scr { box-shadow: none; margin-bottom: var(--sp-12); }
+@media (max-width: 860px) { .qas.r3 { grid-template-columns: minmax(0, 1fr); } }
+.omc details.o-dt { margin-top: var(--sp-12); font-size: var(--fs-13); } .omc details.o-dt > summary { cursor: pointer; font-weight: 400; color: var(--o-fg2); } .omc details.o-dt > div { padding: var(--sp-4) 0 0 var(--sp-16); color: var(--o-fg2); }
+/* ── 填价格面板：表单行、下拉、开关 ── */
+.omc .o-fr { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--sp-4) var(--sp-16); align-items: start; padding: var(--sp-12) 0; border-top: 1px solid var(--o-border); font-size: var(--fs-13); }
+.omc .o-fr:first-child { border-top: 0; padding-top: 0; }
+.omc .o-fr > b { font-size: var(--fs-14); line-height: 24px; }
+.omc .o-fc { display: flex; gap: var(--sp-8) var(--sp-12); flex-wrap: wrap; align-items: center; min-width: 0; }
+.omc .o-nm { color: var(--o-fg2); }
+.omc .o-ft { display: grid; grid-template-columns: 40px repeat(4, minmax(64px, 1fr)); gap: var(--sp-8) var(--sp-12); align-items: center; min-width: 0; }
+.omc .o-ft .o-sub { grid-column: 1 / -1; padding-top: var(--sp-4); color: var(--o-fg2); font-size: var(--fs-12); }
+.omc .o-ft .o-in { width: 100%; min-width: 0; } .omc .o-ft .o-cap { white-space: normal; line-height: 1.3; }
+.omc .o-in.sel::after { content: ""; width: 5px; height: 5px; margin: -3px 0 0 var(--sp-8); border: solid var(--o-fg2); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.omc .o-sw { position: relative; padding-left: 36px; line-height: 20px; }
+.omc .o-sw::before { content: ""; position: absolute; left: 0; top: 2px; width: 28px; height: 16px; border-radius: 999px; background: var(--o-border); }
+.omc .o-sw::after { content: ""; position: absolute; left: 3px; top: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--o-fg2); }
+.omc .o-sw.on::before { background: var(--o-accent); } .omc .o-sw.on::after { left: 15px; background: #ffffff; }
+@container (max-width: 560px) { .omc .o-fr { grid-template-columns: minmax(0, 1fr); } .omc .o-ft { grid-template-columns: 36px repeat(4, minmax(0, 1fr)); gap: var(--sp-8); } }
+/* ── 第 1 屏收紧到 1280×800 内装下全部理解条目 ── */
+.s0g .st .cv { grid-template-columns: minmax(0, 1fr) auto; } .s0g .st .cv em small { display: inline; margin-left: var(--sp-8); }
+.s0g .st { gap: var(--sp-4); padding: var(--sp-8) var(--sp-16); }
+.qas.r3 .qa { padding: var(--sp-8) var(--sp-12); gap: var(--sp-4); }
+.qa .o-mini .o-strip.sm, .uf .o-mini .o-strip.sm { margin: 2px 0 10px; } .uf .o-mini { padding: var(--sp-4) var(--sp-8); } .uf .o-mini .o-mr, .qa .o-mini .o-mr { padding: 1px 0; }
+.uf .o-mini .o-pr, .qa .o-mini .o-pr { padding: 1px 0; }
+.ugrid.u3 .uitem { padding: var(--sp-8) var(--sp-12); gap: var(--sp-4); } .ugrid.u3 .uf { min-height: 28px; }
+.omc details.o-dt > summary { display: flex; gap: var(--sp-8); list-style: none; } .omc details.o-dt > summary::-webkit-details-marker { display: none; }
+.omc details.o-dt > summary::before { content: "›"; color: var(--o-fg2); font-weight: 600; transition: transform .15s; } .omc details.o-dt[open] > summary::before { transform: rotate(90deg); }
+/* ── 套餐目录、位置、提醒的 OMC 线框：表格行、导航、OAuth 页头 ── */
+.omc .o-tbl { margin: 0; }
+.omc .o-tbl th, .omc .o-tbl td { padding: var(--sp-8); border: 0; border-top: 1px solid var(--o-border); color: var(--o-fg); font-size: var(--fs-13); vertical-align: middle; }
+.omc .o-tbl th { border-top: 0; background: none; color: var(--o-fg2); font-size: var(--fs-12); font-weight: 400; }
+.omc .o-tbl td b { font-size: var(--fs-14); } .omc .o-tbl td .o-link { margin-left: var(--sp-8); }
+.omc .o-tbl.cat { table-layout: fixed; }
+.omc .o-tbl.cat th:nth-child(1) { width: 14%; } .omc .o-tbl.cat th:nth-child(2) { width: 14%; } .omc .o-tbl.cat th:nth-child(3) { width: 14%; } .omc .o-tbl.cat th:nth-child(4) { width: 7%; }
+.omc .o-tbl.cat th:nth-child(5) { width: 12%; } .omc .o-tbl.cat th:nth-child(6) { width: 21%; } .omc .o-tbl.cat th:nth-child(7) { width: 10%; } .omc .o-tbl.cat th:nth-child(8) { width: 8%; }
+.omc .o-tbl.cat .o-cap { white-space: normal; } .omc .o-tbl.cat .o-in { min-width: 0; }
+.omc .o-tbl.cat th, .omc .o-tbl.cat td { overflow-wrap: normal; }
+@media (max-width: 1100px) { .omc .o-tbl.cat th:nth-child(7), .omc .o-tbl.cat td:nth-child(7) { display: none; } }
+@media (max-width: 760px) { .omc .o-tbl.stack td { padding: var(--sp-4) 0 var(--sp-4) 92px; } .omc .o-tbl.stack td:first-child { padding: 0 0 var(--sp-8); } }
+.o-steps { display: flex; gap: var(--sp-8); align-items: center; flex-wrap: wrap; margin-top: var(--sp-12); padding: var(--sp-8) var(--sp-12); border: 1px solid var(--o-border); border-radius: 4px; }
+.o-box { padding: var(--sp-8) var(--sp-12); border: 1px solid var(--o-border); border-radius: 4px; }
+.omc .o-ev { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: var(--sp-8); align-items: center; padding: var(--sp-8) 0; border-top: 1px solid var(--o-border); font-size: var(--fs-13); }
+.omc .rail { padding: 0; border: 0; background: none; font-size: var(--fs-13); }
+.omc .rg-t { color: var(--o-fg2); font-size: var(--fs-12); } .omc .rg.hl { outline: 0; } .omc .rg.hl .rg-t { color: var(--o-fg2); font-weight: 400; }
+.omc .ri { padding: 2px var(--sp-8); border: 0; border-radius: 0; } .omc .ri::before { border: 0; border-radius: 2px; background: var(--o-border); }
+.omc .ri.new { background: none; font-weight: 700; box-shadow: inset 2px 0 0 var(--o-fg); } .omc .ri.new::before { background: var(--o-fg); }
+.omc .ri .pill.brand { border-radius: 4px; border-color: color-mix(in srgb, var(--o-ok) 36%, transparent); background: color-mix(in srgb, var(--o-ok) 10%, transparent); color: var(--o-fg); font-weight: 400; }
+.omc .oa { padding: 0; border: 0; background: none; } .omc .pg-t { font-size: var(--fs-20); font-weight: 700; }
+.omc .stat { color: var(--o-fg2); font-size: var(--fs-13); } .omc .sk { width: 56px; height: 12px; border: 0; border-radius: 2px; background: var(--o-border); }
+.omc .entry { color: var(--o-accent); font-family: var(--o-font); } .omc .entry.plain { color: var(--o-fg2); }
+@media (max-width: 760px) { .omc .o-tbl.stack tr { border-color: var(--o-border); border-radius: 4px; background: var(--o-surface); } .omc .o-tbl.stack td { border: 0; } .omc .o-tbl.stack td::before { color: var(--o-fg2); } }
+
+/* r5：图例括号标签留出高度；窄格里「今天」从线起左对齐；滚动窗口用平的两段色代替渐隐；分段钮改成单个按钮；左栏「新」不用成功绿 */
+.omc .o-lgd .o-t.o-f { margin-bottom: 24px; }
+.mk-bar i.off { font-style: normal; font-size: var(--fs-12); line-height: 1.8; padding: 0 var(--sp-8); border-radius: var(--r-pill); border: 1px solid var(--faint); color: var(--muted); background: var(--panel); white-space: nowrap; }
+@container (max-width: 640px) { .omc .o-tk span.now { transform: none; } }
+.omc .o-tk.sm { height: 16px; } .omc .o-tk.sm span.now { transform: none; } .omc .o-tk.sm span.r { transform: translateX(-100%); }
+.omc .o-sg.open { -webkit-mask-image: none; mask-image: none; position: absolute; }
+.omc .o-sg.open::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 45%; background: color-mix(in srgb, var(--o-surface) 62%, transparent); }
+.omc .o-car { display: inline-block; width: 0; height: 0; margin-left: 4px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid currentColor; }
+.omc .ri .pill.brand { display: none; }
+.omc .o-pfh span { text-wrap: balance; }
+.omc .o-cnt { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-4) var(--sp-8); color: var(--o-fg2); font-size: var(--fs-13); }
+.omc .o-cnt b { color: var(--o-fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.omc .o-lwh, .omc .o-lw { display: grid; grid-template-columns: 56px 112px auto minmax(0, 1fr) auto; gap: var(--sp-4) var(--sp-12); align-items: center; padding: var(--sp-8) 0; font-size: var(--fs-13); }
+.omc .o-lwh { padding-top: 0; color: var(--o-fg2); font-size: var(--fs-12); border-bottom: 1px solid var(--o-border); } .omc .o-lwh > :nth-child(3) { grid-column: 3 / -1; }
+.omc .o-lw { border-top: 1px solid var(--o-border); } .omc .o-lwh + .o-lw { border-top: 0; }
+.omc .o-lw .o-num { font-variant-numeric: tabular-nums; } .omc .o-lw .o-d { white-space: normal; }
+@container (max-width: 560px) { .omc .o-lwh, .omc .o-lw { grid-template-columns: 52px minmax(0, 1fr) auto; } .omc .o-lwh > :nth-child(3) { grid-column: 3; } .omc .o-lw > .o-d, .omc .o-lw > .o-btn { grid-column: 1 / -1; justify-self: start; } }
+</style>
+</head>
+<body>
+<header class="top"><div class="bar">
+  <div class="ttl">评审：订阅建议栏目</div>
+  <button id="btnOpen" type="button" title="隐藏已经点了「没问题」的屏">只看没过的</button>
+  <button class="primary" id="btnExport" type="button">导出评审</button><button id="btnTheme" type="button">主题</button>
+  <div class="prog"><div class="track"><div class="fill" id="fill"></div></div><span id="ptext"></span>
+    <span class="chips" id="hchips" aria-label="决定的选择情况"></span></div>
+</div></header>
+<div class="layout">
+  <nav id="nav" aria-label="目录"></nav>
+  <main id="main">
+<section class="scr" id="s0" data-k="s0" data-nov="1" data-title="先说结论：新栏目「订阅建议」">
+  <div class="scr-h"><h1>订阅建议：规划够不够、开发够不够，不够补哪张、划不划算<span class="flag">已改</span></h1></div>
+  <div class="s0g">
+    <div class="quote">「……如果填补得明白，说明我们的订阅是没有问题的；如果出现规划不够用或者开发不够用的情况，那就是需要补订。」<small>老板 · 2026-11-27 晚</small></div>
+    <div class="st">
+      <div class="st-h">数据现状<span class="pill ghost">待核</span><span class="demo">示意数据</span></div>
+      <div class="cv"><em>每周额度的套餐<small>好几个周期</small></em><span class="cyc"><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+      <div class="cv"><em>每月额度的套餐<small>最多 1 个周期</small></em><span class="cyc"><i></i></span></div>
+    </div>
+  </div>
+  <div class="qas r3">
+    <div class="qa"><b>规划够不够？</b><div class="as"><div data-mini="qmain"></div></div></div>
+    <div class="qa"><b>开发够不够？</b><div class="as"><div data-mini="qfill"></div></div></div>
+    <div class="qa"><b>不够，补哪张、划不划算？</b><div class="as"><div data-mini="qperf"></div></div></div>
+  </div>
+  <h3>我们的理解，对不对？</h3>
+  <div class="ugrid u3">
+    <div class="uitem" data-k="u1" data-title="理解 1 · 是左侧栏里的新栏目，不是一次性报告">
+      <div class="uitem-h"><b>是左侧栏里的新栏目，不是一次性报告</b></div>
+      <div class="uf"><span class="mrail one"><span>能力</span><span><b>订阅建议</b> <span class="pill brand">新</span></span></span><span class="pill ghost cross">一次性报告</span></div>
+    </div>
+    <div class="uitem" data-k="u7" data-title="理解 · 订阅按「主力」「力工」两类各算一次覆盖，力工的订阅去顶主力订阅之间的空档">
+      <div class="uitem-h"><b>订阅按主力（Codex、Claude 凭证）、力工（CMC、OPC、Ollama 凭证）两类各算覆盖；力工去顶主力订阅的空档<span class="flag">已改</span></b></div>
+      <div class="uf"><div data-mini="u7"></div></div>
+    </div>
+    <div class="uitem" data-k="u8" data-title="理解 · 最后给性价比方案，价格和额度由老板填">
+      <div class="uitem-h"><b>最后给性价比方案：怎么补能闭环、哪张更划算；价格额度由老板填<span class="flag">新增</span></b></div>
+      <div class="uf"><div data-mini="u8"></div></div>
+    </div>
+    <div class="uitem" data-k="u4" data-title="理解 4 · 只给建议，不替老板订、不替老板续；数据不够如实说还差什么">
+      <div class="uitem-h"><b>只给建议，不替老板订、不替老板续；数据不够就如实说还差什么<span class="flag">已改</span></b></div>
+      <div class="uf"><span class="pill brand">给建议</span><span class="pill ghost cross">下单</span><span class="pill ghost cross">付款</span><span class="pill ghost cross">改 CPA</span><span class="cv" style="flex:1;min-width:96px"><span class="cvb"><i style="width:64%"></i></span></span></div>
+    </div>
+    <div class="uitem" data-k="u5" data-title="理解 5 · 「cpa 运维」就是老板 11 月的月度目标">
+      <div class="uitem-h"><b>「cpa 运维」是老板 11 月的月度目标；这个栏目是其中「基于数据给团队订阅方案提调整建议」那一条</b></div>
+      <div class="uf"><span class="pill info">CPA 本体</span><span class="pill info">OMC</span><span class="pill info">额度插件</span>
+      <details class="fold" style="margin:0;flex:1 1 140px"><summary>看依据</summary><div class="wb">目标里的两个数（每周因额度耗尽失败的请求数、每周被用满的账号数），系统里还没有现成统计，口径要先定。</div></details></div>
+    </div>
+  </div>
+  <div class="dsum" id="decsum"></div>
+</section>
+<section class="scr" id="s1" data-k="s1" data-title="1 · 主屏：数据还不够">
+  <div class="scr-h"><span class="no">1</span><h2>主屏：数据还不够<span class="flag">已改</span></h2></div>
+  <figure class="fig">
+    <div class="mock">
+      <div class="mk-bar"><i class="demo">示意数据</i></div>
+      <div class="mock-body omc">
+        <div data-ohead="38"></div>
+        <div class="o-cells"><div data-cell="main" data-mode="prog"></div><div data-cell="fill" data-mode="ok"></div></div>
+        <details class="o-dt"><summary>不在建议里 2 张</summary><div>按量计费，不属于订阅</div></details>
+      </div>
+    </div>
+  </figure>
+</section>
+<section class="scr" id="s2" data-k="s2" data-title="2 · 主屏：数据够了">
+  <div class="scr-h"><span class="no">2</span><h2>主屏：数据够了<span class="flag">已改</span></h2></div>
+  <figure class="fig">
+    <div class="mock">
+      <div class="mk-bar"><i class="demo">示意数据</i></div>
+      <div class="mock-body omc">
+        <div data-ohead="63"></div>
+        <div class="o-cells"><div data-cell="main" data-mode="ok"></div><div data-cell="fill" data-mode="ok"></div></div>
+      </div>
+    </div>
+  </figure>
+</section>
+<section class="scr" id="s3" data-k="s3" data-title="3 · 主屏：只给方向">
+  <div class="scr-h"><span class="no">3</span><h2>主屏：只给方向<span class="flag">已改</span></h2></div>
+  <figure class="fig">
+    <div class="mock">
+      <div class="mk-bar"><i class="demo">示意数据</i></div>
+      <div class="mock-body omc">
+        <div data-ohead="12"></div>
+        <div class="o-cells"><div data-cell="main" data-mode="ok"></div><div data-cell="fill" data-mode="dir"></div></div>
+      </div>
+    </div>
+  </figure>
+</section>
+<section class="scr" id="s4" data-k="s4" data-title="4 · 手机宽度（390）">
+  <div class="scr-h"><span class="no">4</span><h2>手机宽度（390）<span class="flag">已改</span></h2></div>
+  <figure class="fig">
+    <div class="phones">
+      <div class="phone">
+        <div class="ph-bar"><i class="demo">示意数据</i></div>
+        <div class="mock-body omc">
+          <div data-ohead="63"></div>
+          <div class="o-cells"><div data-cell="main" data-mode="ok"></div><div data-cell="fill" data-mode="ok"></div></div>
+        </div>
+      </div>
+    </div>
+  </figure>
+</section>
+<section class="scr" id="s11" data-k="s11" data-title="5 · 额度真空期：主力与力工各一条">
+  <div class="scr-h"><span class="no">5</span><h2>额度真空期：主力与力工各一条<span class="flag">新增</span></h2></div>
+  <figure class="fig">
+    <div class="mock">
+      <div class="mk-bar"><i class="demo">示意数据</i></div>
+      <div class="mock-body omc">
+        <div data-ohead="63"></div>
+        <div class="o-skl"><span class="o-sk"></span><span class="o-sk"></span><span class="o-sk"></span></div>
+        <div class="o-ch" style="margin:var(--sp-8) 0 var(--sp-4)"><span class="o-cn">额度真空期</span><span class="o-btn sm push">近 7 天<i class="o-car"></i></span></div>
+        <div class="o-tl" data-otl></div>
+      </div>
+    </div>
+  </figure>
+  <figure class="fig">
+    <div class="phones"><div class="phone">
+      <div class="ph-bar"><i class="demo">示意数据</i></div>
+      <div class="mock-body omc">
+        <div data-ohead="63"></div>
+        <div class="o-ch" style="margin:var(--sp-8) 0 var(--sp-4)"><span class="o-cn">额度真空期</span><span class="o-btn sm push">近 7 天<i class="o-car"></i></span></div>
+        <div class="o-tl" data-otl></div>
+      </div>
+    </div></div>
+  </figure>
+  <details class="fold"><summary>怎么看这张图</summary><div class="wb"><div class="omc" style="padding:var(--sp-12);border:1px solid var(--o-border);border-radius:4px"><div class="o-lgd">
+    <div><div class="o-t"><span class="o-cap">主力</span></div><span>凭证来源是 Codex、Claude（按凭证来源归类，<span class="flag">已改</span>）</span></div>
+    <div><div class="o-t"><span class="o-cap">力工</span></div><span>凭证来源是 Command Code（CMC）、OpenCode（OPC）、Ollama、Antigravity、Mistral Vibe、Kimi、Grok、Devin、Meta；其余未归类</span></div>
+    <div><div class="o-t"><i class="o-sg" style="left:15%;width:55%"></i><i class="o-rp" style="left:70%"></i></div><span>已经用到顶，画到这个窗口的重置点（实测）</span></div>
+    <div><div class="o-t"><i class="o-sg est" style="left:15%;width:55%"></i><i class="o-rp" style="left:70%"></i></div><span>预计撑不到重置，画虚线框（估算）</span></div>
+    <div><div class="o-t vs"><i class="o-c zero" style="left:15%;width:55%"><b>0</b></i></div><span>这一类的卡同时没额度：「还能用几张」是 0，红色底纹竖穿整类</span></div>
+    <div><div class="o-t o-f"><i class="br" style="left:15%;width:55%"><span>力工顶上</span></i></div><span>主力没额度的这一段里，力工还有卡有额度的部分</span></div>
+    <div><div class="o-t unk"></div><span>读数过期，不参与判断</span></div>
+    <div><div class="o-t"><i class="o-sg open" style="left:35%"></i></div><span>滚动窗口已经用到顶：没有终点，什么时候回来不知道</span></div>
+    <div><div class="o-t"><i class="o-sg" style="left:40%;width:2%;min-width:6px"></i><i class="o-rp" style="left:42%"></i></div><span>5 小时窗口最长 5 小时，在这条轴上是一道细缝，标重置的钟点</span></div>
+    <div><div class="o-t"><i class="o-sg" style="left:60%;right:0;border-radius:2px 0 0 2px"></i></div><span>月窗口超出右边缘：画到边缘，写重置日期</span></div>
+  </div></div></div></details>
+  <details class="fold"><summary>判定口径</summary><div class="wb"><ul class="plain">
+    <li><span class="flag">已改</span>一类是什么：按凭证来源归到这一类的卡，主力、力工各一类（映射见第 14 屏与分类说明：Codex、Claude 归主力，CMC、OPC、Ollama、Antigravity、Mistral、Kimi、Grok、Devin、Meta 归力工，其余未归类、不画）；一张卡只属一类，不再有「一张卡同时服务两类」。分类只看凭证来源，模型组不参与分类与需要量（D8 的两个组只保留记录）。</li>
+    <li>没额度：这张卡任一整卡窗口用到顶（实测），或预计撑不到下次重置（估算），或 CPA 冷却生效且读得到恢复时刻、或已停用；从用到顶那一刻起，到那个窗口的重置点为止（D7）。</li>
+    <li>空档：一类里所有的卡同时没额度、又都还没重置的那一段；还有一张卡接得住，就不算。</li>
+    <li>数张数：写「N 张里 M 张」时，N 是这一类的卡数，M 是其中用到顶（实测）或预计撑不到重置（估算）的卡数；全部卡同时没额度才是空档，部分用到顶、其余有余量的不是空档，去额度拆借匀。</li>
+    <li>顶上：主力有空档时，力工里还有卡有额度的那一段由力工顶上；力工也没额度的那一段顶不上，空档保留。方向只有力工顶主力，主力不顶力工；规划的活是不是真的交给力工，见 D9。</li>
+    <li>每张卡只画正卡着它的那一个窗口；5 小时窗口最长 5 小时，在这条轴上是一道细缝；月窗口超出右边缘就画到边缘，写重置日期。</li>
+    <li>滚动窗口没有固定重置点，不画条；只有它已经用到顶时，这张卡画成没有终点的条。</li>
+    <li>读数过期的卡不参与判断，画灰色虚线条；一类的卡全部过期，写「读数断了 N 天」加「去刷新额度」，和主屏一样；预计不出的卡只画实测的一段，写「再攒 N 天」，和 D3 一致。</li>
+    <li>从昨天起往后看 7 天，可切到 30 天；每张卡只看当前这一个周期，下一个周期没有预测。</li>
+    <li><span class="flag">已改</span>复用：额度预测（每个窗口能不能撑到重置、预计几时用尽）、凭证状态（用到顶、偏低、冷却、停用）、窗口的重置时刻。缺：把一类里多张卡、多个窗口摆在同一条时间线并判断「都没额度」的计算；凭证到类的映射（按凭证来源读一次、不落库）；需要量用的模型清单（读取时从网关取，读不到写「判断不了」，不用模型组兜底）；按类的消耗速率（额度预测按整卡算）；顶替口径（D9）；冷却的恢复时刻不落库；过去真出现过的空档要从窗口观测重建，这一版不做。</li>
+    <li>只看整卡的额度窗口，按模型分的窗口不算；订阅到期不算进来，到期仍由「快到期」提醒管<span class="pill ghost">待确认</span></li>
+  </ul></div></details>
+</section>
+<section class="scr" id="s12" data-k="s12" data-title="6 · 性价比：同类凭证对比">
+  <div class="scr-h"><span class="no">6</span><h2>性价比：同类凭证对比<span class="flag">新增</span></h2></div>
+  <figure class="fig">
+    <div class="mock" data-mock data-st="q1">
+      <div class="mk-bar"><button type="button" data-set="q1">不填质量系数</button><button type="button" data-set="q03">OPC 卡填 0.3</button><i class="demo">示意数据</i></div>
+      <div class="mock-body omc">
+        <div class="o-card">
+          <div class="o-ch"><span class="o-cn">性价比</span><span class="o-btn sm">力工<i class="o-car"></i></span><span class="o-btn sm push">填价格</span></div>
+          <div data-show="q1"><div data-perf="1"></div></div>
+          <div data-show="q03" hidden><div data-perf="0.3"></div></div>
+          <div class="o-adv" data-show="q1"><span class="o-pip" style="--t:var(--o-accent)"></span><b>补 OPC 卡 ×3</b><span>花 $30</span><span>得 $300</span></div>
+          <div class="o-adv" data-show="q03" hidden><span class="o-pip" style="--t:var(--o-accent)"></span><b>补 CMC 卡 ×1</b><span>花 $100</span><span>得 $300</span></div>
+        </div>
+      </div>
+    </div>
+  </figure>
+  <details class="fold"><summary>怎么算</summary><div class="wb"><ul class="plain">
+    <li>换购比例 = 得到的额度 ÷ 花的钱：CMC 卡花 $100 得 $300 是 3.0，OPC 卡花 $10 得 $100 是 10.0（老板自己举的例子；Ollama 卡是另加的示意，卡名换成凭证来源）。</li>
+    <li>有效比例 = 换购比例 × 质量系数；不填质量系数按 1。条越长越划算；虚线框是不乘质量系数时的比例。</li>
+    <li>OPC 卡的质量系数填 0.3 时：10.0 × 0.3 = 3.0，和 CMC 卡的 3.0 一样长，大致打平；0.3 就是 OPC 卡值不值得补的分界。</li>
+    <li><span class="flag">已改</span>换购比例里的花多少、得到的额度取这张卡所属的<b>订阅</b>，不按卡张数算：一份订阅挂几张卡，也只算一次这份订阅的价格与额度（同一订阅有各自独立的额度池才分池）。一组里同名的几张卡，可能是共挂一份订阅，也可能各挂各的，看订阅—卡归属，不凭同名套餐或相同读数自动认定。</li>
+    <li><span class="flag">已改</span>质量口径要对称：已有量与补量用同一条规则，不能已有取原值、补量乘系数。D10 已定 B（2026-12-01）：人工质量系数默认 1，已有与新增同单位同系数，原始余额与加权比较值分开显示；不自动折算质量。</li>
+    <li>只和同一类里的卡比，不跨类；一张卡按凭证来源只属一类（5.12），只在自己这一类里比一次。</li>
+    <li>平均 TPS 只作参考，不进算式：OMC 现在没有按凭证的平均 TPS，要新做统计，现有的耗时里混有失败和预热请求；TPS 是速度，不是智力。</li>
+  </ul></div></details>
+</section>
+<section class="scr" id="s13" data-k="s13" data-title="7 · 补订建议：补哪边、补哪张、补多少">
+  <div class="scr-h"><span class="no">7</span><h2>补订建议：补哪边、补哪张、补多少<span class="flag">新增</span></h2></div>
+  <figure class="fig">
+    <div class="mock" data-mock data-st="dev">
+      <div class="mk-bar"><button type="button" data-set="dev">开发不够用</button><button type="button" data-set="plan">规划不够用</button><button type="button" data-set="dir">价格没填</button><i class="demo">示意数据</i></div>
+      <div class="mock-body omc" data-adv></div>
+    </div>
+  </figure>
+  <details class="fold"><summary>闭环怎么算</summary><div class="wb"><ul class="plain">
+    <li>一类闭环：看的时间范围内没有顶不上的空档，并且这一类自己的额度加上允许顶替的额度不少于它的需要量。</li>
+    <li><span class="flag">已改</span>需要量：这一类的凭证实际服务的模型，近几个完整周期按量折算的用量取高峰，乘上设定里的「下个周期用量」；读不到模型清单时写「判断不了」；已有量：这一类的卡「得到的额度」之和，按订阅去重（同一份订阅挂几张卡只算一份），并与补量用同一条质量口径——不能已有取原值、补量乘系数（D10 已定 B：人工系数默认 1、已有与新增同系数折、不自动折算质量）</li>
+    <li>补哪边：主力不闭环是规划不够用，补主力；力工不闭环是开发不够用，补力工。</li>
+    <li>补哪张：同一类里有效比例最高的那张，补同样的一份；有效比例相差不到 0.05 算并列，并列取质量系数高的，再并列取份数少的，再并列取排在前面的卡，同一组输入只有一个结果。<span class="flag">已改</span>补多少 / 花多少按<b>订阅</b>算：缺口 ÷（这一份订阅每份额度 × 对应的质量系数），向上取整，至少 1 份；花多少 = 份数 × 这一份订阅的单价，同一份订阅只乘一次、不按它挂几张卡翻倍；有顶不上的空档、额度却够时，缺口为 0，也补 1 份来接空档。得：按同一口径增加的量（不折质量时只看原始量，折质量时原始余额与加权值分开）。</li>
+    <li><span class="flag">已改</span>订阅归属没确认、分不清是新增一份订阅还是同一订阅加卡时，不报份数与钱，只给补哪边；不凭同供应商 + 同套餐名 + 同读数自动认成同一或两份。</li>
+    <li>价格或额度没填，只给补哪一边，不给哪张、多少。</li>
+  </ul></div></details>
+</section>
+<section class="scr" id="s5" data-k="s5" data-title="8 · 填价格：都可以不填">
+  <div class="scr-h"><span class="no">8</span><h2>填价格：都可以不填<span class="flag">已改</span></h2></div>
+  <figure class="fig">
+    <div class="pair w">
+      <div class="tile">
+        <div class="tile-h"><b>入口</b></div>
+        <div class="mock"><div class="mk-bar"><i class="demo">示意数据</i></div><div class="mock-body omc">
+          <div class="o-head"><span class="o-title">订阅建议</span><span class="o-btn pri push">填价格</span></div>
+          <div class="o-adv dir"><b>补力工</b><span class="o-btn sm hot">填价格</span></div>
+        </div></div>
+      </div>
+      <div class="mock">
+        <div class="mk-bar"><span>填价格</span><i class="demo">示意数据</i></div>
+        <div class="mock-body omc">
+          <div class="o-fr"><b>分类</b><div class="o-fc"><span class="o-nm">主力</span><span class="o-tag">Codex · Claude</span><span class="o-nm">力工</span><span class="o-tag">CMC · OPC · Ollama</span><span class="o-cap">按凭证来源，其余未归类</span></div></div>
+          <div class="o-fr"><b>凭证</b><div class="o-ft">
+            <span></span><span class="o-cap">花（$ · 每月）</span><span class="o-cap">得到的额度（单位随订阅）</span><span class="o-cap">质量系数 · 可选</span><span class="o-cap">属于哪个订阅</span>
+            <span class="o-sub">力工 · CMC、OPC、Ollama 来源</span>
+            <b>CMC 卡</b><span class="o-in">待填</span><span class="o-in">待填</span><span class="o-in">1</span><span class="o-in">待填</span>
+            <b>OPC 卡</b><span class="o-in">待填</span><span class="o-in">待填</span><span class="o-in">1</span><span class="o-in">待填</span>
+            <b>Ollama 卡</b><span class="o-in">待填</span><span class="o-in">待填</span><span class="o-in">1</span><span class="o-in">待填</span>
+            <span class="o-sub">主力 · Codex、Claude 来源</span>
+            <b>Codex 卡</b><span class="o-in">待填</span><span class="o-in">待填</span><span class="o-in">1</span><span class="o-in">待填</span>
+            <b>Claude 卡</b><span class="o-in">待填</span><span class="o-in">待填</span><span class="o-in">1</span><span class="o-in">待填</span>
+          </div></div>
+          <div class="o-fr"><b>预算上限</b><div class="o-fc"><span class="o-in">不限制</span><span class="o-cap">每月</span></div></div>
+          <div class="o-fr"><b>下个周期用量</b><div class="o-fc"><span class="o-tag tog on">和现在一样</span><span class="o-tag tog">略增</span><span class="o-tag tog">翻倍</span></div></div>
+          <div class="o-fr"><b>提醒</b><div class="o-fc"><span class="o-sw on">快到期</span><span class="o-sw on">持续用到顶</span><span class="o-sw on">读数断了</span></div></div>
+        </div>
+      </div>
+    </div>
+  </figure>
+  <details class="fold"><summary>「属于哪个订阅」有什么用</summary><div class="wb"><ul class="plain">
+    <li>凭证是调用的入口，订阅才是买的那一份：价格、共用额度、新增份数都属于订阅，不属于卡。一份订阅可以只挂一张卡，也可以挂几张卡（同一个账号、团队套餐、转发出来的多把钥匙）。</li>
+    <li>填这一次，是为了<b>去重</b>：同一份订阅挂几张卡，价格、额度、补几份只算一次，不按卡张数相加；同一订阅里若有各自独立、互不连通的额度池，再按池分开算。</li>
+    <li>归属没填就按未知：这一类只给读数、覆盖和缺口方向（补哪边），不报份数和花多少；不凭同供应商 + 同套餐名 + 同读数自动认成同一或两份，由老板确认。</li>
+  </ul></div></details>
+</section>
+<section class="scr" id="s6" data-k="s6" data-title="9 · 套餐目录">
+  <div class="scr-h"><span class="no">9</span><h2>套餐目录<span class="flag">已改</span></h2></div>
+  <figure class="fig">
+    <div class="mock"><div class="mk-bar"><i class="off">官方：价格 · 额度 · 窗口，核对 11/30</i><i class="demo">示意：张数 · 到期 · 估算容量 · 个人</i></div><div class="mock-body omc"><div class="tw"><table class="tbl stack o-tbl cat">
+      <thead><tr><th>套餐</th><th>额度窗口</th><th>额度</th><th>到期</th><th>价格（每月）</th><th>得到的额度</th><th>更大的一档</th><th>归属</th></tr></thead>
+      <tbody>
+        <tr><td><b>Claude · Claude Max</b><br><span class="o-cap">4 张凭证</span> <span class="o-btn sm">标档位</span></td><td data-l="额度窗口">每 5 小时 · 每周</td><td data-l="额度">百分比</td><td data-l="到期"><span class="o-in">待填</span></td><td data-l="价格（每月）"><span class="o-in val">$100</span><span class="o-link">看官方页</span></td><td data-l="得到的额度"><span class="o-in">待填</span><span class="o-cap">官方只给 Pro 的 5 倍</span></td><td data-l="更大的一档"><span class="o-in">待填</span></td><td data-l="归属"><span class="o-tag acc">个人</span></td></tr>
+        <tr><td><b>Codex · Pro 200</b><br><span class="o-cap">5 张凭证</span></td><td data-l="额度窗口">每周<span class="o-cap">5 小时窗口说法不一</span></td><td data-l="额度"><span class="o-tag warn">估算</span> 4,800 万 token/周</td><td data-l="到期">12/19</td><td data-l="价格（每月）"><span class="o-in val">$200</span><span class="o-link">看官方页</span></td><td data-l="得到的额度"><span class="o-in">待填</span></td><td data-l="更大的一档"><span class="o-in">待填</span></td><td data-l="归属"></td></tr>
+        <tr><td><b>Antigravity · Pro</b><br><span class="o-cap">3 张凭证</span></td><td data-l="额度窗口">每 5 小时 · 每周</td><td data-l="额度"><span class="o-tag warn">估算</span> 1,900 万 token/周</td><td data-l="到期"><span class="o-in">待填</span></td><td data-l="价格（每月）"><span class="o-in">待填</span><span class="o-link">看官方页</span></td><td data-l="得到的额度"><span class="o-in">待填</span></td><td data-l="更大的一档"><span class="o-in">待填</span></td><td data-l="归属"></td></tr>
+        <tr><td><b>Command Code · GOAT</b><br><span class="o-cap">5 张凭证</span></td><td data-l="额度窗口">每 5 小时 · 每周 · 每月</td><td data-l="额度"><span class="o-tag warn">估算</span> 1,200 万 token/周</td><td data-l="到期"><span class="o-in">待填</span></td><td data-l="价格（每月）"><span class="o-in val">$10 + 手续费</span><span class="o-link">看官方页</span></td><td data-l="得到的额度"><span class="o-in val">最多 $100 credits</span><span class="o-cap">每月 · 每周 $50 · 每 5 小时 $20</span></td><td data-l="更大的一档"><span class="o-in">待填</span></td><td data-l="归属"></td></tr>
+        <tr><td><b>OpenCode Go</b><br><span class="o-cap">2 张凭证</span> <span class="o-btn sm">标套餐名</span></td><td data-l="额度窗口">滚动 · 每周 · 每月</td><td data-l="额度"><span class="o-tag warn">估算</span> 2,100 万 token/周</td><td data-l="到期"><span class="o-in">待填</span></td><td data-l="价格（每月）"><span class="o-in val">$10</span><span class="o-link">看官方页</span></td><td data-l="得到的额度"><span class="o-in val">$15 至 $200</span><span class="o-cap">每月 · 按模型</span></td><td data-l="更大的一档"><span class="o-in">待填</span></td><td data-l="归属"></td></tr>
+      </tbody></table></div></div></div>
+    <div class="omc o-steps"><span class="o-tag dash">待填</span><span class="o-cap">或</span><span class="o-tag">官方 · 11/30</span><span class="o-cap">→</span><span class="o-tag acc">已填 · 待核对</span><span class="o-cap">→</span><span class="o-tag ok">已核对 · 12/05</span></div>
+  </figure>
+</section>
+<section class="scr" id="s7" data-k="s7" data-title="10 · 位置，和旁边几页的区别">
+  <div class="scr-h"><span class="no">10</span><h2>位置，和旁边几页的区别<span class="flag">已改</span></h2></div>
+  <figure class="fig">
+    <div class="pair w">
+      <div class="tile"><div class="tile-h"><b>左侧导航</b></div><div class="omc o-box"><div class="rail" data-rail data-new="cap"></div></div></div>
+      <div class="tile">
+        <div class="tile-h"><b>OAuth 管理页页头</b></div>
+        <div class="mock" data-mock data-st="hot">
+          <div class="mk-bar"><button type="button" data-set="hot">有要补的</button><button type="button" data-set="ok">没有要补的</button><i class="demo">示意数据</i></div>
+          <div class="mock-body omc"><div class="oa"><div class="pg-t">OAuth 管理</div>
+            <div class="stat"><span class="sk"></span><span class="sk"></span><span class="entry plain">额度拆借 · 2 张要改</span>
+              <span class="entry hot" data-show="hot">订阅建议 · 1 类要补</span><span class="entry plain" data-show="ok" hidden>订阅建议</span></div></div></div>
+        </div>
+      </div>
+    </div>
+  </figure>
+  <figure class="fig">
+    <div class="rel">
+      <div class="rt"><b>洞察</b><span class="q">谁在用、用在哪、什么时候忙？</span></div>
+      <div class="rt"><b>费用与用量</b><span class="q">每个模型按量怎么折价，近 30 天折下来花了多少（不是订阅价）？</span></div>
+      <div class="rt"><b>额度预测（仪表盘）</b><span class="q">这张凭证在下次回满前，会不会用空？</span></div>
+      <div class="rt"><b>额度拆借</b><span class="q">同一组里，哪张凭证先用、优先级设几？</span></div>
+      <div class="rt new"><b>订阅建议</b><span class="q">规划够不够、开发够不够，不够补哪张、划不划算？</span></div>
+    </div>
+  </figure>
+</section>
+<section class="scr" id="s8" data-k="s8" data-title="11 · 新采集，和第一份建议什么时候能看到">
+  <div class="scr-h"><span class="no">11</span><h2>新采集，和第一份建议什么时候能看到<span class="flag">已改</span></h2><span class="pill ghost" title="线上实际的数据起点还没有核实">待核</span></div>
+  <figure class="fig">
+    <div class="mock"><div class="mk-bar"><i class="demo">示意数据</i></div><div class="mock-body">
+      <div class="tl two">
+        <div class="tl-ax"><span></span><div class="ax"><span style="left:0">10 月</span><span style="left:20.7%">11 月</span><span style="left:40.7%">12 月</span><span style="left:61.3%">1 月</span><span style="left:82%">2 月</span></div></div>
+        <div class="tl-r"><span>额度读数<br><small class="muted">Codex、Claude 等</small></span><span class="tl-b m"><i style="left:8%;width:30%"></i><u style="left:38%"></u></span></div>
+        <div class="tl-r"><span>额度读数<br><small class="muted">Command Code、OpenCode Go</small></span><span class="tl-b m"><i style="left:32%;width:6%"></i><u style="left:38%"></u></span></div>
+        <div class="tl-r"><span>用量与折算费用<br><small class="muted">可按类现算</small></span><span class="tl-b m"><i style="left:8%;width:30%"></i><u style="left:38%"></u></span></div>
+        <div class="tl-r"><span>平均 TPS<br><small class="muted">新做的统计，仅参考</small></span><span class="tl-b m"><i style="left:8%;width:30%"></i><u style="left:38%"></u></span></div>
+        <div class="tl-r"><span>老板填的<br><small class="muted">价格、额度、质量系数、主力与力工用的组</small></span><span class="tl-b m"><em style="left:38%"></em><u style="left:38%"></u></span></div>
+        <div class="tl-r"><span>同类凭证的性价比对比<br><small class="muted">填完当天就有</small></span><span class="tl-b m"><i class="g" style="left:38%;width:3%"></i><u style="left:38%"></u></span></div>
+        <div class="tl-r"><span>新攒的<br><small class="muted">每类每天一份建议、耗尽失败计数</small></span><span class="tl-b m"><i class="new" style="left:38.5%;width:61.5%"></i><u style="left:38%"></u></span></div>
+        <div class="tl-r"><span>每周额度的套餐<br><small class="muted">具体建议</small></span><span class="tl-b m"><i class="g" style="left:38%;width:3%"></i><u style="left:38%"></u></span></div>
+        <div class="tl-r"><span>每月额度的套餐<br><small class="muted">先给方向</small></span><span class="tl-b m dts"><i class="band" style="left:28%;width:20%"></i><span class="dt" style="left:28%">11/12</span><span class="dt" style="left:48%">12/12</span><u style="left:38%"></u></span></div>
+        <div class="tl-r"><span>每月额度的套餐<br><small class="muted">具体建议</small></span><span class="tl-b m dts"><i class="band" style="left:48%;width:20%"></i><span class="dt" style="left:48%">12/12</span><span class="dt" style="left:68%">1/11</span><u style="left:38%"></u></span></div>
+        <div class="tl-r"><span>Command Code、OpenCode Go 的月额度<br><small class="muted">先给方向</small></span><span class="tl-b m dts"><i class="band" style="left:52%;width:20%"></i><span class="dt" style="left:52%">12/18</span><span class="dt" style="left:72%">1/17</span><u style="left:38%"></u></span></div>
+        <div class="tl-r"><span>Command Code、OpenCode Go 的月额度<br><small class="muted">具体建议</small></span><span class="tl-b m dts"><i class="band" style="left:72%;width:20%"></i><span class="dt" style="left:72%">1/17</span><span class="dt" style="left:92%">2/16</span><u style="left:38%"></u></span></div>
+        <div class="tl-ax"><span></span><div class="ax"><span style="left:38%;transform:translateX(-50%)">今天</span></div></div>
+      </div>
+    </div></div>
+  </figure>
+  <details class="fold"><summary>逐项清单：现在有没有、怎么办</summary><div class="wb"><div class="tw"><table class="tbl stack">
+    <thead><tr><th>项</th><th>现在</th><th>怎么办</th></tr></thead><tbody>
+      <tr><td>额度读数（用了多少、几时回满）</td><td data-l="现在">有，保留 1 年</td><td data-l="怎么办">不用攒</td></tr>
+      <tr><td>用量与折算费用</td><td data-l="现在">有，明细默认保留 90 天，汇总永久；每类每天、每周的请求、token、折算费用能现算（按调用点收窄，一个模型在两个组里会重复计）</td><td data-l="怎么办">不用攒；同一个模型在两个组里只算一次、归主力</td></tr>
+      <tr><td>失败的状态码和原因</td><td data-l="现在">明细里有（保留期内；线上网关版本待核），汇总里没有</td><td data-l="怎么办">不用攒；过了保留期只剩失败总数</td></tr>
+      <tr><td>平均 TPS（按模型、凭证）</td><td data-l="现在">没有汇总：只在页面里按请求现算；永久的汇总里耗时与输出混有失败与预热请求，滤不掉</td><td data-l="怎么办">新做一个统计，只当参考，不进算式</td></tr>
+      <tr><td>套餐名</td><td data-l="现在">部分有：Claude 只分 Max、Pro、Free；OpenCode Go、Kimi 读不到真实套餐名；Copilot 读不到</td><td data-l="怎么办">在套餐目录里校正</td></tr>
+      <tr><td>到期日、自动续费</td><td data-l="现在">只有 Codex、Devin 读得到（自动续费只有 Codex）</td><td data-l="怎么办">其余老板填，填了当天可用</td></tr>
+      <tr><td>凭证来源与类的映射；订阅价格、得到的额度、质量系数、归属、预算、增长预期</td><td data-l="现在">没有：凭证来源逐张可读，映射表要新存；价格与费用全是美元，没有汇率</td><td data-l="怎么办">映射由运营人员配一次；价格老板填，填了当天可用</td></tr>
+      <tr><td>每天一份的建议快照；因额度耗尽失败的按天计数</td><td data-l="现在">没有</td><td data-l="怎么办">上线当天起攒</td></tr>
+      <tr><td>窗口容量的历史、套餐档位的变更历史</td><td data-l="现在">没有（容量读时现算；套餐信息每张凭证只留最近 50 份，按默认每 30 分钟刷新算约 1 天，线上间隔待核）</td><td data-l="怎么办">这次不做</td></tr>
+      <tr><td>哪些窗口能估容量<span class="flag">已改</span></td><td data-l="现在">Codex、Claude、Antigravity 的固定周期窗口能估；其余被一张供应商名单挡着，不是数据做不到</td><td data-l="怎么办">OpenCode Go 的每周、每月窗口和 Command Code 的 5 小时、每周窗口可以加进来；Command Code 的月窗口还要知道总额度。两家的月窗口都按 720 小时近似，官方按计费周期重置，倒推的起点可能差一两天，要计入误差。token、credit、百分比都标误差；滚动窗口、没有已用比例的、没有读取器的现在估不了</td></tr>
+      <tr><td>用得少的原因（停用、冷却、没额度、调用失败、优先级）</td><td data-l="现在">停用有；冷却读时推出，只看得到近 6 小时；失败状态码在请求明细里（90 天，汇总里没有）；成功请求数永久；窗口用到顶的记录留 365 天；优先级是凭证的属性</td><td data-l="怎么办">不用攒；过了保留期的写「判断不了」</td></tr>
+    </tbody></table></div></div></details>
+</section>
+<section class="scr" id="s9" data-k="s9" data-title="12 · 提醒">
+  <div class="scr-h"><span class="no">12</span><h2>提醒<span class="flag">已改</span></h2></div>
+  <figure class="fig">
+    <div class="pair">
+      <div class="tile"><div class="tile-h"><b>页面里</b></div>
+        <div class="mock"><div class="mk-bar"><i class="demo">示意数据</i></div><div class="mock-body omc">
+          <div class="o-head"><span class="o-title">订阅建议</span><span class="o-tag">数据覆盖 63 天</span></div>
+          <div class="o-band"><b>3 件事要留意</b></div>
+          <div class="o-ev"><span class="o-tag warn">快到期</span><span>Codex · Pro 200 · 12/19</span></div>
+          <div class="o-ev"><span class="o-tag warn">持续用到顶</span><span>Antigravity · Pro · 3 张里 3 张 · 连续 3 个周期</span></div>
+          <div class="o-ev"><span class="o-tag bad">读数断了</span><span>OpenCode Go · 已 6 天</span></div>
+        </div></div>
+      </div>
+      <div class="tile"><div class="tile-h"><b>飞书里</b></div>
+        <div class="mock"><div class="mk-bar"><i class="demo">示意数据</i></div><div class="mock-body">
+          <div class="fs"><div class="fs-h">订阅建议：3 件事要留意</div>
+            <div class="fs-b"><div class="li"><span>Codex · Pro 200 12/19 到期</span></div><div class="li"><span>Antigravity · Pro 3 张里 3 张连续 3 个周期用到顶</span></div><div class="li"><span>OpenCode Go 的读数断了 6 天</span></div></div>
+            <div class="fs-f"><span class="fb">打开订阅建议</span></div></div>
+        </div></div>
+      </div>
+    </div>
+  </figure>
+</section>
+<section class="scr" id="s14" data-k="s14" data-title="13 · 用得少的卡：原因分开看">
+  <div class="scr-h"><span class="no">13</span><h2>用得少的卡：原因分开看<span class="flag">新增</span></h2></div>
+  <figure class="fig">
+    <div class="mock">
+      <div class="mk-bar"><i class="demo">示意数据</i></div>
+      <div class="mock-body omc" data-low></div>
+    </div>
+  </figure>
+  <details class="fold"><summary>怎么分</summary><div class="wb"><ul class="plain">
+    <li>先看是不是用得少：近 2 个完整周期，数周期用的那个窗口，周期末的用量都低于 20%（初值）。</li>
+    <li>再按这个次序找原因，第一个对得上的就是：已停用（凭证被停）、没额度（数周期以外的整卡窗口用到顶或剩 0，含只给剩余额度的月额度）、冷却中、调用失败（失败的尝试占一半以上，写状态码和次数）、没被轮到（额度有余，成功请求远少于同类其余的卡，优先级更低）、没调用（以上都排除，成功请求为 0 或几乎为 0）。</li>
+    <li>排除这些要用的数据缺了，就写「判断不了」，不写额度有余：失败原因过了保留期、读数过期、错误推送没连上，都算缺。</li>
+    <li>只写原因和数字，不写「可以停」「可以少订」。</li>
+  </ul></div></details>
+</section>
+<section class="scr q" id="q9" data-k="q9" data-d="D9" data-rec="A" data-nov="1" data-fate="已定|老板 2026-12-01 确认：力工凭证的可用余量补主力空档（选项 A），分类仍按凭证来源、不自动切实际模型或路由" data-title="D9 · 主力有空档时，规划的活谁做">
+  <div class="scr-h"><span class="no q">D9</span><h3>主力订阅有空档时，规划的活谁做？<span class="flag">已定 · 选 A</span></h3><span class="demo">示意数据</span></div>
+  <div class="opts" role="radiogroup" aria-label="D9 主力订阅有空档时，规划的活谁做">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">力工那一类的凭证临时接规划的活，用量算进力工</b><span class="pill brand">已定 · 选 A</span></div>
+      <div data-mini="d9a"></div>
+      <p class="why"><b>推荐理由：</b>最贴老板说的「用力工模型去填补主力订阅之间的空档」（老板原话）；分类按凭证，力工的凭证临时接规划的活，规划用得少，力工多半扛得住。</p>
+      <p class="cost"><b>代价：</b>力工那一类的需要量变大，力工会先不够用；规划的质量会比主力差（凭证的归类不变）。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">只算力工把开发撑住，规划的活等主力回来</b></div>
+      <div data-mini="d9b"></div>
+      <p class="why"><b>好处：</b>规划的质量不打折，力工那一类的凭证只管开发。</p>
+      <p class="cost"><b>代价：</b>主力一有空档就算不够用，建议会更常说补主力。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">空档短的力工顶，长的直接建议补主力</b></div>
+      <div data-mini="d9c"></div>
+      <p class="why"><b>好处：</b>短空档不用花钱，长空档才补。</p>
+      <p class="cost"><b>代价：</b>多一个「多短算短」的门槛要定（初值 1 天以内）。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么处理主力的空档……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-recbtn>按推荐（A）</button><button type="button" data-clear>清除选择</button></div>
+</section>
+<section class="scr q" id="q10" data-k="q10" data-d="D10" data-rec="B" data-nov="1" data-fate="已定|老板 2026-12-01 确认：人工质量系数默认 1，已有量与新增量同口径，TPS 只作速度参考、不自动折算质量（选项 B）" data-title="D10 · 质量差别怎么进性价比">
+  <div class="scr-h"><span class="no q">D10</span><h3>质量的差别怎么进性价比？<span class="flag">已定 · 选 B</span></h3><span class="demo">示意数据</span></div>
+  <div class="opts" role="radiogroup" aria-label="D10 质量的差别怎么进性价比">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">只做参考：平均 TPS 标在卡旁，算式不动</b></div>
+      <div data-mini="d10a"></div>
+      <p class="why"><b>好处：</b>不编造智力系数，TPS 当线索看。</p>
+      <p class="cost"><b>代价：</b>老板的例子（OPC 卡的智力只有 CMC 卡的 30%）算不出来；速度容易被读成智力，样本少时数字不稳。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">老板自己填质量系数（默认 1），平均 TPS 一起标在旁边</b><span class="pill brand">已定 · 选 B</span></div>
+      <div data-mini="d10b"></div>
+      <p class="why"><b>推荐理由：</b>和老板的例子一致：OPC 卡填 0.3，两条一样长。TPS 是速度不是智力，只当线索，系数由老板定。</p>
+      <p class="cost"><b>代价：</b>系数是主观的，OMC 里没有质量数据可以校验；多一项要填，不填按 1，不影响出结果。平均 TPS 要新做统计，只当线索。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">用平均 TPS 自动折算质量系数</b></div>
+      <div data-mini="d10c"></div>
+      <p class="why"><b>好处：</b>老板不用填。</p>
+      <p class="cost"><b>代价：</b>没有换算的依据，也没有质量数据可以对照；负载、线路造成的速度差会被当成质量，还会改变凭证的排序。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么比质量……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-recbtn>按推荐（B）</button><button type="button" data-clear>清除选择</button></div>
+</section>
+<section class="scr" id="s10" data-k="s10" data-title="14 · 已按推荐先定的细节，和这次不做的事">
+  <div class="scr-h"><span class="no">14</span><h2>已按推荐先定的细节，和这次不做的事<span class="flag">已改</span></h2></div>
+  <div class="pair">
+    <div class="tile after"><div class="tile-h"><b>已按推荐先定</b></div>
+      <ul class="plain">
+        <li><span class="flag">新增</span>建议的单位由「一组」改成「一类」：主力、力工各算一次覆盖，各给一个补订建议。</li>
+        <li><span class="flag">新增</span>只算力工顶主力，主力不顶力工：主力的额度金贵，不拿去补开发。</li>
+        <li><span class="flag">已改</span>一张卡按凭证来源只属一类（Codex、Claude 主力；CMC、OPC、Ollama 力工；Antigravity、Mistral、Kimi、Grok、Devin、Meta 力工，2026-12-01 已定；其余未归类），不再有「一张卡同时服务两类、带共用」。同一份订阅的卡若分属两类（少见，订阅级边界），这份额度只分一次：先算给力工、剩下的归主力，不算两遍。</li>
+        <li><span class="flag">新增</span>原来每组一句话的五个词（继续订、再加一个、升级、先不动、可以停）由「补哪边、补哪张」取代；到期仍由「快到期」提醒管。</li>
+        <li><span class="flag">已改</span>原「能互相顶替吗」设定由类取代：按凭证来源归类后，同一类里可能有不同来源的卡，覆盖与缺口都按类算，不再按两家供应商成对判顶替。</li>
+        <li><span class="flag">已改</span>用量按实际服务的凭证归到它那一类：一类里一张卡只进一类，一笔请求只算一次；同一个模型名出现在两类里，也各按实际服务的凭证算，不重复计同一笔请求。</li>
+        <li><span class="flag">已改</span>分类按凭证来源固定归类（映射见 PRD 5.12）；D8 的两个模型组（力工组、编排组）不再参与分类，也不再作需要量的兜底，只保留为 OMC 的设置与已确认记录。</li>
+        <li><span class="flag">新增</span>「得到的额度」的单位与周期跟着各订阅官方的说法走：套餐目录给官方默认值，官方没写的仍待填。</li>
+        <li><span class="flag">新增</span>用得少只写原因和数字，不写「可以停」「可以少订」；原因分不出来的写「判断不了」，不归到有余。</li>
+        <li>每天更新一次；每条建议写明有效到几时；换结论要连续几天一致，避免来回跳。</li>
+        <li><span class="flag">已改</span>「用到顶」按每张卡算：读数达到顶是实测，预计撑不到重置是估算；写到顶一律带「N 张里 M 张」。够不够按占比（需要量对已有量），断不断档按全部同时没额度，部分到顶的去额度拆借匀。</li>
+        <li><span class="flag">已改</span>凭证是入口，订阅才是购买、计价与额度的单位：价格、共用额度、新增份数按订阅去重只计一次，不按凭证张数相加；同一订阅有各自独立的额度池才分池；归属没确认时只给读数、覆盖与缺口方向，不报价；不凭同供应商 + 同套餐名 + 同读数自动认成同一或两份。</li>
+        <li><span class="flag">已改</span>已有量与补量用同一条质量口径，原始余额与加权比较值分开。D10 已定 B（2026-12-01）：人工质量系数默认 1、已有与新增同系数折、不自动折算质量；质量只够排序时降级、不硬凑容量。</li>
+        <li>OMC 读不出的档位（如 Claude 的 5x、20x），老板在套餐目录里标一次。</li>
+        <li><span class="flag">新增</span>额度真空期只看整张卡的额度窗口，往后看 7 天（可切到 30 天）；读数过期的卡不参与判断，滚动窗口不画条；订阅到期不算进来<span class="pill ghost">待确认</span></li>
+      </ul></div>
+    <div class="tile"><div class="tile-h"><b>这次不做</b></div>
+      <ul class="plain">
+        <li><span class="flag">已改</span>不替老板订、不续费、不付款：没有任何订购入口。</li>
+        <li>只读 OMC 自己的数据：不写 CPA、不改路由、不动网关。</li>
+        <li><b>不建议订一家还没接入的供应商</b>：OMC 没有它的数据，只对已经接入的套餐给建议。</li>
+        <li>不做单张凭证的优先级，那是额度拆借页的事。</li>
+        <li><span class="flag">新增</span>不替老板错开重置、不改任何凭证；不回看已经出现过的空档；「将要出现空档」的提醒这次没加（待确认）。</li>
+        <li><span class="flag">新增</span>不拿容量估计验算老板填的额度，只当旁边的参考数；Codex、Claude、Antigravity 的固定周期窗口现在能估。OpenCode Go、Command Code 哪些窗口能补上估算、月窗口的误差怎么算，见第 11 屏。</li>
+        <li><span class="flag">新增</span>不用 TPS 自动折算智力；不按调用点自动划类：请求记录里没有「规划 / 开发」的字段（见 D8、D10）。</li>
+      </ul></div>
+  </div>
+  <div class="tile" style="margin-top:var(--sp-16)"><div class="tile-h"><b>原来的决定去哪了</b></div><div id="prelist"></div></div>
+  <details class="fold"><summary>分类怎么分：按凭证来源<span class="flag">已改</span></summary><div class="wb">
+    <p style="margin:0 0 var(--sp-8)">分类看这张凭证来自哪家，不看它这段时间被派了什么活；派活变化不改变归类。一张卡只属一类，不再有「一张卡同时服务两类」。<span class="flag">已改</span>分类只看凭证来源，模型组不参与分类与需要量（D8 的两个组只保留记录）。</p>
+    <div class="tw"><table class="tbl stack">
+      <thead><tr><th>凭证来源（provider）</th><th>类</th><th>状态</th></tr></thead>
+      <tbody>
+        <tr><td>Codex（<code>codex</code>）、Claude（<code>claude</code>）</td><td>主力（规划）</td><td>定案（老板点名）</td></tr>
+        <tr><td>Command Code（<code>commandcode</code>）、OpenCode（<code>opencode</code>）、Ollama 账号（<code>ollama</code>）</td><td>力工</td><td>定案（老板点名）</td></tr>
+        <tr><td>Antigravity、Mistral Vibe、Kimi / Kimi AI、Grok（<code>xai</code>）、Devin、Meta</td><td>力工</td><td>定案（老板 2026-12-01 确认）</td></tr>
+        <tr><td>Copilot</td><td>—</td><td>OMC 目前没有这种凭证来源，不参与归类</td></tr>
+        <tr><td>其余、插件新注册的来源、<code>unknown</code></td><td>未归类</td><td>不计入任一类</td></tr>
+      </tbody></table></div>
+  </div></details>
+</section>
+<details class="fold pre-all" id="preall"><summary>原决定的卡：想改再点开</summary><div class="wb">
+<section class="scr q" id="q1" data-k="q1" data-d="D1" data-rec="A" data-nov="1" data-pre="1" data-fate="仍成立|按推荐 A" data-title="D1 · 栏目放在左边哪一组">
+  <div class="scr-h"><span class="no q">D1</span><h3>栏目放在左边哪一组？</h3></div>
+  <div class="opts" role="radiogroup" aria-label="D1 栏目放在左边哪一组">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">放进「能力」组，排最后一项</b><span class="pill brand">推荐</span></div>
+      <div class="mini"><div class="rail" data-rail data-new="cap" data-only="capabilities"></div></div>
+      <p class="why"><b>推荐理由：</b>「能力」组放团队自己加、能说清替人做什么的功能；以后再加也有固定的去处。</p>
+      <p class="cost"><b>代价：</b>另一个正在改额度拆借页的需求也在这一组，合并时要对一下，不影响使用。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">放进「观测」组，排在「费用与用量」后面</b></div>
+      <div class="mini"><div class="rail" data-rail data-new="obs" data-only="observe"></div></div>
+      <p class="why"><b>好处：</b>数据同源，找起来顺手。</p>
+      <p class="cost"><b>代价：</b>「观测」放的是只读的看板和记录，订阅建议是要人做决定的功能，口径不一致；这一组也变成 6 项。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">单独开一组「订阅」，只放它一个</b></div>
+      <div class="mini"><div class="rail" data-rail data-new="grp" data-only="capabilities,sub,plugins"></div></div>
+      <p class="why"><b>好处：</b>最显眼，一眼就能找到。</p>
+      <p class="cost"><b>代价：</b>左栏多一组却只有一项；加载时的占位栏也要跟着改。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想放在哪里……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-recbtn>按推荐（A）</button><button type="button" data-clear>清除选择</button></div>
+</section>
+<section class="scr q" id="q3" data-k="q3" data-d="D3" data-rec="C" data-nov="1" data-pre="1" data-fate="仍成立|每一类各算，按推荐 C" data-title="D3 · 「数据够了」怎么判">
+  <div class="scr-h"><span class="no q">D3</span><h3>「数据够了」怎么判？</h3><span class="demo">示意数据</span></div>
+  <details class="fold"><summary>怎么看这张图</summary><div class="wb">竖线是今天（第 40 天），淡线是一个周期的边界；每周额度 7 天一个周期，每月额度 30 天。</div></details>
+  <div class="opts" role="radiogroup" aria-label="D3 数据够了怎么判">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">整页统一按天数，攒满 28 天</b></div>
+      <div class="mini"><div class="tl">
+        <div class="tl-r"><span>每周的组</span><span class="tl-b wk"><i style="left:0;width:66.7%"></i><u style="left:66.7%"></u></span><span class="pill brand">出建议</span></div>
+        <div class="tl-r"><span>每月的组</span><span class="tl-b mo"><i style="left:0;width:66.7%"></i><u style="left:66.7%"></u></span><span class="pill warn">出建议</span></div>
+        <div class="tl-r"><span>读数断了的组</span><span class="tl-b wk"><i style="left:0;width:40%"></i><u style="left:66.7%"></u></span><span></span></div></div></div>
+      <p class="why"><b>好处：</b>最简单，一个数字。</p>
+      <p class="cost"><b>代价：</b>每月额度的组只看到一个多周期就下结论；各家开始记的日子不同，新接入的一家会被整页带着放行。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">每组按自己的周期，攒满 2 个才出</b></div>
+      <div class="mini"><div class="tl">
+        <div class="tl-r"><span>每周的组</span><span class="tl-b wk"><i style="left:0;width:66.7%"></i><u style="left:66.7%"></u></span><span class="pill brand">出建议</span></div>
+        <div class="tl-r"><span>每月的组</span><span class="tl-b mo"><i style="left:0;width:66.7%"></i><u style="left:66.7%"></u></span><span class="pill ghost">还差 20 天</span></div>
+        <div class="tl-r"><span>读数断了的组</span><span class="tl-b wk"><i style="left:0;width:40%"></i><u style="left:66.7%"></u></span><span></span></div></div></div>
+      <p class="why"><b>好处：</b>最严，每条建议都有两个周期撑着。</p>
+      <p class="cost"><b>代价：</b>每月额度的组要等两个周期，头两个月只能看到进度，出不了建议。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">每组按自己的周期，1 个先给方向，2 个出具体建议</b><span class="pill brand">推荐</span></div>
+      <div class="mini"><div class="tl">
+        <div class="tl-r"><span>每周的组</span><span class="tl-b wk"><i style="left:0;width:66.7%"></i><u style="left:66.7%"></u></span><span class="pill brand">出建议</span></div>
+        <div class="tl-r"><span>每月的组</span><span class="tl-b mo"><i style="left:0;width:66.7%"></i><u style="left:66.7%"></u></span><span class="pill info">只给方向</span></div>
+        <div class="tl-r"><span>读数断了的组</span><span class="tl-b wk"><i style="left:0;width:40%"></i><u style="left:66.7%"></u></span><span></span></div></div></div>
+      <p class="why"><b>推荐理由：</b>够了的先出，不够的写还差多久，正好对上主屏的三种样子。</p>
+      <p class="cost"><b>代价：</b>方向和具体建议是两档，要讲清楚区别。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么判断……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-recbtn>按推荐（C）</button><button type="button" data-clear>清除选择</button></div>
+</section>
+<section class="scr q" id="q4" data-k="q4" data-d="D4" data-rec="B" data-nov="1" data-pre="1" data-fate="已定|老板说价格、额度由他填，与 B 一致" data-title="D4 · 套餐目录和价格怎么维护">
+  <div class="scr-h"><span class="no q">D4</span><h3>套餐目录和价格怎么维护？</h3></div>
+  <details class="fold"><summary>背景</summary><div class="wb">OMC 现在没有现成的套餐价格表，只认得各家读到的套餐名，而且分得不细：Claude 只分得出 Max、Pro、Free，分不出 5x 和 20x；OpenCode Go、Kimi 读不到真实的套餐名。</div></details>
+  <div class="opts" role="radiogroup" aria-label="D4 套餐目录和价格怎么维护">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">全部由老板填</b></div>
+      <div class="mini"><table class="tbl"><thead><tr><th>套餐</th><th>价格</th></tr></thead><tbody>
+        <tr><td><span class="px">待填</span></td><td><span class="px">待填</span></td></tr>
+        <tr><td><span class="px">待填</span></td><td><span class="px">待填</span></td></tr></tbody></table></div>
+      <p class="why"><b>好处：</b>全是老板确认过的，OMC 不会猜错。</p>
+      <p class="cost"><b>代价：</b>开始要录很多；OMC 已经读到的也要重填一遍。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">OMC 先列出读到的，价格老板填一次</b><span class="pill brand">推荐</span></div>
+      <div class="mini"><table class="tbl"><thead><tr><th>套餐</th><th>价格</th></tr></thead><tbody>
+        <tr><td>Claude · Claude Max</td><td><span class="px">待填</span></td></tr>
+        <tr><td>Codex · Pro 200</td><td><span class="px">待填</span></td></tr></tbody></table></div>
+      <p class="why"><b>推荐理由：</b>读得到的不用再录；价格 OMC 里本来就没有，不该由我们猜，老板填一次，并记下几时核对过。</p>
+      <p class="cost"><b>代价：</b>老板要填一次价格；分不细的套餐要校正。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">OMC 内置一份价格表，老板核对</b></div>
+      <div class="mini"><table class="tbl"><thead><tr><th>套餐</th><th>价格</th></tr></thead><tbody>
+        <tr><td>Claude · Claude Max</td><td><span class="px chk">内置 · 待核对</span></td></tr>
+        <tr><td>Codex · Pro 200</td><td><span class="px chk">内置 · 待核对</span></td></tr></tbody></table></div>
+      <p class="why"><b>好处：</b>老板只点核对，不用自己输。</p>
+      <p class="cost"><b>代价：</b>价格没有可靠的来源，内置一份得有人长期盯着各家涨价；套餐名又分不细，对不上号。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么维护……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-recbtn>按推荐（B）</button><button type="button" data-clear>清除选择</button></div>
+</section>
+<section class="scr q" id="q5" data-k="q5" data-d="D5" data-rec="B" data-nov="1" data-pre="1" data-fate="仍成立|按推荐 B；个人的卡不算进两类" data-title="D5 · 个人订阅和公司订阅分开看吗">
+  <div class="scr-h"><span class="no q">D5</span><h3>个人订阅和公司订阅分开看吗？</h3><span class="demo">示意数据</span></div>
+  <details class="fold"><summary>背景</summary><div class="wb">OMC 里没有「这张凭证是个人的还是公司的」这个记录；只有自由填写的备注，没有统一的写法。</div></details>
+  <div class="opts" role="radiogroup" aria-label="D5 个人订阅和公司订阅分开看吗">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">不分开，全部一起算</b></div>
+      <div class="mini"><div class="mrow"><b>Claude · Claude Max</b><span class="vb keep">继续订</span></div><div class="mrow"><b>Antigravity · Pro</b><span class="vb up">升级</span></div></div>
+      <p class="why"><b>好处：</b>最简单，什么都不用标。</p>
+      <p class="cost"><b>代价：</b>个人订阅也被算进团队的建议里。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">每组标一次个人或公司，页首可切换；没标的按公司</b><span class="pill brand">推荐</span></div>
+      <div class="mini"><div class="chips2"><span class="cp on">全部</span><span class="cp">公司</span><span class="cp">个人</span></div>
+        <div class="mrow"><b>Claude · Claude Max</b><span class="cp on">个人</span><span class="vb keep">继续订</span></div><div class="mrow"><b>Antigravity · Pro</b><span class="vb up">升级</span></div></div>
+      <p class="why"><b>推荐理由：</b>归属 OMC 里没有，标一次最省事；不标也能出建议，都当公司。</p>
+      <p class="cost"><b>代价：</b>要标一次；标错了建议就偏，OMC 不会自己猜。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">个人的整组不纳入，只看公司</b></div>
+      <div class="mini"><div class="mrow off"><b>Claude · Claude Max</b><span class="cp">个人</span></div><div class="mrow"><b>Antigravity · Pro</b><span class="vb up">升级</span></div></div>
+      <p class="why"><b>好处：</b>团队的建议最干净。</p>
+      <p class="cost"><b>代价：</b>个人订阅的建议就看不到了；归属仍然要老板标。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么分……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-recbtn>按推荐（B）</button><button type="button" data-clear>清除选择</button></div>
+</section>
+<section class="scr q" id="q6" data-k="q6" data-d="D6" data-rec="B" data-nov="1" data-pre="1" data-fate="仍成立|按推荐 B；「将要出现空档」的提醒没加（待确认）" data-title="D6 · 要不要主动提醒">
+  <div class="scr-h"><span class="no q">D6</span><h3>要不要主动提醒？</h3><span class="demo">示意数据</span></div>
+  <div class="opts" role="radiogroup" aria-label="D6 要不要主动提醒">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">只在页面里看，不推送</b></div>
+      <div class="mini"><div class="pg-h" style="margin:0"><span class="pg-t">订阅建议</span></div></div>
+      <p class="why"><b>好处：</b>最安静。</p>
+      <p class="cost"><b>代价：</b>老板不来看，就错过到期；读数断了也没人发现。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">页面里有提醒条，飞书只在三种情况各推一条</b><span class="pill brand">推荐</span></div>
+      <div class="mini"><div class="bn"><b>3 件事要留意</b></div><div class="fs"><div class="fs-h">订阅建议：3 件事要留意</div><div class="fs-b"><div class="li"><span>快到期</span></div><div class="li"><span>持续用到顶</span></div><div class="li"><span>读数断了</span></div></div></div></div>
+      <p class="why"><b>推荐理由：</b>平时不打扰，只在该动手时来；用 OMC 现有的飞书通知，没启用时只在页面里提醒。</p>
+      <p class="cost"><b>代价：</b>到期提醒只有 Codex、Devin 读得到到期日，其余要老板填续费日；飞书里多一类消息。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">每周一固定推一份摘要到飞书</b></div>
+      <div class="mini"><div class="fs"><div class="fs-h">订阅建议 · 本周摘要</div><div class="fs-b"><div class="li"><span>继续订 3 组</span></div><div class="li"><span>再加一个 1 组</span></div><div class="li"><span>可以停 1 组</span></div></div></div></div>
+      <p class="why"><b>好处：</b>老板一周看一次就够。</p>
+      <p class="cost"><b>代价：</b>没变化也推，容易被当成噪音；读数断了最晚要等到下个周一才知道。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么提醒……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-recbtn>按推荐（B）</button><button type="button" data-clear>清除选择</button></div>
+</section>
+<section class="scr q" id="q7" data-k="q7" data-d="D7" data-rec="C" data-nov="1" data-pre="1" data-fate="仍成立|按推荐 C，对每张卡用" data-title="D7 · 怎样才算某张卡没额度">
+  <div class="scr-h"><span class="no q">D7</span><h3>额度真空期里，怎样才算某张卡「没额度」？<span class="flag">新增</span></h3><span class="demo">示意数据</span></div>
+  <details class="fold"><summary>怎么看这张图</summary><div class="wb">卡 X 已经用到顶；卡 Y 还剩 15%，预计 11/29 傍晚用完；竖线是今天，红色底纹是两张卡同时没额度的那一段。</div></details>
+  <div class="opts" role="radiogroup" aria-label="D7 怎样才算某张卡没额度">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">只认已经用到顶的</b></div>
+      <div class="mini"><div class="vx mini" data-vx="d7a" data-ax="1"></div></div>
+      <p class="why"><b>好处：</b>全是实测，不用猜。</p>
+      <p class="cost"><b>代价：</b>只能看到已经断了的；将要出现的空档提前看不到，来不及换。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">剩余不足 20% 就算没额度</b></div>
+      <div class="mini"><div class="vx mini" data-vx="d7b" data-ax="1"></div></div>
+      <p class="why"><b>好处：</b>提前量最大，沿用额度页现有的「偏低」线。</p>
+      <p class="cost"><b>代价：</b>还能用的卡也被算成没额度，空档比实际的多，容易虚惊一场。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">用到顶的算实测，预计撑不到重置的算估算，分开画</b><span class="pill brand">推荐</span></div>
+      <div class="mini"><div class="vx mini" data-vx="d7c" data-ax="1"></div></div>
+      <p class="why"><b>推荐理由：</b>能提前看到将要出现的空档，又分得清哪段是实测、哪段是估算。</p>
+      <p class="cost"><b>代价：</b>估算的部分只和额度预测一样准；读数不够的卡只画实测的一段，要再攒几天。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么算没额度……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-recbtn>按推荐（C）</button><button type="button" data-clear>清除选择</button></div>
+</section>
+<section class="scr q" id="q8" data-k="q8" data-d="D8" data-rec="A" data-nov="1" data-pre="1" data-fate="已定|老板确认：力工 = 力工组，主力 = 编排组（选项 A）" data-title="D8 · 主力和力工各用哪些模型">
+  <div class="scr-h"><span class="no q">D8</span><h3>主力、力工各用哪些模型？<span class="flag">新增</span>（历史，仅记录）</h3><span class="demo">示意数据</span></div>
+  <div class="opts" role="radiogroup" aria-label="D8 主力、力工各用哪些模型">
+    <div class="opt" data-o="A" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">A</span><b class="opt-t">模型组保留为记录（不再参与分类）：力工 = 力工组，主力 = 编排组</b><span class="pill brand">已定 · 仅记录</span></div>
+      <p class="why"><b>推荐理由：</b>不另起一套：模型组页已经有；订阅建议页里只显示各含哪几个模型，要改去模型组页。<span class="pill ghost">已改</span>分类改按凭证来源后，本栏目不再读这两个组，下面的组设置只保留记录。</p>
+      <p class="cost"><b>代价：</b>不再需要存类别标记——分类按凭证来源（见第 14 屏折叠）。</p>
+    </div>
+    <div class="opt" data-o="B" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">B</span><b class="opt-t">新建两个专用的模型组：主力组、力工组</b></div>
+      <p class="why"><b>好处：</b>划分干净，只为这个栏目服务。</p>
+      <p class="cost"><b>代价：</b>多维护两个组，和现有的力工组、编排组重复，改一处要改两处。</p>
+    </div>
+    <div class="opt" data-o="C" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">C</span><b class="opt-t">按调用点自动划，不用老板配</b></div>
+      <p class="why"><b>好处：</b>老板一项都不用填。</p>
+      <p class="cost"><b>代价：</b>请求记录里没有「规划 / 开发」的字段，只有模型、调用点、密钥这些线索，划不准。</p>
+    </div>
+    <div class="opt own" data-o="X" role="radio" aria-checked="false" tabindex="0">
+      <div class="opt-h"><span class="lt">X</span><b class="opt-t">都不是，我自己写</b></div>
+      <textarea rows="3" placeholder="写下老板想怎么划主力和力工……"></textarea>
+    </div>
+  </div>
+  <div class="dq-ctl"><button type="button" data-recbtn>按推荐（A）</button><button type="button" data-clear>清除选择</button></div>
+</section>
+</div></details>
+  </main>
+</div>
+<dialog id="dlg">
+  <h3>导出评审</h3>
+  <textarea class="out" id="out" readonly></textarea>
+  <div class="row"><button class="primary" id="btnCopy" type="button">复制</button><button id="btnDl" type="button">下载 .md</button><button id="btnClear" type="button">清空全部评论和选择</button><button id="btnClose" type="button" class="push">关闭</button></div>
+</dialog>
+<script>
+const SLUG = "omc-token-plan-advice";
+const SOURCE = (() => { try { return decodeURIComponent(location.href.replace(/^file:\/\/\//, "")); } catch (e) { return location.href; } })();
+const KEY = "plain-prd-" + SLUG;
+const V = { pass: "没问题", ask: "有疑问", fix: "要改" }, VX = { pass: "通过", ask: "有疑问", fix: "要改" };
+let st = { verdicts: {}, comments: [], drafts: {}, theme: "", only: false, choices: {}, customs: {} };
+try { const raw = localStorage.getItem(KEY); if (raw) st = Object.assign(st, JSON.parse(raw)); } catch (e) {}
+st.verdicts = st.verdicts || {}; st.comments = st.comments || []; st.drafts = st.drafts || {}; st.choices = st.choices || {}; st.customs = st.customs || {};
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const when = iso => { const d = new Date(iso), p = n => String(n).padStart(2, "0"); return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+
+// 每一处能给结论的地方（每一屏，加第一屏里的四条理解）：补上「没问题 / 有疑问 / 要改 / 评论」和评论区；请老板定的事与第一屏只留「评论」
+const items = [...document.querySelectorAll("section.scr[data-k], .uitem[data-k]")], byK = {};
+items.forEach(el => {
+  const k = el.dataset.k; byK[k] = el;
+  const vd = document.createElement("span"); vd.className = "vd"; vd.dataset.k = k;
+  vd.innerHTML = (el.dataset.nov ? "" : Object.entries(V).map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="false">${l}</button>`).join("")) + '<button type="button" data-c>评论</button>';
+  (el.querySelector(":scope > .scr-h") || el.querySelector(":scope > .uitem-h")).appendChild(vd);
+  const th = document.createElement("div"); th.className = "th"; el.appendChild(th);
+});
+const secs = items.filter(el => el.matches("section.scr"));
+const verdictable = items.filter(s => !s.dataset.nov);
+const commentsOf = k => st.comments.filter(c => c.target === k);
+const count = () => { const c = { seen: 0, pass: 0, ask: 0, fix: 0 };
+  verdictable.forEach(s => { const v = st.verdicts[s.dataset.k]; if (v) { c.seen++; c[v]++; } }); return c; };
+
+// 决定：题目、推荐、选项文字都直接取自页面上的卡片，页首汇总和导出不再另存一份
+// pre = 已按推荐先定的原决定（以前点过的选择还在，想改可以改）；open = 这次留给老板定的新决定。退役的编号（D2）页里没有卡，旧存档里它的选择不读
+const decs = [...document.querySelectorAll("section.q[data-d]")].map(sec => ({ id: sec.dataset.d, sec, rec: sec.dataset.rec, pre: !!sec.dataset.pre, fate: sec.dataset.fate || "", title: sec.dataset.title.replace(/^[^·]*· */, "") }));
+const openDecs = decs.filter(d => !d.pre && !d.fate), fated = decs.filter(d => !d.pre && !!d.fate), preDecs = decs.filter(d => d.pre);
+const optLabel = (d, o) => { const el = d.sec.querySelector(`.opt[data-o="${o}"] .opt-t`); return el ? el.textContent.trim() : o; };
+const chosen = d => st.choices[d.id] || "";
+const setCount = () => openDecs.filter(d => chosen(d)).length;
+const changedPre = () => preDecs.filter(d => chosen(d) && chosen(d) !== d.rec), changedFated = () => fated.filter(d => chosen(d) && chosen(d) !== d.rec);
+function choiceWords(d) {
+  const c = chosen(d);
+  if (!c) return { tag: "按推荐", text: `${d.rec} · ${optLabel(d, d.rec)}`, cls: "ghost" };
+  if (c === "X") return { tag: "自己写", text: "我自己写：" + (st.customs[d.id] || "（还没写内容）"), cls: "warn" };
+  return { tag: c === d.rec ? "推荐" : "不是推荐", text: `${c} · ${optLabel(d, c)}`, cls: c === d.rec ? "brand" : "warn" };
+}
+
+function renderDecisions() {
+  decs.forEach(d => {
+    const c = chosen(d);
+    d.sec.classList.toggle("is-set", !!c);
+    d.sec.querySelectorAll(".opt").forEach(o => { const on = o.dataset.o === c; o.classList.toggle("on", on); o.setAttribute("aria-checked", on); });
+    const s = d.sec.querySelector(".dq-ctl .state");
+    if (s) s.textContent = !c ? "还没选；不选就按推荐定稿" : c === d.rec ? "已选推荐" : c === "X" ? "已选：我自己写" : "已选：与推荐不同";
+    const ta = d.sec.querySelector(".opt.own textarea"); if (ta && ta.value !== (st.customs[d.id] || "")) ta.value = st.customs[d.id] || "";
+  });
+  // 页首小标签：新决定都画；原决定只在老板改成了不同于推荐的选择时才画（默认状态不加标签）
+  $("hchips").innerHTML = [...openDecs, ...changedPre(), ...changedFated()].map(d => { const c = chosen(d); return `<a class="chip ${c ? (c === d.rec ? "set" : "diff") : ""}" href="#${d.sec.id}" data-jump="${d.sec.id}" title="${esc(d.title)}">${d.id} ${c || "·"}</a>`; }).join("");
+  const box = $("decsum"), row = d => { const w = choiceWords(d); return `<div class="dsum-r"><a href="#${d.sec.id}" data-jump="${d.sec.id}">${d.id}</a><div class="v"><b>${esc(d.title)}</b>：${esc(w.text)} <span class="pill ${w.cls}">${w.tag}</span></div></div>`; }, frow = d => { const [tag, note] = d.fate.split("|"), c = chosen(d), w = c && c !== d.rec ? choiceWords(d) : null; return `<div class="dsum-r"><a href="#${d.sec.id}" data-jump="${d.sec.id}">${d.id}</a><div class="v"><b>${esc(d.title)}</b>：<span class="pill ${tag === "已定" ? "brand" : "ghost"}">${esc(tag)}</span> ${esc(note || "")}${w ? ` <span class="pill warn">老板改成 ${esc(w.text)}</span>` : ""}</div></div>`; };
+  const openTitle = openDecs.length ? `${"零一二三四五六七八九"[openDecs.length]}件事请老板定` : "这次没有要老板新定的事";
+  if (box) box.innerHTML = `<h3>${openTitle}<span class="flag">已改</span>　<span class="hint">已点选 ${setCount()} / ${openDecs.length}</span></h3>` +
+    openDecs.map(row).join("") + changedPre().map(row).join("") +
+    fated.map(frow).join("") +
+    `<div class="dsum-r"><a href="#s10" data-jump="s10">14</a><div class="v">另有 ${preDecs.length} 项原决定已按推荐先定</div></div>` +
+    `<div class="row"><button type="button" class="primary" data-allrec>其余按推荐</button></div>`;
+  const pl = $("prelist");
+  if (pl) pl.innerHTML = [...preDecs.slice(0, 1), null, ...preDecs.slice(1)].map(d => { if (!d) return '<div class="dsum-r pre"><span>D2</span><div class="v"><b>建议按什么口径算</b>：<span class="pill ghost">取代</span> 被「补哪边、补哪张」取代</div></div>'; const [tag, note] = d.fate.split("|"), c = chosen(d), w = c && c !== d.rec ? choiceWords(d) : null;
+    return `<div class="dsum-r pre"><a href="#${d.sec.id}" data-jump="${d.sec.id}">${d.id}</a><div class="v"><b>${esc(d.title)}</b>：<span class="pill ghost">${esc(tag)}</span> ${esc(note || "")}${w ? ` <span class="pill warn">老板改成 ${esc(w.text)}</span>` : ""}</div></div>`; }).join("");
+}
+
+function render() {
+  for (const el of items) {
+    const k = el.dataset.k, th = el.querySelector(":scope > .th"), v = st.verdicts[k] || "";
+    th.querySelectorAll(".thread:not(.newbox)").forEach(x => x.remove());
+    for (const c of commentsOf(k)) {
+      const d = document.createElement("div"); d.className = "thread";
+      d.innerHTML = `<p class="c">${esc(c.text)}</p><div class="meta">${when(c.t)}<button type="button" data-edit="${c.id}">改</button><button type="button" data-del="${c.id}">删除</button></div>`;
+      th.appendChild(d);
+    }
+    el.classList.remove("v-pass", "v-ask", "v-fix"); if (v) el.classList.add("v-" + v);
+    el.querySelectorAll(`.vd[data-k="${k}"] [data-v]`).forEach(b => { const on = b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  }
+  const c = count();
+  $("fill").style.width = (verdictable.length ? c.seen / verdictable.length * 100 : 0) + "%";
+  $("ptext").innerHTML = `已看 ${c.seen} / ${verdictable.length}：<span class="n-pass">没问题 ${c.pass}</span>、<span class="n-ask">有疑问 ${c.ask}</span>、<span class="n-fix">要改 ${c.fix}</span> · ${st.comments.length} 条评论`;
+  $("nav").innerHTML = secs.filter(s => !s.dataset.pre).map(s => { const k = s.dataset.k, d = decs.find(x => x.sec === s), v = d ? (chosen(d) ? "pass" : "") : (st.verdicts[k] || ""), n = commentsOf(k).length;
+    return `<a href="#${s.id}" data-jump="${s.id}" class="${v ? "v-" + v : ""}"><i class="dot ${v ? "v-" + v : ""}"></i><span class="lb">${esc(s.dataset.title)}</span>${n ? `<span class="badge">${n}</span>` : ""}</a>`; }).join("");
+  document.body.classList.toggle("only-open", !!st.only);
+  $("btnOpen").classList.toggle("on", !!st.only);
+  renderDecisions();
+}
+
+// 评论框；没保存的内容存成草稿，刷新页面也不丢
+function openBox(k, editId) {
+  const sec = byK[k]; if (!sec) return;
+  const th = sec.querySelector(":scope > .th"); th.querySelector(".newbox")?.remove();
+  const old = editId ? st.comments.find(c => c.id === editId) : null, draft = st.drafts[k], v = st.verdicts[k];
+  const div = document.createElement("div"); div.className = "thread newbox";
+  div.innerHTML = (old ? '<div class="meta">改这条评论</div>' : v && v !== "pass" ? `<div class="meta">结论：${V[v]}。写一句为什么（看不懂就写「没看懂」）</div>` : "") +
+    '<textarea rows="3" placeholder="写下意见……（Ctrl+Enter 保存）"></textarea><div class="row"><button class="primary" type="button">保存</button><button type="button">取消</button></div>';
+  th.prepend(div);
+  const ta = div.querySelector("textarea"), [ok, cancel] = div.querySelectorAll("button");
+  ta.value = draft && (draft.edit || 0) === (editId || 0) ? draft.text : old ? old.text : "";
+  const drop = () => { delete st.drafts[k]; save(); div.remove(); };
+  ta.addEventListener("input", () => { st.drafts[k] = { text: ta.value, edit: editId || 0 }; save(); });
+  ok.onclick = () => { const text = ta.value.trim(); if (!text) return;
+    if (old) { old.text = text; old.t = new Date().toISOString(); } else st.comments.push({ id: Date.now(), target: k, title: sec.dataset.title, text, t: new Date().toISOString() });
+    drop(); render(); };
+  cancel.onclick = drop;
+  ta.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) ok.click(); });
+  ta.focus();
+}
+// 左侧导航：分组与条目取自仓库里 navigation.tsx 与 i18n 的真实数据（插件组含插件管理、插件商店），由脚本逐组比对；
+// 新栏目放在哪由 data-new 决定：cap = 「能力」最后一项，obs = 「观测」的「费用与用量」后面，grp = 单独一组
+const RAIL = [
+  { key: "operate", label: "运行", items: ["仪表盘","智能体","操练场","模型广场"] },
+  { key: "gateway", label: "网关", items: ["AI 提供商","OAuth 管理","密钥管理"] },
+  { key: "observe", label: "观测", items: ["洞察","请求记录","费用与用量","日志查看","操作审计"] },
+  { key: "capabilities", label: "能力", items: ["模型组","仓库自有密钥","额度拆借"] },
+  { key: "plugins", label: "插件", items: ["插件管理","插件商店"] },
+  { key: "control", label: "控制", items: ["配置面板","OMC 设置","系统信息"] },
+];
+const NEW_NAME = "订阅建议";
+function renderRail(el) {
+  const at = el.dataset.new || "", only = el.dataset.only ? el.dataset.only.split(",") : null;
+  const groups = RAIL.map(g => ({ key: g.key, label: g.label, items: g.items.map(n => ({ n })) })), by = k => groups.find(g => g.key === k);
+  if (at === "cap") by("capabilities").items.push({ n: NEW_NAME, fresh: 1 });
+  if (at === "obs") { const g = by("observe"); g.items.splice(g.items.findIndex(i => i.n === "费用与用量") + 1, 0, { n: NEW_NAME, fresh: 1 }); }
+  if (at === "grp") groups.splice(groups.findIndex(g => g.key === "plugins"), 0, { key: "sub", label: "订阅", items: [{ n: NEW_NAME, fresh: 1 }] });
+  el.innerHTML = groups.filter(g => !only || only.includes(g.key)).map(g => `<div class="rg${g.items.some(i => i.fresh) ? " hl" : ""}"><div class="rg-t">${esc(g.label)}</div>` +
+    g.items.map(i => `<div class="ri${i.fresh ? " new" : ""}">${esc(i.n)}</div>`).join("") + "</div>").join("");
+}
+// 一组一行：用 data- 属性写一行，统一画成「组名 · 结论 · 一句话（或进度条）· 去处」，依据收进折叠
+function stampGroups() {
+  document.querySelectorAll(".g-src").forEach(el => {
+    // 行里有结论（d.v）时：组名 · 结论 · 数据短句 · 去处；没有结论时：用进度条加「还差 N 天」、或一句原因加按钮占满中间两格，不另写结论
+    const d = el.dataset; el.className = "gr";
+    const hasV = !!d.v, wide = hasV ? "" : " gr-wide";
+    const cls = hasV ? (d.v.startsWith("dir-") ? "dir t-" + d.v.slice(4) : d.v) : "";
+    const badge = hasV ? `<span class="vb ${cls}">${esc(d.w)}</span>` : "";
+    let mid;
+    if (d.prog) { const [a, b] = d.prog.split(",").map(Number); mid = `<span class="cv${wide}"><span class="cvb"><i style="width:${Math.min(100, a / b * 100).toFixed(0)}%"></i></span><span>${esc(d.ptxt || "")}</span></span>`; }
+    else if (d.s) mid = `<span class="gr-s${wide}">${esc(d.s)}</span>`;
+    else mid = hasV ? '<span class="gr-s"></span>' : "";
+    const tag = t => t === "实测" ? '<span class="pill brand">实测</span>' : t === "估算" ? '<span class="pill warn">估算</span>' : `<span class="pill ghost">${esc(t)}</span>`;
+    const evText = r => (r === "待填" ? '<span class="px">待填</span>' : `<span>${esc(r)}</span>`);
+    const ev = d.ev ? `<details class="fold"${d.open ? " open" : ""}><summary>看依据</summary><div class="wb">` + d.ev.split(";").map(x => { const [t, ...r] = x.split("|"); return `<div class="ev">${tag(t)}${evText(r.join("|"))}</div>`; }).join("") + "</div></details>" : "";
+    const go = d.go ? `<span class="lk">${esc(d.go)}</span>` : d.note ? `<span class="tx">${esc(d.note)}</span>` : "";
+    el.innerHTML = `<span class="gr-id"><b>${esc(d.name)}</b>${d.n ? `<small>${esc(d.n)}</small>` : ""}</span>${badge}${mid}<span class="gr-go">${go}</span>${ev}`;
+  });
+}
+// 额度真空期：一条共用时间线（轴从 11/26 0 点起 8 天，今天按 11/27 12 点）。每张卡只画正卡着它的那个窗口：
+// act = 已经用到顶（实测），est = 预计撑不到重置（估算），段的终点就是重置点；「还能用几张」和红色底纹都由各卡的段算出来，不另写一份
+const VDAY = 864e5, VT0 = Date.UTC(2026, 10, 26), VSPAN = 8, VNOW = 1.5;
+const vt = s => { const [d, h] = s.split(" "), [m, dd] = d.split("/").map(Number); return (Date.UTC(2026, m - 1, dd) - VT0) / VDAY + (+h || 0) / 24; };
+const vc = x => Math.max(0, Math.min(VSPAN, x));
+const vp = x => (vc(x) / VSPAN * 100).toFixed(2);
+const vdm = x => { const d = new Date(VT0 + vc(x) * VDAY); return `${d.getUTCMonth() + 1}/${String(d.getUTCDate()).padStart(2, "0")}`; };
+const VXS = {};   // 只剩原决定 D7 的三张小图用的数据（原卡原样保留）
+const d7X = { n: "卡 X", segs: [["act", "11/26 12", "12/01 12"]] };
+VXS.d7a = [{ cards: [d7X, { n: "卡 Y", segs: [] }] }];
+VXS.d7b = [{ cards: [d7X, { n: "卡 Y", segs: [["act", "11/27 12", "12/02 12"]] }] }];
+VXS.d7c = [{ cards: [d7X, { n: "卡 Y", segs: [["est", "11/29 18", "12/02 12"]] }] }];
+function vxGroup(g, mini) {
+  const cards = g.cards, N = cards.length, w = (a, b) => (vp(b) - vp(a)).toFixed(2);
+  const segs = cards.map(c => (c.segs || []).map(([k, a, b]) => ({ k, a: vt(a), b: vt(b) })));
+  const cuts = [...new Set([0, VSPAN, ...segs.flat().flatMap(s => [s.a, s.b]).map(vc)])].sort((x, y) => x - y), runs = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const m = (cuts[i] + cuts[i + 1]) / 2, n = N - segs.filter(ss => ss.some(s => s.a <= m && m < s.b)).length, last = runs[runs.length - 1];
+    if (last && last.n === n) last.b = cuts[i + 1]; else runs.push({ a: cuts[i], b: cuts[i + 1], n });
+  }
+  const tag = t => t ? `<span class="pill ${t === "实测" ? "brand" : "warn"}">${t}</span>` : "", r0 = g.name ? 2 : 1, rows = N + (mini ? 0 : 1);
+  let h = '<div class="vg">';
+  if (g.name) h += `<div class="vg-h${!mini && runs.some(r => r.n === 0) ? " hb" : ""}"><b>${esc(g.name)}</b><small>${esc(g.n || "")}</small></div>`;
+  cards.forEach((c, i) => {
+    h += `<span class="vg-l" style="grid-row:${r0 + i}"><b>${esc(c.n)}</b>${tag(c.tag)}</span><div class="vt" style="grid-row:${r0 + i}">` + segs[i].map(s => {
+      const a = vc(s.a), b = vc(s.b);
+      return `<i class="sg ${s.k}" style="left:${vp(a)}%;width:${w(a, b)}%"></i>` + (s.b <= VSPAN ? `<i class="rp" style="left:${vp(b)}%"></i>` : "") +
+        `<span class="lb l2" style="left:${vp((a + b) / 2)}%">${vdm(a)} – ${vdm(b)}</span><span class="lb l1" style="left:${vp(b)}%">${vdm(b)}</span>`; }).join("") + "</div>";
+  });
+  if (!mini) h += `<span class="vg-l vs" style="grid-row:${r0 + N}">还能用几张</span><div class="vt vs" style="grid-row:${r0 + N}">` +
+    runs.map(r => `<i class="cs ${r.n === 0 ? "zero" : r.n === N ? "full" : ""}" style="left:${vp(r.a)}%;width:${w(r.a, r.b)}%"><b>${r.n}</b></i>`).join("") + "</div>";
+  h += `<div class="vg-ov" style="grid-row:${r0} / span ${rows}"><i class="td" style="left:${vp(VNOW)}%"></i>` + runs.filter(r => r.n === 0).map(r => {
+    const est = segs.flat().some(s => s.k === "est" && s.a < r.b && s.b > r.a);
+    return `<i class="bd${est ? " est" : ""}" style="left:${vp(r.a)}%;width:${w(r.a, r.b)}%">` + (mini ? "" : `<span class="bl">${vdm(r.a)} – ${vdm(r.b)}<span class="pill ${est ? "warn" : "brand"}">${est ? "估算" : "实测"}</span></span>`) + "</i>"; }).join("") + "</div>";
+  if (!mini && g.go) h += `<div class="vg-f" style="grid-row:${r0 + rows}">${g.go.map(t => `<span class="setb">${esc(t)}</span>`).join("")}</div>`;
+  return h + "</div>";
+}
+function stampVx() {
+  document.querySelectorAll("[data-vx]").forEach(el => {
+    const mini = el.classList.contains("mini"), tk = [...Array(VSPAN).keys()].filter(i => i !== 1).map(i => `<span class="${i > 1 && i % 2 === 0 ? "e" : ""}" style="left:${vp(i)}%">${vdm(i)}</span>`).join("") + `<span class="now" style="left:${vp(VNOW)}%">今天</span>`;
+    el.innerHTML = (!mini || el.dataset.ax ? `<div class="vx-ax"><div class="ax">${tk}</div></div>` : "") + VXS[el.dataset.vx].map(g => vxGroup(g, mini)).join("");
+  });
+  vxThin();
+}
+function vxThin() { document.querySelectorAll(".vt.vs .cs").forEach(c => c.classList.toggle("thin", c.offsetWidth < 22)); }
+addEventListener("resize", vxThin);
+// ── OMC 线框的示意世界：今天按 11/27 12 点，轴从 11/26 0 点起 8 天（沿用上面的 vt、vp、vdm）。类、卡、时间段只写这一处，所有图都从它算；卡用假名，不写供应商 ──
+const OCLS = {
+  main: { name: "主力", grp: "Codex · Claude", srcs: ["Codex", "Claude"], models: 3, prog: [4, 7], need: 180, cards: [
+    { n: "Codex 卡", pct: 0, back: "11/29 12:00", price: 50, quota: 150, tps: 51, segs: [["act", "11/26 18", "11/29 12"]] },
+    { n: "Claude 卡", pct: 0, back: "11/29 00:00", price: 40, quota: 80, tps: 55, segs: [["act", "11/27 6", "11/29 0"]] }] },
+  fill: { name: "力工", grp: "CMC · OPC · Ollama", srcs: ["CMC", "OPC", "Ollama"], models: 4, need: 760, cards: [
+    { n: "CMC 卡", pct: 64, back: "12/01 12:00", price: 100, quota: 300, tps: 55, segs: [["est", "11/30 6", "12/01 12"]] },
+    { n: "OPC 卡", pct: 41, back: "12/01 12:00", price: 10, quota: 100, tps: 33, segs: [["est", "11/30 12", "12/01 12"]] },
+    { n: "Ollama 卡", pct: 78, back: "12/02 12:00", price: 30, quota: 60, tps: 49, segs: [["est", "11/30 18", "12/02 12"]] }] } };
+const oW = (a, b) => (vp(b) - vp(a)).toFixed(2), oSum = (cls, k) => OCLS[cls].cards.reduce((t, c) => t + c[k], 0);
+function oRuns(cls) {   // 一类里「还能用几张」随时间的分段
+  const cards = OCLS[cls].cards, N = cards.length, segs = cards.map(c => c.segs.map(([k, a, b]) => ({ k, a: vt(a), b: vt(b) })));
+  const cuts = [...new Set([0, VSPAN, ...segs.flat().flatMap(s => [s.a, s.b]).map(vc)])].sort((x, y) => x - y), runs = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const m = (cuts[i] + cuts[i + 1]) / 2, n = N - segs.filter(ss => ss.some(s => s.a <= m && m < s.b)).length, last = runs[runs.length - 1];
+    if (last && last.n === n) last.b = cuts[i + 1]; else runs.push({ a: cuts[i], b: cuts[i + 1], n });
+  }
+  return { runs, segs, N };
+}
+const oVac = cls => { const { runs, segs } = oRuns(cls); return runs.filter(r => r.n === 0).map(r => ({ a: r.a, b: r.b, est: segs.flat().some(s => s.k === "est" && s.a < r.b && s.b > r.a) })); };
+const oCover = () => {   // 力工顶上：主力有空档的那几段里，力工还有卡有额度的部分
+  const ok = oRuns("fill").runs.filter(r => r.n > 0), out = [];
+  oVac("main").forEach(v => ok.forEach(f => { const a = Math.max(v.a, f.a), b = Math.min(v.b, f.b); if (b > a) { const l = out[out.length - 1]; if (l && Math.abs(l.b - a) < 1e-9) l.b = b; else out.push({ a, b }); } }));
+  return out;
+};
+const oTk = () => '<div class="o-tk">' + [[0, "11/26", "l"], [VNOW, "今天", "now"], [4, vdm(4), ""], [6, vdm(6), ""]].map(([x, t, c]) => `<span class="${c}" style="left:${vp(x)}%">${t}</span>`).join("") + "</div>";
+function oStrip(cls, o = {}) {   // 覆盖条：淡绿是有额度，红色是没额度（实心实测、虚线估算），竖线是今天，蓝色括号是力工顶上
+  let h = `<div class="o-strip${o.sm ? " sm" : ""}"><i class="td" style="left:${vp(VNOW)}%"></i>`;
+  oVac(cls).forEach(v => { h += `<i class="v${v.est ? " est" : ""}" style="left:${vp(v.a)}%;width:${oW(v.a, v.b)}%"></i>`;
+    if (!o.sm) h += `<span class="pl" style="left:${vp((v.a + v.b) / 2)}%">${vdm(v.a)} – ${vdm(v.b)}<span class="ty">${v.est ? "估算" : "实测"}</span></span>`; });
+  if (o.br) oCover().forEach(c => { h += `<i class="br" style="left:${vp(c.a)}%;width:${oW(c.a, c.b)}%">${o.sm ? "" : "<span>力工顶上</span>"}</i>`; });
+  return h + "</div>";
+}
+const oCov = cls => `<div class="o-cov">${oStrip(cls, { br: cls === "main" })}${oTk()}</div>`;
+function oGroup(cls, o = {}) {   // 共用时间线里的一类：每张卡一行（只画正卡着它的那一个窗口）、「还能用几张」一条、红色底纹竖穿整类、主力下面画力工顶上的括号
+  const C = OCLS[cls], { runs, segs, N } = oRuns(cls), vac = oVac(cls), cov = cls === "main" ? oCover() : [], r0 = 2, rows = N + 1;
+  const tg = t => t ? `<span class="o-tag ${t === "实测" ? "ok" : "warn"}">${t}</span>` : "";
+  let h = `<div class="o-g"><div class="o-gh${vac.length ? " hb" : ""}"><span class="o-cn">${C.name}</span><span class="o-tag">${C.grp}</span><span class="o-meta">${C.models} 个模型算需要量</span></div>`;
+  C.cards.forEach((c, i) => {
+    h += `<span class="o-l" style="grid-row:${r0 + i}"><span>${c.n}</span>${tg(c.segs.length ? (c.segs[0][0] === "act" ? "实测" : "估算") : "")}</span><div class="o-t" style="grid-row:${r0 + i}">` + segs[i].map(s => {
+      const a = vc(s.a), b = vc(s.b);
+      return `<i class="o-sg ${s.k}" style="left:${vp(a)}%;width:${oW(a, b)}%"></i>` + (s.b <= VSPAN ? `<i class="o-rp" style="left:${vp(b)}%"></i>` : "") +
+        `<span class="o-lb l2" style="left:${vp((a + b) / 2)}%">${vdm(a)} – ${vdm(b)}</span><span class="o-lb l1" style="left:${vp(b)}%">${vdm(b)}</span>`; }).join("") + "</div>";
+  });
+  h += `<span class="o-l vs" style="grid-row:${r0 + N}">${N} 张里<span style="white-space:nowrap">还能用</span></span><div class="o-t vs" style="grid-row:${r0 + N}">` +
+    runs.map(r => `<i class="o-c ${r.n === 0 ? "zero" : r.n === N ? "full" : ""}" style="left:${vp(r.a)}%;width:${oW(r.a, r.b)}%"><b>${r.n}</b></i>`).join("") + "</div>";
+  h += `<div class="o-ov" style="grid-row:${r0} / span ${rows}"><i class="td" style="left:${vp(VNOW)}%"></i>` + vac.map(v =>
+    `<i class="o-bd${v.est ? " est" : ""}" style="left:${vp(v.a)}%;width:${oW(v.a, v.b)}%"><span class="o-bl${(v.a + v.b) / 2 > VSPAN * 0.55 ? " r" : ""}">${vdm(v.a)} – ${vdm(v.b)}<span class="o-tag ${v.est ? "warn" : "ok"}">${v.est ? "估算" : "实测"}</span></span></i>`).join("") + "</div>";
+  if (cov.length) h += `<span class="o-l" style="grid-row:${r0 + rows}"></span><div class="o-t o-f" style="grid-row:${r0 + rows}">` + cov.map(c => `<i class="br" style="left:${vp(c.a)}%;width:${oW(c.a, c.b)}%"><span>力工顶上</span></i>`).join("") + "</div>";
+  if (o.go) h += `<div class="o-gf" style="grid-row:${r0 + rows + (cov.length ? 1 : 0)}">` + o.go.map(t => `<span class="o-btn sm">${t}</span>`).join("") + "</div>";
+  return h + "</div>";
+}
+function oTl(el) {   // 第 5 屏：一条共用的时间线，主力一块、力工一块
+  const tk = [...Array(VSPAN).keys()].filter(i => i !== 1).map(i => `<span class="${i > 1 && i % 2 === 0 ? "e" : ""}" style="left:${vp(i)}%">${vdm(i)}</span>`).join("") + `<span class="now" style="left:${vp(VNOW)}%">今天</span>`;
+  el.innerHTML = `<div class="o-ax"><div class="ax">${tk}</div></div>` + oGroup("main") + oGroup("fill", { go: ["错开重置日", "去额度拆借"] });
+}
+const oBars = p => `<span class="o-bar"><i class="${p >= 70 ? "" : p >= 25 ? "w" : "b"}" style="width:${p}%"></i></span><span class="o-val">${p}%</span>`;
+const oCnt = cls => {   // 这一类里用到顶的张数，写成「N 张里 M 张」；实测与估算各算各的
+  const cs = OCLS[cls].cards, N = cs.length, act = cs.filter(c => c.segs.some(s => s[0] === "act")).length, est = cs.filter(c => c.segs.length && c.segs.every(s => s[0] === "est")).length;
+  return '<div class="o-cnt">' + (act ? `<b>${N} 张里 ${act} 张</b>用到顶<span class="o-tag ok">实测</span>` : "") + (est ? `<b>${N} 张里 ${est} 张</b>预计用到顶<span class="o-tag warn">估算</span>` : "") + "</div>";
+};
+const oTkMini = () => '<div class="o-tk sm"><span class="l" style="left:0">11/26</span><span class="now" style="left:' + vp(VNOW) + '%">今天</span><span class="r" style="left:100%">12/03</span></div>';
+const LOW = [   // 用得少的卡：近 2 个周期用了多少、原因、一个数据；示意数据
+  ["Antigravity 卡", "3%、2%", "已停用", "", "11/18 起"],
+  ["Kimi 卡", "6%、4%", "没额度", "bad", "月额度剩 0 · 12/12 回满"],
+  ["Kimi AI 卡", "5%、4%", "冷却中", "warn", "12/01 08:00 恢复"],
+  ["Grok 卡", "9%、7%", "调用失败", "bad", "429 × 42 · 401 × 3"],
+  ["Devin 卡", "5%、6%", "没被轮到", "acc", "额度有余 · 优先级 20，同一类里其余 50", "去额度拆借"],
+  ["Meta 卡", "0%、0%", "没调用", "", "近 14 天 0 次 · 额度有余"],
+  ["Claude 卡 2", "4%、6%", "判断不了", "dash", "失败原因已过保留期，只剩失败总数"]];
+const oLow = () => '<div class="o-card"><div class="o-ch"><span class="o-cn">用得少的卡</span><span class="o-tag">近 2 个周期</span></div><div><div class="o-lwh"><span>凭证</span><span>周期末用了</span><span>原因</span></div>' +
+  LOW.map(([n, u, w, c, d, b]) => `<div class="o-lw"><span class="o-rn">${n}</span><span class="o-num">${u}</span><span class="o-tag${c ? " " + c : ""}">${w}</span><span class="o-cap o-d">${d}</span>${b ? `<span class="o-btn sm">${b}</span>` : ""}</div>`).join("") + "</div></div>";
+function oCell(cls, mode) {   // 主屏的一格：名字加凭证来源、覆盖条（或进度条）、每张卡一行、补订建议（只有力工这一格有）
+  const C = OCLS[cls], dev = cls === "fill";
+  let h = `<div class="o-card"><div class="o-ch"><span class="o-cn">${C.name}</span><span class="o-tag">${C.grp}</span><span class="o-meta">${C.models} 个模型算需要量</span></div>`;
+  h += mode === "prog" && !dev ? `<div class="o-prog"><span class="o-bar prog"><i style="width:${(C.prog[0] / C.prog[1] * 100).toFixed(0)}%"></i></span><span>还差 ${C.prog[1] - C.prog[0]} 天</span></div>` : oCov(cls);
+  if (!(mode === "prog" && !dev)) h += oCnt(cls);
+  h += '<div class="o-rows">' + C.cards.map(c => `<div class="o-row"><span class="o-rn">${c.n}</span><span class="o-rd">${oBars(c.pct)}</span><span class="o-cap">${c.back} 回满</span></div>`).join("") + "</div>";
+  if (dev && mode === "ok") h += '<div class="o-adv"><span class="o-pip" style="--t:var(--o-accent)"></span><b>补 OPC 卡 ×3</b><span>花 $30</span><span>得 $300</span><span class="o-btn sm">看依据</span></div>';
+  if (dev && mode === "dir") h += '<div class="o-adv dir"><b>补力工</b><span class="o-btn sm hot">填价格</span></div>';
+  return h + "</div>";
+}
+const oHead = (days, extra) => `<div class="o-head"><span class="o-title">订阅建议</span><span class="o-tag">数据覆盖 ${days} 天</span>${extra || ""}<span class="o-btn pri push">填价格</span></div>`;
+function oPerf(q) {   // 同类凭证对比：条是换购比例（乘上质量系数），虚线框是不乘时的比例；条尾的数字就是有效比例；最高的一行画蓝色竖线
+  const C = OCLS.fill.cards, eff = c => (c.quota / c.price) * (c.n === "OPC 卡" ? q : 1), top = Math.max(...C.map(eff));
+  return '<div class="o-pfh"><span>凭证</span><span>花费 → 额度 · 每月</span><span>换购比例（每花 $1 得到的额度）</span><span>质量系数</span><span>平均 TPS<span class="o-tag dash">仅参考</span></span></div>' + C.map(c => {
+    const raw = c.quota / c.price, e = eff(c), q1 = c.n === "OPC 卡" && q !== 1;
+    return `<div class="o-pr${e >= top - 0.05 ? " pick" : ""}"><span class="o-rn">${c.n}</span><span class="o-cap">$${c.price} → $${c.quota}</span>` +
+      `<span class="o-pb"><span class="o-pt">${raw !== e ? `<i class="gh" style="width:${raw * 10}%"></i>` : ""}<i style="width:${e * 10}%"></i></span><span class="o-val">${e.toFixed(1)}</span></span>` +
+      `<span class="o-in${q1 ? " val" : ""}">${q1 ? q : 1}</span><span class="o-cap">${c.tps}</span></div>`; }).join("");
+}
+function oNeed(cls, need, have, adv) {   // 需要量与已有量：绿条是已有，竖线是需要，缺的一段画虚线框
+  const gap = Math.max(0, need - have), mx = Math.max(need, have), pc = x => (x / mx * 100).toFixed(1);
+  return `<div class="o-card"><div class="o-ch"><span class="o-cn">${OCLS[cls].name}</span><span class="o-tag">${OCLS[cls].grp}</span><span class="o-meta">每月</span></div>` +
+    `<div class="o-nb"><i class="have" style="width:${pc(have)}%"></i>${gap ? `<i class="gap" style="left:${pc(have)}%;width:${pc(gap)}%"></i>` : ""}<b style="left:${pc(need)}%"></b></div>` +
+    `<div class="o-nl"><span>已有 $${have}</span>${gap ? `<span>缺 $${gap}</span>` : ""}<span>需要 $${need}</span></div>${adv || ""}</div>`;
+}
+const oAdvLine = (txt, cost, gain) => `<div class="o-adv"><span class="o-pip" style="--t:var(--o-accent)"></span><b>${txt}</b><span>花 $${cost}</span><span>得 $${gain}</span></div>`;
+function oAdvStates() {   // 第 7 屏：三种情形，开发不够用、规划不够用、价格没填
+  const cells = (a, b) => `<div class="o-cells">${a}${b}</div>`;
+  return `<div data-show="dev">${cells(oNeed("main", 180, oSum("main", "quota")), oNeed("fill", 760, oSum("fill", "quota"), oAdvLine("补 OPC 卡 ×3", 30, 300)))}</div>` +
+    `<div data-show="plan" hidden>${cells(oNeed("main", 300, oSum("main", "quota"), oAdvLine("补 Codex 卡 ×1", 50, 150)), oNeed("fill", 460, oSum("fill", "quota"), oAdvLine("补 OPC 卡 ×1", 10, 100)))}</div>` +
+    `<div data-show="dir" hidden>${cells('<div class="o-card"><div class="o-ch"><span class="o-cn">主力</span><span class="o-tag">Codex · Claude</span></div></div>', '<div class="o-card"><div class="o-ch"><span class="o-cn">力工</span><span class="o-tag">CMC · OPC · Ollama</span></div><div class="o-adv dir"><b>补力工</b><span class="o-btn sm hot">填价格</span></div></div>')}</div>`;
+}
+function oMini(kind) {   // 决定卡与第一屏里的小示意图
+  const bar = (n, e, raw, q, tag) => `<div class="o-pr"><span class="o-rn">${n}</span><span class="o-pb"><span class="o-pt">${raw ? `<i class="gh" style="width:${raw * 10}%"></i>` : ""}<i style="width:${e * 10}%"></i></span><span class="o-val">${e.toFixed(1)}</span></span>${q ? `<span class="o-in${tag ? "" : " val"}">${q}</span>` : ""}${tag || ""}</div>`;
+  if (kind === "qmain") return `<div class="omc o-mini">${oStrip("main", { sm: true, br: true })}${oTkMini()}</div>`;
+  if (kind === "qfill") return `<div class="omc o-mini">${oStrip("fill", { sm: true })}${oTkMini()}</div>`;
+  if (kind === "qperf") return `<div class="omc o-mini o-mp"><div class="o-cap">每花 $1 得到的额度</div>${bar("CMC 卡", 3, 0, "", "")}${bar("OPC 卡", 10, 0, "", "")}</div>`;
+  if (kind === "u8") return `<div class="omc o-mini o-mp"><div class="o-cap">每花 $1 得到的额度</div>${bar("CMC 卡", 3, 0, "", '<span class="o-in">待填</span>')}${bar("OPC 卡", 10, 0, "", '<span class="o-in">待填</span>')}</div>`;
+  if (kind === "d10a") return `<div class="omc o-mini o-mp">${bar("CMC 卡", 3, 0, "", '<span class="o-cap">55 TPS</span>')}${bar("OPC 卡", 10, 0, "", '<span class="o-cap">33 TPS</span>')}</div>`;
+  if (kind === "d10b") return `<div class="omc o-mini o-mp">${bar("CMC 卡", 3, 0, "1", "")}${bar("OPC 卡", 3, 10, "0.3", "")}</div>`;
+  if (kind === "d10c") return `<div class="omc o-mini o-mp">${bar("CMC 卡", 3, 0, "1", '<span class="o-tag dash">自动</span>')}${bar("OPC 卡", 6, 10, "0.6", '<span class="o-tag dash">自动</span>')}</div>`;
+  const m = (name, grp, dash) => `<div class="o-mr"><span class="o-rn">${name}</span><span class="o-tag${dash ? " dash" : ""}">${grp}</span></div>`;
+  const s = (cls, bands, br) => `<div class="o-mr"><span class="o-rn">${cls}</span><div class="o-strip sm">${bands.map(([a, b, c]) => `<i class="v${c || ""}" style="left:${a}%;width:${b - a}%"></i>`).join("")}${(br || []).map(([a, b]) => `<i class="br" style="left:${a}%;width:${b - a}%"></i>`).join("")}</div></div>`;
+  const ld = (a, b) => `<div class="o-mr"><span class="o-rn">力工</span><div class="o-strip sm">${b > a ? `<i class="ld" style="left:${a}%;width:${b - a}%"></i>` : ""}</div></div>`;
+  if (kind === "u7") return `<div class="omc o-mini o-m9">${s("主力", [[20, 50]], [[20, 50]])}${s("力工", [])}</div>`;
+  if (kind === "d9a") return `<div class="omc o-mini o-m9">${s("主力", [[20, 50]], [[20, 50]])}${ld(20, 50)}</div>`;
+  if (kind === "d9b") return `<div class="omc o-mini o-m9">${s("主力", [[20, 50]])}${ld(0, 0)}</div>`;
+  return `<div class="omc o-mini o-m9">${s("主力", [[15, 30], [55, 90]], [[15, 30]])}${ld(15, 30)}</div>`;
+}
+function stampO() {
+  document.querySelectorAll("[data-ohead]").forEach(el => { el.outerHTML = oHead(el.dataset.ohead, el.dataset.extra); });
+  document.querySelectorAll("[data-cell]").forEach(el => { el.outerHTML = oCell(el.dataset.cell, el.dataset.mode); });
+  document.querySelectorAll("[data-otl]").forEach(oTl);
+  document.querySelectorAll("[data-perf]").forEach(el => { el.innerHTML = oPerf(Number(el.dataset.perf)); });
+  document.querySelectorAll("[data-adv]").forEach(el => { el.innerHTML = oAdvStates(); });
+  document.querySelectorAll("[data-low]").forEach(el => { el.innerHTML = oLow(); });
+  document.querySelectorAll("[data-mini]").forEach(el => { el.outerHTML = oMini(el.dataset.mini); });
+}
+// 线框里「看看不同情况」的切换：data-show 写明这个元素在哪几种情况下出现
+function setSt(box, s) {
+  if (!box) return; box.dataset.st = s;
+  box.querySelectorAll("[data-show]").forEach(el => { el.hidden = !el.dataset.show.split(" ").includes(s); });
+  box.querySelectorAll("[data-set]").forEach(b => { const on = b.dataset.set === s; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+}
+function pick(d, o) { if (!d) return; if (o) st.choices[d.id] = o; else delete st.choices[d.id]; save(); render(); }
+document.addEventListener("click", e => {
+  const x = e.target.closest("[data-v], [data-c], [data-del], [data-edit], [data-jump], [data-set], [data-allrec], [data-recbtn], [data-clear], .opt"); if (!x) return;
+  if (x.matches("[data-v]")) {
+    const k = x.closest(".vd").dataset.k, v = x.dataset.v;
+    if (st.verdicts[k] === v) delete st.verdicts[k]; else st.verdicts[k] = v;
+    save(); render();
+    if (st.verdicts[k] && v !== "pass" && !commentsOf(k).length) openBox(k);
+  } else if (x.matches("[data-c]")) openBox(x.closest(".vd").dataset.k);
+  else if (x.matches("[data-del]")) { st.comments = st.comments.filter(c => String(c.id) !== x.dataset.del); save(); render(); }
+  else if (x.matches("[data-edit]")) { const c = st.comments.find(c => String(c.id) === x.dataset.edit); c && openBox(c.target, c.id); }
+  else if (x.matches("[data-set]")) setSt(x.closest("[data-mock]"), x.dataset.set);
+  else if (x.matches("[data-allrec]")) { openDecs.forEach(d => { if (!chosen(d)) st.choices[d.id] = d.rec; }); save(); render(); }
+  else if (x.matches("[data-recbtn]")) { const d = decs.find(d => d.sec === x.closest("section")); pick(d, d && d.rec); }
+  else if (x.matches("[data-clear]")) { const d = decs.find(d => d.sec === x.closest("section")); pick(d, ""); }
+  else if (x.matches(".opt")) { if (e.target.closest("textarea")) return; const d = decs.find(d => d.sec === x.closest("section")); pick(d, x.dataset.o); if (x.dataset.o === "X") x.querySelector("textarea")?.focus(); }
+  else { const el = document.getElementById(x.dataset.jump); if (!el) return; e.preventDefault(); for (let p = el.parentElement; p; p = p.parentElement) if (p.tagName === "DETAILS") p.open = true; el.scrollIntoView({ block: "start", behavior: "smooth" }); }
+});
+document.addEventListener("keydown", e => { const o = e.target.closest && e.target.closest(".opt"); if (o && e.target === o && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); o.click(); } });
+document.addEventListener("input", e => { const ta = e.target.closest && e.target.closest(".opt.own textarea"); if (!ta) return; const d = decs.find(d => d.sec === ta.closest("section")); if (d) { st.customs[d.id] = ta.value; if (!st.choices[d.id]) st.choices[d.id] = "X"; save(); renderDecisions(); } });
+
+// 导出：先「待确认的选择」，再结论汇总，再逐条意见（贴回对话后能直接处理）
+function exportMd() {
+  const c = count(), cell = s => String(s).replace(/\|/g, "\\|").replace(/\n/g, " / "), title = k => byK[k] ? byK[k].dataset.title : k;
+  const L = [`# 评审意见 · ${document.title}`, "",
+    `> 来自 ${SOURCE}。已看 ${c.seen} / ${verdictable.length}：通过 ${c.pass}、有疑问 ${c.ask}、要改 ${c.fix}；评论 ${st.comments.length} 条；待确认点选 ${setCount()} / ${openDecs.length}，没点选的按推荐定稿；已定的 ${fated.length} 项见下；原决定 ${preDecs.length} 项已按推荐先定，老板改过的在表里写明。请逐条处理后更新评审页、PRD 和需求要点。`, "",
+    "## 待确认的选择", "", "| 编号 | 问题 | 我的选择 | 说明 |", "|---|---|---|---|"];
+  fated.forEach(d => { const [tag, note] = d.fate.split("|"), ch = chosen(d), cw = ch && ch !== d.rec ? `，老板改成 ${ch} · ${cell(optLabel(d, ch))}` : "";
+    L.push(`| ${d.id} | ${cell(d.title)} | ${cell(tag)} | ${cell(note || "")}${cell(cw)} |`); });
+  [...openDecs, ...preDecs].forEach(d => { const ch = chosen(d);
+    if (!ch && d.pre) L.push(`| ${d.id} | ${cell(d.title)} | 已按推荐先定 | ${d.rec} · ${cell(optLabel(d, d.rec))}（${cell(d.fate.replace("|", "："))}） |`);
+    else if (!ch) L.push(`| ${d.id} | ${cell(d.title)} | 没选 | 按推荐定稿：${d.rec} · ${cell(optLabel(d, d.rec))} |`);
+    else if (ch === "X") L.push(`| ${d.id} | ${cell(d.title)} | 我自己写 | ${cell(st.customs[d.id] || "（没写内容）")}（推荐是 ${d.rec}） |`);
+    else L.push(`| ${d.id} | ${cell(d.title)} | ${ch} · ${cell(optLabel(d, ch))} | ${ch === d.rec ? "推荐" : "与推荐不同（推荐是 " + d.rec + "）"} |`); });
+  L.push("", "## 结论汇总", "");
+  const rows = verdictable.filter(s => { const k = s.dataset.k; return (st.verdicts[k] && st.verdicts[k] !== "pass") || commentsOf(k).length; });
+  if (rows.length) { L.push("| 位置 | 结论 | 评论 |", "|---|---|---|"); rows.forEach(s => { const k = s.dataset.k; L.push(`| ${cell(s.dataset.title)} | ${VX[st.verdicts[k]] || "没给结论"} | ${commentsOf(k).length} |`); }); }
+  else L.push("_没有要改或有疑问的地方。_");
+  const passed = verdictable.filter(s => st.verdicts[s.dataset.k] === "pass" && !commentsOf(s.dataset.k).length), unseen = verdictable.filter(s => !st.verdicts[s.dataset.k]);
+  if (passed.length) L.push("", `**通过（${passed.length}）**：${passed.map(s => s.dataset.title).join("、")}`);
+  if (unseen.length) L.push("", `**没看（${unseen.length}）**：${unseen.map(s => s.dataset.title).join("、")}`);
+  L.push("", "## 逐条意见", "");
+  const order = items.map(s => s.dataset.k);
+  st.comments.slice().sort((a, b) => order.indexOf(a.target) - order.indexOf(b.target) || a.id - b.id).forEach(cm => {
+    const v = st.verdicts[cm.target]; L.push(`- **[${byK[cm.target] ? title(cm.target) : cm.title + "（位置可能变了）"}]**${v ? `（${VX[v]}）` : ""} ${cm.text.replace(/\n/g, " / ")}`); });
+  if (!st.comments.length) L.push("_没有评论。_");
+  return L.join("\n");
+}
+$("btnExport").onclick = () => { $("out").value = exportMd(); $("dlg").showModal(); };
+$("btnClose").onclick = () => $("dlg").close();
+$("btnCopy").onclick = async () => { try { await navigator.clipboard.writeText($("out").value); } catch (e) { $("out").select(); document.execCommand("copy"); } };
+$("btnDl").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([$("out").value], { type: "text/markdown" })); a.download = SLUG + "-comments.md"; a.click(); };
+$("btnClear").onclick = () => { if (confirm("清空全部评论、结论和决定的选择？")) { st.comments = []; st.verdicts = {}; st.drafts = {}; st.choices = {}; st.customs = {}; save(); document.querySelectorAll(".newbox").forEach(x => x.remove()); render(); $("dlg").close(); } };
+$("btnOpen").onclick = () => { st.only = !st.only; save(); render(); };
+const isDark = () => st.theme ? st.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+const applyTheme = () => { st.theme ? document.documentElement.dataset.theme = st.theme : delete document.documentElement.dataset.theme; };
+$("btnTheme").onclick = () => { st.theme = isDark() ? "light" : "dark"; save(); applyTheme(); };
+stampGroups(); stampVx(); stampO(); document.querySelectorAll("[data-rail]").forEach(renderRail); document.querySelectorAll("[data-mock]").forEach(b => setSt(b, b.dataset.st));
+applyTheme(); render();
+for (const [k, d] of Object.entries(st.drafts)) if (byK[k] && d && d.text) openBox(k, d.edit);
+</script>
+</body>
+</html>

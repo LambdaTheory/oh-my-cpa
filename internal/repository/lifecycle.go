@@ -98,6 +98,17 @@ var TABLE_LIFECYCLES = map[string]TableLifecycle{
 	"quota_lending_managed_proposals": {Kind: LifecycleOwnerBounded, Reason: "one pending confirmation per pool, deleted when it is written, paused or exited"},
 	"quota_lending_daily_counts":      {Kind: LifecyclePermanent, Reason: "one row per card per calendar day, the evidence behind the per-card cap"},
 	"quota_lending_settings":          {Kind: LifecycleReplaced, Reason: "the single settings row, rewritten in place"},
+
+	// Subscription advice. Every row is operator-owned and rewritten in place,
+	// except the two daily records, which exist because they cannot be rebuilt:
+	// a verdict has to hold for several days before it replaces the last one, and
+	// the exhausted-quota failure count outlives the request details behind it.
+	"advice_subscriptions":      {Kind: LifecyclePermanent, Reason: "operator-entered purchase price and granted quota; removed only by the operator"},
+	"advice_card_subscriptions": {Kind: LifecycleReplaced, Reason: "the operator's subscription link for one card, rewritten when it changes"},
+	"advice_catalog":            {Kind: LifecycleReplaced, Reason: "one row per type with the official default and the operator's corrections, rewritten in place"},
+	"advice_settings":           {Kind: LifecycleReplaced, Reason: "the single settings row, rewritten in place"},
+	"advice_daily_results":      {Kind: LifecyclePermanent, Reason: "one verdict per class per day; the stability rule reads the recent ones"},
+	"advice_daily_failures":     {Kind: LifecyclePermanent, Reason: "exhausted-quota failures per card per day; the request details behind them expire"},
 	"quota_observations": {Kind: LifecycleRolling, Reason: "passive quota windows, read as history beside request records",
 		Rules: []LifecycleRule{{Policy: LifecycleQuotaObservations, Expired: `observed_at_ms < ?`}}},
 	"usage_facts_15m":         {Kind: LifecyclePermanent, Reason: "the dashboard's history; about one row per active dimension tuple per quarter hour"},

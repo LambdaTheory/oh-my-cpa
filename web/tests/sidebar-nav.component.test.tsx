@@ -101,7 +101,7 @@ describe('sidebar visibility panel', () => {
       'AI providers', 'OAuth management', 'Key management',
       'Insights',
       'Request Events', 'Cost & Usage', 'Logs', 'Audit trail',
-      'Model Groups', 'Repository keys', 'Quota lending',
+      'Model Groups', 'Repository keys', 'Quota lending', 'Subscription advice',
       'Plugin management', 'Plugin store',
       'Config', 'OMC Settings', 'System Information',
     ]);
@@ -188,7 +188,7 @@ describe('sidebar visibility panel', () => {
     expect(modelGroups.getAttribute('aria-checked')).toBe('false');
     const rail = retainVisibleGroups(buildNavGroups([]), new Set(['/model-groups']));
     expect(rail.find((group) => group.key === 'capabilities')?.items.map((item) => item.key))
-      .toEqual(['/repo-keys', '/quota-lending']);
+      .toEqual(['/repo-keys', '/quota-lending', '/subscription-advice']);
     expect(container.querySelector('[data-testid="sidebar-nav-settings"] .settings-toggle-desc')?.textContent).toBe('1 hidden');
   });
 

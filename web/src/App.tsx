@@ -42,6 +42,7 @@ import {
   ConfigPage,
   OAuthManagementPage,
   QuotaLendingPage,
+  SubscriptionAdvicePage,
   LegacyOAuthManagementRedirect,
   SystemPage,
   PluginsPage,
@@ -49,6 +50,7 @@ import {
   OmcSettingsPage,
 } from './routePages';
 import { QUOTA_LENDING_PATH } from './types/quotaLendingMount';
+import { SUBSCRIPTION_ADVICE_PATH } from './types/subscriptionAdviceMount';
 import { ThemeProvider, ThemeServerSync, useTheme } from './theme/ThemeContext';
 import { I18nProvider, useI18n } from './i18n';
 import { TokenDisplayProvider } from './types/tokenDisplayContext';
@@ -157,6 +159,7 @@ export const AppRoutes: React.FC = () => {
         { path: 'api-keys', element: <ApiKeysPage /> },
         { path: 'repo-keys', element: <RepoKeysPage /> },
         { path: QUOTA_LENDING_PATH, element: <QuotaLendingPage /> },
+        { path: SUBSCRIPTION_ADVICE_PATH, element: <SubscriptionAdvicePage /> },
         { path: 'oauth-management', element: <OAuthManagementPage /> },
         { path: 'auth-files', element: <LegacyOAuthManagementRedirect from="/auth-files" /> },
         { path: 'oauth', element: <LegacyOAuthManagementRedirect from="/oauth" /> },

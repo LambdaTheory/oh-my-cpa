@@ -79,6 +79,7 @@ import {
 import { managedFixtures } from './lending-managed-probes/fixtures.mjs';
 import { customIconLibrary, customIconProbeRoutes, iconPickerStacking, pickerCatalog, pickerProvider, providerIconPick, providerModelPicker } from './probes/providerConsole.mjs';
 import { routePreloading } from './probes/routePreloading.mjs';
+import { subscriptionAdviceReads } from './probes/subscriptionAdvice.mjs';
 import { systemInformationNarrow, systemInformationPage, systemVersionFeedback, systemHealthAnomalies, systemUpdateIndicator, systemFixtures } from './probes/systemInformation.mjs';
 import { SYSTEM_UPDATER_CONTRACT } from './system-updater-fixture.mjs';
 import { configSourceEditor, configSourceFixtures } from './probes/configSourceEditor.mjs';
@@ -323,6 +324,12 @@ export const SCENARIOS = [
       ],
     },
     run: quotaLending,
+  },
+  {
+    id: 'subscription-advice-reads',
+    name: 'the subscription-advice page paints the served coverage and class states, not the preview',
+    options: { viewport: { width: 1440, height: 900 } },
+    run: subscriptionAdviceReads,
   },
   {
     id: 'quota-lending-managed-entry',

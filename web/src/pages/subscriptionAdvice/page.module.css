@@ -1,0 +1,30 @@
+/* The subscription advice page's own surface. The shell owns the page frame until P12-P17 draw the
+   class blocks and the vacuum block; the header's title and small note stay with PageHeader. */
+
+.page {
+  min-width: 0;
+}
+
+/* AC-25: nothing on this screen reads below the secondary step. The shared notice and empty state
+   are built for dense regions where a 10px code and a 13px line are right; here they are the page's
+   own statement, so only this page's descendants raise them. */
+.page :global(.omc-notice-label) {
+  font-size: var(--text-md);
+}
+
+.page :global(.omc-notice-title),
+.page :global(.empty-state-title) {
+  color: var(--fg);
+  font-size: var(--text-base);
+}
+
+/* The sample-data marker: a quiet, bordered line above the grid, so a demonstration visitor
+   reads the stand-in figures as an example rather than as their own quota. */
+.previewNotice {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-surface);
+  color: var(--muted);
+  font-size: var(--text-base);
+}

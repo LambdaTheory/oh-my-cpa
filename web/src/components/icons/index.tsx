@@ -72,6 +72,8 @@ export const CloudUploadOutlined = createIcon(Lucide.CloudUpload, 'anticon-cloud
 export const CompressOutlined = createIcon(Lucide.Minimize2, 'anticon-compress');
 export const ControlOutlined = createIcon(Lucide.Sliders, 'anticon-control');
 export const CopyOutlined = createIcon(Lucide.Copy, 'anticon-copy');
+// The subscription advice rail entry: which plan to buy, so a card rather than another chart.
+export const CreditCardOutlined = createIcon(Lucide.CreditCard, 'anticon-credit-card');
 export const DashboardOutlined = createIcon(Lucide.LayoutDashboard, 'anticon-dashboard');
 export const DatabaseOutlined = createIcon(Lucide.Database, 'anticon-database');
 export const DeleteOutlined = createIcon(Lucide.Trash2, 'anticon-delete');

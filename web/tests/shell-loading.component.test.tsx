@@ -48,13 +48,13 @@ describe('shell placeholder rail', () => {
     window.__OMCPA_CONFIG__ = { demo: false };
     const { container } = mount();
     expect(drawnGroupSizes(container)).toEqual(buildNavGroups([]).map((group) => group.items.length));
-    expect(drawnGroupSizes(container)).toEqual([4, 3, 5, 3, 2, 3]);
+    expect(drawnGroupSizes(container)).toEqual([4, 3, 5, 4, 2, 3]);
   });
 
   it('draws the demonstration rail without the Playground row', () => {
     window.__OMCPA_CONFIG__ = { demo: true };
     const { container } = mount();
     expect(drawnGroupSizes(container)).toEqual(buildNavGroups([]).map((group) => group.items.length));
-    expect(drawnGroupSizes(container)).toEqual([3, 3, 5, 3, 2, 3]);
+    expect(drawnGroupSizes(container)).toEqual([3, 3, 5, 4, 2, 3]);
   });
 });

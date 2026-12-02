@@ -96,6 +96,29 @@ func TestAttachWindowCapacity(t *testing.T) {
 	}
 }
 
+// A Command Code monthly credit window stays out of the estimate, but the
+// console still needs a reason: the window is surfaced with no_reading rather
+// than silently losing its capacity line.
+func TestAttachWindowCapacityNamesCommandCodeMonthlyAsNoReading(t *testing.T) {
+	handler := capacityTestHandler(t)
+	nowMS := time.Now().UnixMilli()
+	resetAtMS := nowMS + 10*24*3600*1000
+	periodHours := 720.0
+	usedPercent := 20.0
+	q := &quota.NormalizedQuota{
+		AuthIndex: "cmc-1", Provider: "commandcode", Status: "healthy", ObservedAtMS: nowMS - 60_000,
+		Windows: []quota.QuotaWindow{{
+			ID: "monthly", Kind: "monthly", Scope: "standard", UsedPercent: &usedPercent,
+			ResetAtMS: &resetAtMS, PeriodHours: &periodHours, ResetAccuracy: "exact",
+		}},
+	}
+	handler.attachWindowCapacity(context.Background(), q, nowMS)
+	window := q.Windows[0]
+	if window.Capacity != nil || window.Usage != nil || window.CapacityUnavailable != quota.CapacityReasonNoReading {
+		t.Fatalf("command code monthly window = %+v, want none with no_reading", window)
+	}
+}
+
 func TestAttachWindowCapacityDetectsMidCycleReset(t *testing.T) {
 	handler := capacityTestHandler(t)
 	ctx := context.Background()

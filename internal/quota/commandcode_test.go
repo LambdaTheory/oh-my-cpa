@@ -68,9 +68,9 @@ func TestParseCommandCodeQuotaProjectsTheCreditsAndSubscriptionDocuments(t *test
 		monthly.ResetAtMS == nil || *monthly.ResetAtMS != wantReset || monthly.ResetAccuracy != "exact" {
 		t.Fatalf("monthly = %+v", monthly)
 	}
-	if !strings.Contains(monthly.Note, "厂商套餐表") || !strings.Contains(monthly.Note, "GOAT") ||
-		!strings.Contains(monthly.Note, "非上游 API 精确值") {
-		t.Fatalf("monthly note = %q, want the plan-table denominator source", monthly.Note)
+	if !strings.Contains(monthly.Note, "按模型不同") || !strings.Contains(monthly.Note, "GOAT") ||
+		!strings.Contains(monthly.Note, "无统一分母") || !strings.Contains(monthly.Note, "估不出") {
+		t.Fatalf("monthly note = %q, want the per-model allowance explanation", monthly.Note)
 	}
 }
 
