@@ -254,6 +254,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.verdict-action {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
 /* The refresh control is a link, not a button: it navigates to the OAuth workspace. It keeps the
    secondary step and the accent ink of other in-page links. */
 .action-link {
@@ -319,6 +325,9 @@
     align-items: flex-start;
   }
 
+  /* The repair control is the cell's "where to go"; at phone width it takes its own line
+     rather than sharing one with the verdict it belongs to (AC-24). */
+  .verdict-action,
   .action-link {
     flex-basis: 100%;
   }

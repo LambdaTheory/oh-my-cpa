@@ -36,16 +36,20 @@ function ActionControl({ action, onFillPrice, refreshPath }: {
   const t = useT();
   if (action === 'price') {
     return (
-      <Button size="small" onClick={onFillPrice} data-advice-action="price">
-        {t('subscription_advice.price_action')}
-      </Button>
+      <span className={styles['verdict-action']}>
+        <Button size="small" onClick={onFillPrice} data-advice-action="price">
+          {t('subscription_advice.price_action')}
+        </Button>
+      </span>
     );
   }
   if (action === 'refresh') {
     return (
-      <Link to={refreshPath} className={styles['action-link']} data-advice-action="refresh">
-        {t('subscription_advice.state.refresh')}
-      </Link>
+      <span className={styles['verdict-action']}>
+        <Link to={refreshPath} className={styles['action-link']} data-advice-action="refresh">
+          {t('subscription_advice.state.refresh')}
+        </Link>
+      </span>
     );
   }
   return null;
