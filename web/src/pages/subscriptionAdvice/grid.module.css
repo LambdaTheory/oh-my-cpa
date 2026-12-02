@@ -78,7 +78,10 @@
 
 /* "Undetermined" and other secondary notes stay at the secondary step. */
 .cell-meta {
-  color: var(--muted);
+  /* AC-25: 13px body text needs 4.5:1. `--muted` reads 3.52 on the dark surface and 4.06 on the
+     light one, so this page's secondary step uses `--fg-2` (6.63 / 7.43) instead. The token
+     itself is shared with other pages and is out of this slice. */
+  color: var(--fg-2);
   font-size: var(--text-md);
 }
 
@@ -106,6 +109,15 @@
 
 .span-covered {
   background: color-mix(in srgb, var(--success) 34%, transparent);
+}
+
+/* A covered stretch read from a prediction, not a measurement, keeps the success tint but takes
+   the same hatch the gap uses. The tint still says "covered"; the hatch says "estimated", so the
+   two are never confused (AC-34). */
+.span-covered[data-advice-evidence='estimated'] {
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--success) 30%, transparent) 0 4px, transparent 4px 8px),
+    color-mix(in srgb, var(--success) 18%, transparent);
 }
 
 /* A gap is the one stretch that needs attention: the danger tint alone says so. A gap estimated

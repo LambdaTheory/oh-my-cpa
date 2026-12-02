@@ -4335,6 +4335,7 @@ export const MS: Readonly<Record<string, string>> = {
   "subscription_advice.class.not_in_advice": "{n} kad di luar cadangan",
   "subscription_advice.state.needs_more": "Kurang {days} hari",
   "subscription_advice.state.cycle_short": "Kumpul {days} hari lagi",
+  "subscription_advice.state.enough": "Cukup",
   "subscription_advice.state.summary": "Belum cukup: {total} kelas, {ready} sudah cukup",
   "subscription_advice.stale.days": "Bacaan terhenti {days} hari",
   "subscription_advice.stale.cards": "{count} kad bacaan terhenti",

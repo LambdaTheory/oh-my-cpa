@@ -120,6 +120,27 @@ describe('subscription advice class grid', () => {
     expect(primary?.textContent).not.toMatch(/Buy |Spend \$/);
   });
 
+  it('a closed direction says enough and keeps its repair control, without a top-up', () => {
+    const { view } = renderGrid(adviceResponse([
+      classBlock({
+        class: 'labor',
+        providers: ['commandcode'],
+        state: 'direction',
+        closed: true,
+        suggestion: null,
+        downgrade: { reasons: ['price_missing'], needs_price: true, needs_refresh: false },
+      }),
+    ]));
+    const labor = view.container.querySelector('[data-advice-class="labor"]') as HTMLElement;
+    // The contract's fourth state combination (§2.2): closed but only a direction drawn, so the
+    // cell states "enough" beside the control it still needs rather than falling blank (AC-52).
+    expect(labor.querySelector('[data-advice-verdict="direction"]')).toBeTruthy();
+    expect(labor.querySelector('[data-advice-enough]')?.textContent).toBe('Enough');
+    expect(within(labor).getByRole('button', { name: 'Enter prices' })).toBeTruthy();
+    expect(labor.querySelector('[data-advice-card]')).toBeNull();
+    expect(labor.textContent).not.toMatch(/Buy |Spend \$|Top up/);
+  });
+
   it('an unjudged class shows a progress bar and the days short, and no suggestion', () => {
     const { view } = renderGrid(adviceResponse([
       classBlock({
@@ -215,6 +236,42 @@ describe('subscription advice class grid', () => {
     expect(background).toContain('var(--accent)');
     expect(background).not.toContain('var(--danger)');
     expect(sheet).toMatch(/\.span-gap\[data-advice-evidence='estimated'\]\s*\{[^}]*repeating-linear-gradient/);
+  });
+
+  it('hatches a covered stretch that is estimated, so an estimate never reads as measured', () => {
+    const { view } = renderGrid(adviceResponse([
+      classBlock({
+        class: 'primary',
+        coverage: [
+          { from_ms: NOW, to_ms: NOW + DAY, kind: 'covered', evidence: 'measured' },
+          { from_ms: NOW + DAY, to_ms: NOW + 2 * DAY, kind: 'covered', evidence: 'estimated' },
+        ],
+      }),
+    ]));
+    const measured = view.container.querySelectorAll('[data-advice-span="covered"]')[0];
+    const estimated = view.container.querySelectorAll('[data-advice-span="covered"]')[1];
+    expect(measured.getAttribute('data-advice-evidence')).toBe('measured');
+    expect(estimated.getAttribute('data-advice-evidence')).toBe('estimated');
+    expect(measured.getAttribute('aria-label')).toBe('Covered · Measured');
+    expect(estimated.getAttribute('aria-label')).toBe('Covered · Estimated');
+    // The sheet draws the difference: only an estimated covered stretch takes the hatch (AC-34).
+    const sheet = fs.readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/pages/subscriptionAdvice/grid.module.css'),
+      'utf8',
+    );
+    expect(sheet).toMatch(/\.span-covered\[data-advice-evidence='estimated'\]\s*\{[^}]*repeating-linear-gradient/);
+  });
+
+  it('paints this page\'s secondary note with a token that meets the 4.5:1 body contrast', () => {
+    // L2: `.cell-meta` holds the 13px "Undetermined" note; `--muted` reads 3.52 on the dark
+    // surface, below AC-25's 4.5:1, so this page uses `--fg-2` (6.63 / 7.43) instead.
+    const sheet = fs.readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/pages/subscriptionAdvice/grid.module.css'),
+      'utf8',
+    );
+    const rule = /\.cell-meta\s*\{([^}]*)\}/.exec(sheet)?.[1] ?? '';
+    expect(rule).toContain('var(--fg-2)');
+    expect(rule).not.toContain('var(--muted)');
   });
 
   it('shows the budget banner only when a budget exists and the suggestion exceeds it', () => {

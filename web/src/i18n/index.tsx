@@ -3582,6 +3582,7 @@ const DICT: Record<string, [string, string]> = {
   'subscription_advice.class.not_in_advice': ['不在建议里 {n} 张', '{n} cards outside the advice'],
   'subscription_advice.state.needs_more': ['还差 {days} 天', '{days} days short'],
   'subscription_advice.state.cycle_short': ['再攒 {days} 天', '{days} more days to collect'],
+  'subscription_advice.state.enough': ['够用', 'Enough'],
   'subscription_advice.state.summary': ['还不够：{total} 类里 {ready} 类够了', 'Not enough yet: {total} classes, {ready} ready'],
   'subscription_advice.stale.days': ['读数断了 {days} 天', 'Readings stopped {days} days ago'],
   'subscription_advice.stale.cards': ['{count} 张卡读数断了', '{count} cards have stopped reporting'],

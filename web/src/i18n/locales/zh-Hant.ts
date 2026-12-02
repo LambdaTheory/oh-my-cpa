@@ -4335,6 +4335,7 @@ export const ZH_HANT: Readonly<Record<string, string>> = {
   "subscription_advice.class.not_in_advice": "不在建議裡 {n} 張",
   "subscription_advice.state.needs_more": "還差 {days} 天",
   "subscription_advice.state.cycle_short": "再攢 {days} 天",
+  "subscription_advice.state.enough": "夠用",
   "subscription_advice.state.summary": "還不夠：{total} 類裡 {ready} 類夠了",
   "subscription_advice.stale.days": "讀數斷了 {days} 天",
   "subscription_advice.stale.cards": "{count} 張卡讀數斷了",

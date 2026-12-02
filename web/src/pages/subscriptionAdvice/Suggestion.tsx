@@ -58,20 +58,34 @@ function ActionControl({ action, onFillPrice, refreshPath }: {
 /**
  * The verdict of a judged class, or nothing.
  *
- * Four states, one per cell (AC-52). A closed class writes no top-up at all, so it draws nothing
- * here: the solid cell frame and the coverage bar already say it is fine, and a "good" label
- * would only repeat them (AC-30). A direction is a dashed block naming the side and carrying the
+ * Four states, one per cell (AC-52). A closed class writes no top-up at all: `enough` draws
+ * nothing, because the solid cell frame and the coverage bar already say it is fine and a "good"
+ * label would only repeat them (AC-30). A closed `direction` is the exception the contract names
+ * (§2.2): it says "enough" beside its remaining downgrade control, still without a top-up, so the
+ * cell is not left blank. An open direction is a dashed block naming the side and carrying the
  * repair control; a full suggestion is a solid block with the card, quantity, spend and gain. An
  * unjudged class keeps its progress bar and its own control, so it draws nothing here either.
  */
 export const Suggestion: React.FC<SuggestionProps> = ({ block, onFillPrice, refreshPath }) => {
   const t = useT();
   if (block.state === 'unknown') return null;
-  if (isClosed(block)) return null;
+  const action = describeAction(block);
+  if (isClosed(block)) {
+    if (block.state !== 'direction') return null;
+    return (
+      <div className={clsx(styles.verdict, styles['verdict-direction'])} data-advice-verdict="direction">
+        <div className={styles['verdict-main']}>
+          <span className={styles['verdict-side']} data-advice-enough="true">
+            {t('subscription_advice.state.enough')}
+          </span>
+          <ActionControl action={action} onFillPrice={onFillPrice} refreshPath={refreshPath} />
+        </div>
+      </div>
+    );
+  }
   if (block.state === 'enough') return null;
   if (!block.suggestion) return null;
 
-  const action = describeAction(block);
   const stale = staleCards(block);
   const side = topupSide(block);
 
