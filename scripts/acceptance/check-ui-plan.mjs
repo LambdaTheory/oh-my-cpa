@@ -210,6 +210,17 @@ const SCENARIO_PATHS = [
     prefix: 'web/src/pages/quota/',
     scenarios: ['quota-lending', 'oauth-management', 'oauth-vertex-import', 'oauth-model-rules', 'oauth-token-capacity', 'oauth-authorization-outcomes', 'oauth-workspace-scale', 'oauth-plugin-connections', 'overlay-back', 'mobile-console'],
   },
+  // The subscription-advice page and the mounts that reach it. One scenario owns the page: it
+  // proves the screen comes from the served read rather than the preview, and it goes through the
+  // rail so the navigation entry is covered too.
+  {
+    prefix: 'web/src/pages/subscriptionAdvice/',
+    scenarios: ['subscription-advice-reads'],
+  },
+  {
+    prefix: 'web/src/types/subscriptionAdvice',
+    scenarios: ['subscription-advice-reads'],
+  },
   // The managed-lending surfaces live under the lending page but are their own scenarios: the four
   // state bars, the phone fold, the OAuth entry's marker, and the settings group that turns the two
   // buttons on. `web/src/pages/quota/` stays the advice page's rule.

@@ -946,6 +946,27 @@ The old `/oauth`, `/auth-files` and `/quota` routes are retained only as
 parameter-safe replacement redirects. They preserve documented filter and
 connection intent while dropping callback, state, session and code material.
 
+### Subscription advice (retained scope)
+
+`/subscription-advice` answers one question from what the deployment already holds: is a
+class of card's quota enough for its need, and if not, which subscription to buy and how
+many. The page reads four endpoints (`internal/api/subscription_advice.go`): the main
+verdict, the vacuum timeline at the requested horizon, the official catalogue, and the
+one-line summary the OAuth header shows. Each response is a hand-written DTO allowlist with
+no credential file name, e-mail, key or target URL.
+
+Every read recomputes on the request from the discovered roster, the operator's
+subscriptions and card links, the stored whole-card quota readings and the recorded usage.
+Nothing here opens a gateway connection, triggers a refresh, or writes CPA configuration
+(AC-29): the section gives advice only, and an operator decides what to buy (AC-20). The
+daily task (P7) is deferred, so there is no stored daily result to read yet - two loads
+minutes apart can disagree as readings arrive, which is the accepted cost of computing live.
+
+The page's default reader calls these endpoints. A read that throws, or a demonstration
+whose served dataset predates the advice seed, falls back to a labelled preview, and the
+page marks that reading as sample data so its figures are never taken for the visitor's own
+quota. A main answer carrying `readings_absent` is the real empty state, not a fallback.
+
 ### Logs and the audit trail: three records, kept apart
 
 The Logs page (`/logs`, with `?source=service`) reads the two log records and mounts only

@@ -4,20 +4,18 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/advice"
 )
 
-// CapacityMinUsedPercent is the lowest used share an estimate is derived from.
-// Upstream reports whole percentage points, so the reading is only known to
-// within half a point: at 5% the estimate is already uncertain by a tenth, and
-// below it the division amplifies rounding into a figure that reads as precise
-// while being off by a multiple.
-const CapacityMinUsedPercent = 5.0
+// CapacityMinUsedPercent and capacityMinPricedShare name the estimate's two
+// gates. The values live in the advice package's limits so the capacity page and
+// the subscription advice's evidence panel cannot drift onto different
+// thresholds; these aliases keep the quota package's public name for callers
+// that already read it.
+const CapacityMinUsedPercent = advice.CapacityMinUsedPercent
 
-// capacityMinPricedShare is the share of a cycle's requests that must carry a
-// cost snapshot before a dollar estimate is given. Unpriced requests add
-// nothing to the cost sum, so a lower share would understate the capacity
-// without saying so; the token estimate does not depend on prices and stays.
-const capacityMinPricedShare = 0.95
+const capacityMinPricedShare = advice.CapacityMinPricedShare
 
 // capacityResetTolerancePercent absorbs upstream rounding when an earlier
 // reading of the same cycle is compared with the current one.
@@ -33,6 +31,14 @@ const capacityRollingBoundaryToleranceMS int64 = 2000
 
 // usedPercentHalfStep is half of the one-point granularity upstream reports.
 const usedPercentHalfStep = 0.5
+
+// capacityMonthlyStartUncertaintyHours bounds how far the real billing cycle can
+// start from the instant a monthly window derives as reset minus period. OpenCode
+// and Command Code state a 720-hour stand-in for a calendar month, so a 28- or
+// 31-day cycle puts the derived start up to two days away from the true one, and
+// the recorded usage of the interval therefore covers a slightly different span
+// than the reading's used share describes.
+const capacityMonthlyStartUncertaintyHours = 48.0
 
 // Reasons a window carries no capacity estimate. They are wire values the
 // console maps to its own copy.
@@ -53,7 +59,9 @@ const (
 	// CapacityReasonStale: the windows were kept from an earlier observation
 	// because the credential is disabled or its refresh failed.
 	CapacityReasonStale = "stale"
-	// CapacityReasonNoReading: upstream published no used share for the window.
+	// CapacityReasonNoReading: upstream published no used share for the window, or
+	// the window has no common denominator to scale that share by (Command Code's
+	// monthly credit window, whose allowance differs by model).
 	CapacityReasonNoReading = "no_reading"
 	// CapacityReasonLowUsage: the used share is below CapacityMinUsedPercent.
 	CapacityReasonLowUsage = "low_usage"
@@ -102,24 +110,62 @@ type ObservedWindows struct {
 // SupportsWindowCapacity identifies supported global or model-metered windows.
 // Scoped windows still need a complete mapping before any usage is counted;
 // a feature allowance has no model-only numerator and stays unsupported.
+//
+// OpenCode and Command Code meter one subscription allowance across fixed
+// windows, so their standard windows estimate on the same terms as Codex's and
+// Claude's. Three shapes stay out: OpenCode's rolling window, which carries no
+// fixed period (WindowCycleRange still reports rolling_window for it); a
+// Command Code monthly credit window, whose allowance is per model rather than
+// one plan-level denominator, so no whole-window size can be derived from the
+// used share; and any window whose scope metadata or period is incomplete.
 func SupportsWindowCapacity(provider string, window QuotaWindow) bool {
-	if provider != "codex" && provider != "claude" && provider != "antigravity" {
+	switch provider {
+	case "codex", "claude", "antigravity":
+		if window.Scope == "model" || provider == "antigravity" && window.Scope == "group" {
+			return true
+		}
+		if provider == "antigravity" || window.Scope != "standard" || window.Model != "" {
+			return false
+		}
+		switch window.Kind {
+		case "five_hour", "daily", "weekly", "monthly":
+			return true
+		}
+		return window.ID == "five_hour" || window.ID == "seven_day"
+	case "opencode", "commandcode":
+		// Both readers emit standard-scope windows with no model or family
+		// metadata; anything scoped has no single allowance to scale to.
+		if window.Scope != "standard" || window.Model != "" || len(window.ModelFamilies) > 0 {
+			return false
+		}
+		// The reader must supply the period itself: a window without one has no
+		// cycle length to scale the recorded usage up to.
+		if window.PeriodHours == nil || *window.PeriodHours <= 0 {
+			return false
+		}
+		switch window.Kind {
+		case "five_hour", "weekly":
+			return true
+		case "monthly":
+			// Only OpenCode publishes one monthly allowance per subscription.
+			// Command Code's monthly credits are granted per model, so its used
+			// share has no single denominator the token total can be scaled by.
+			return provider == "opencode"
+		}
 		return false
 	}
-	if window.Scope == "model" || provider == "antigravity" && window.Scope == "group" {
-		return true
+	return false
+}
+
+// WindowCapacityWithheldReason names the cause for a window that is not
+// estimable but would otherwise look estimable: without it the console shows no
+// capacity line at all, and the operator cannot tell that a figure was withheld
+// deliberately. A window with no stated cause still renders no line.
+func WindowCapacityWithheldReason(provider string, window QuotaWindow) string {
+	if provider == "commandcode" && window.Kind == "monthly" {
+		return CapacityReasonNoReading
 	}
-	if provider == "antigravity" {
-		return false
-	}
-	if window.Scope != "standard" || window.Model != "" {
-		return false
-	}
-	switch window.Kind {
-	case "five_hour", "daily", "weekly", "monthly":
-		return true
-	}
-	return window.ID == "five_hour" || window.ID == "seven_day"
+	return ""
 }
 
 // WindowCycleRange returns the half-open range of recorded usage that the
@@ -186,6 +232,28 @@ func WindowTrailingUsageRange(window QuotaWindow, observedAtMS int64) (fromMS, t
 	return observedAtMS - periodMS, observedAtMS, true
 }
 
+// capacityStartUncertaintyPercent is the relative uncertainty the estimate
+// inherits because its cycle start is derived from an approximated period. It is
+// a fraction of the period, not a percentage, so it adds to the shared rounding
+// term before the result is rounded to one decimal.
+//
+// Only OpenCode's monthly window qualifies: it states 720 hours for a calendar
+// month the vendor resets on its own billing cycle, so the derived start sits up
+// to capacityMonthlyStartUncertaintyHours away from the real one and the
+// recorded usage covers a slightly different interval than the used share
+// describes. Command Code's monthly window states the same stand-in period, but
+// it is never estimated (its allowance is per model), so it carries no term.
+func capacityStartUncertaintyPercent(provider string, window QuotaWindow) float64 {
+	if provider != "opencode" {
+		return 0
+	}
+	if window.Kind != "monthly" || window.PeriodHours == nil || *window.PeriodHours <= 0 ||
+		math.IsNaN(*window.PeriodHours) || math.IsInf(*window.PeriodHours, 0) {
+		return 0
+	}
+	return capacityMonthlyStartUncertaintyHours / *window.PeriodHours
+}
+
 // PeakUsedPercent returns the highest used share earlier observations reported
 // for the window while inside [fromMS, toMS).
 func PeakUsedPercent(history []ObservedWindows, windowID string, fromMS, toMS int64) *float64 {
@@ -209,7 +277,17 @@ func PeakUsedPercent(history []ObservedWindows, windowID string, fromMS, toMS in
 
 // EstimateWindowCapacity scales a cycle's recorded usage to the whole window.
 // earlierPeak is the highest used share seen earlier in the same cycle, or nil.
-func EstimateWindowCapacity(window QuotaWindow, usage WindowUsage, earlierPeak *float64) (*WindowCapacity, string) {
+//
+// provider decides one extra term in the error: OpenCode states its monthly
+// period as a 720-hour stand-in for the vendor's billing cycle, so the derived
+// cycle start can be off by up to capacityMonthlyStartUncertaintyHours and the
+// estimate inherits that share of the period as relative uncertainty. Codex,
+// Claude and Antigravity state the period their payload meters, so their
+// estimates and their error figures stay exactly as before.
+func EstimateWindowCapacity(provider string, window QuotaWindow, usage WindowUsage, earlierPeak *float64) (*WindowCapacity, string) {
+	if provider == "commandcode" && window.Kind == "monthly" {
+		return nil, CapacityReasonNoReading
+	}
 	if window.HasIncompleteHistory {
 		return nil, CapacityReasonHistoryUnavailable
 	}
@@ -231,11 +309,19 @@ func EstimateWindowCapacity(window QuotaWindow, usage WindowUsage, earlierPeak *
 	}
 
 	scale := 100 / usedPercent
+	// Two independent sources move this estimate. Upstream rounds the used share
+	// to whole points, and an approximated monthly period moves the cycle start
+	// the numerator is measured from. Each term is a worst-case bound rather than
+	// a standard deviation, so the bounds add: a root-sum-square would assume
+	// random, independent errors and can understate a hard bound the page states
+	// as "±X%". The rounding term keeps its existing formula unchanged.
+	errorPercent := usedPercentHalfStep/(usedPercent-usedPercentHalfStep) +
+		capacityStartUncertaintyPercent(provider, window)
 	capacity := &WindowCapacity{
 		Tokens:       int64(math.Round(float64(usage.Tokens) * scale)),
 		Basis:        "current_cycle",
 		ObservedAtMS: usage.ToMS, FromMS: usage.FromMS,
-		ErrorPercent: math.Round(usedPercentHalfStep/(usedPercent-usedPercentHalfStep)*1000) / 10,
+		ErrorPercent: math.Round(errorPercent*1000) / 10,
 	}
 	if float64(usage.PricedRequests) >= float64(usage.Requests)*capacityMinPricedShare {
 		costNanos := int64(math.Round(float64(usage.CostNanos) * scale))

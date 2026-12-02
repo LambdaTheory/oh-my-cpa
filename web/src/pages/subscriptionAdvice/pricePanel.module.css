@@ -1,0 +1,294 @@
+/* The fill-price panel: one drawer listing every card by class.
+
+   Everything here reads at the secondary step or larger (AC-25): captions and field labels are
+   13px, card names and figures 14px, section headings 16px. Colours come from the console's
+   tokens, so both themes share one declaration. Under 760px each subscription row stacks its
+   figures under its cards and the whole drawer never forces a horizontal scroll (AC-24). */
+
+.drawer-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* The one sentence in the head that says everything may be left blank; the defaults themselves
+   are expressed by each control's value, not by a "if blank …" note beside it (AC-14, AC-30). */
+.drawer-note {
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  font-weight: 400;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+/* The read-only classification: provider → class, with no model-group choice (AC-42, AC-48). */
+.classification {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--surface-2);
+  min-width: 0;
+}
+
+.classification-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.classification-title {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.classification-note {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+.classification-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.classification-name {
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.classification-providers {
+  margin: 0;
+  font-size: var(--text-base);
+  color: var(--fg-2);
+  word-break: break-word;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* One subscription's editor. It carries its own price and grant once, however many cards share
+   it; the cards list inside only repeats a name and a quality factor (AC-60). */
+.sub-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.sub-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* The operator's state control plus, for an official default, its checked day and vendor link
+   (AC-15, AC-48). The three states and the verification date stay on one wrapping row. */
+.status-control {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.status-date {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-family: inherit;
+  min-width: 0;
+}
+
+.status-official {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.status-text {
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+.status-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-md);
+  color: var(--link);
+}
+
+.sub-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* One card inside a subscription: its name, its own quality factor, and the subscription it
+   belongs to. The name and the two controls share one wrapping row on a wide screen. */
+.card-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.card-name {
+  flex: 1 1 120px;
+  min-width: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.card-quality {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.card-quality-label {
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+.card-subscription {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+/* The price and grant, once per subscription. They stack under the cards on a narrow screen. */
+.sub-figures {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.figure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.figure-label {
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+.figure-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.figure-unit {
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+/* Budget, next-cycle usage and the three alert switches (AC-48). */
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.setting-label {
+  flex: 0 0 auto;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.setting-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.setting-unit {
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+.alert-switches {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.alert-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-md);
+  color: var(--fg);
+}
+
+.footer-note {
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+/* AC-24: at phone width the two figures stack and nothing forces a horizontal scroll. */
+@media (max-width: 760px) {
+  .sub-figures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .card-name {
+    flex-basis: 100%;
+  }
+}

@@ -85,10 +85,10 @@ describe('Capabilities group', () => {
     const capabilities = buildNavGroups([]).find((group) => group.key === 'capabilities');
     expect(capabilities?.labelKey).toBe('nav.group.capabilities');
     expect(capabilities?.items.map((item) => item.key)).toEqual([
-      '/model-groups', '/repo-keys', '/quota-lending',
+      '/model-groups', '/repo-keys', '/quota-lending', '/subscription-advice',
     ]);
     expect(capabilities?.items.map((item) => item.labelKey)).toEqual([
-      'nav.model_groups', 'repo_keys.title', 'nav.quota_lending',
+      'nav.model_groups', 'repo_keys.title', 'nav.quota_lending', 'nav.subscription_advice',
     ]);
   });
 
@@ -97,7 +97,7 @@ describe('Capabilities group', () => {
     const groups = buildNavGroups([]);
     expect(navKeys(groups)).not.toContain('/playground');
     expect(groups.find((group) => group.key === 'capabilities')?.items.map((item) => item.key)).toEqual([
-      '/model-groups', '/repo-keys', '/quota-lending',
+      '/model-groups', '/repo-keys', '/quota-lending', '/subscription-advice',
     ]);
     window.__OMCPA_CONFIG__ = { demo: false };
   });
@@ -115,7 +115,7 @@ describe('Capabilities group', () => {
       '/dashboard', '/agent', '/playground', '/model-square',
       '/ai-providers', '/oauth-management', '/api-keys',
       '/insights', '/usage/events', '/pricing', '/logs', '/audit',
-      '/model-groups', '/repo-keys', '/quota-lending',
+      '/model-groups', '/repo-keys', '/quota-lending', '/subscription-advice',
       '/plugins', '/plugins/store',
       '/config', '/omc-settings', '/system',
     ]);
@@ -147,7 +147,10 @@ describe('Capabilities group', () => {
   });
 
   it('drops the Capabilities heading when its every entry is hidden', () => {
-    const visible = retainVisibleGroups(buildNavGroups([]), new Set(['/model-groups', '/repo-keys', '/quota-lending']));
+    const visible = retainVisibleGroups(
+      buildNavGroups([]),
+      new Set(['/model-groups', '/repo-keys', '/quota-lending', '/subscription-advice']),
+    );
     expect(visible.map((group) => group.key)).toEqual(['operate', 'gateway', 'observe', 'plugins', 'control']);
   });
 });

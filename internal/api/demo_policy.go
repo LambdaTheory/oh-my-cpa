@@ -271,6 +271,17 @@ var demoPolicy = []demoPolicyRule{
 	{http.MethodGet, "/api/v1/management/quota", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/quota/{authIndex}", demoAllow, ""},
 	{http.MethodPost, "/api/v1/management/quota/refresh", demoAllow, ""},
+	// Subscription advice. The four reads recompute from the fixture's own stored
+	// material and reach no gateway. Only the settings row is writable in the
+	// demo; prices and catalog edits are OMC-owned but the demo leaves them out,
+	// and nothing here writes CPA.
+	{http.MethodGet, "/api/v1/management/subscription-advice", demoAllow, ""},
+	{http.MethodGet, "/api/v1/management/subscription-advice/vacuum", demoAllow, ""},
+	{http.MethodGet, "/api/v1/management/subscription-advice/catalog", demoAllow, ""},
+	{http.MethodGet, "/api/v1/management/subscription-advice/summary", demoAllow, ""},
+	{http.MethodPut, "/api/v1/management/subscription-advice/settings", demoAllow, ""},
+	{http.MethodPut, "/api/v1/management/subscription-advice/prices", demoRefuse, "editing subscription prices is unavailable in the demo"},
+	{http.MethodPut, "/api/v1/management/subscription-advice/catalog", demoRefuse, "editing the subscription catalogue is unavailable in the demo"},
 	// Managed lending's reads are answered from the demo's own empty state; every
 	// write would need a real gateway credential to act on.
 	{http.MethodGet, "/api/v1/management/quota/lending/managed", demoAllow, ""},

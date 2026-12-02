@@ -346,6 +346,17 @@ keeps the two sections separate and ordered (AC-13). Browser geometry and the li
 type-and-contrast floor for the page stay in the `quota-lending` scenario; the header entry
 and the dense row stay there and in the OAuth management scenario.
 
+The subscription-advice section's claims live at four layers. `internal/api/subscription_advice_test.go`
+owns the cross-class share arithmetic, the wire allowlist, the empty state, the summary fallback and
+the promise that a read reaches no gateway; the `internal/advice` table-driven suites own the pure
+computation (classification, readiness, demand, closure, vacuum). `scripts/test-subscription-advice-*.ts`
+own the grid, evidence, price and vacuum derivations, and
+`web/tests/subscription-advice-*.component.test.tsx` own the rendered cells, evidence panel, price
+drawer and vacuum board. The `subscription-advice-reads` probe owns the browser claim the lower layers
+cannot make: that the page's numbers come from the served read rather than the preview - it serves a
+coverage count the preview does not carry and requires the screen to paint it, with each class cell
+showing the state the response named and the sample-data marker staying off.
+
 `web/tests/list-view-preferences.component.test.tsx` owns OAuth view parsing,
 saved filter/sort/page-size restoration with a fresh QueryClient, explicit-link
 precedence, persisted reset, refused-write rollback and usable URL-only controls

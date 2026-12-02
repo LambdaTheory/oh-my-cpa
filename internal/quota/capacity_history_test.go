@@ -83,7 +83,7 @@ func TestPreviousWindowObservationDoesNotResurrectSupersededScope(t *testing.T) 
 func TestEstimateWindowCapacityResetEvidencePrecedesMissingReading(t *testing.T) {
 	window := capacityWindow(0)
 	window.HasMidCycleReset, window.UsedPercent = true, nil
-	if _, reason := EstimateWindowCapacity(window, WindowUsage{}, nil); reason != CapacityReasonResetMidCycle {
+	if _, reason := EstimateWindowCapacity("codex", window, WindowUsage{}, nil); reason != CapacityReasonResetMidCycle {
 		t.Fatalf("unsafe fallback reason=%q", reason)
 	}
 }

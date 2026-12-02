@@ -14,6 +14,12 @@ import type {
 } from '../types/repoKeys';
 import type { CustomIcon } from '../types/customIcons';
 import type { InstalledFont } from '../types/fonts';
+import type {
+  SubscriptionAdviceResponse,
+  SubscriptionAdviceCatalogResponse,
+  SubscriptionAdviceSummaryResponse,
+  SubscriptionAdviceVacuumResponse,
+} from '../types/subscriptionAdvice';
 import { getAppConfig } from '../types/config';
 import { isDemoMode } from '../types/demoMode';
 import {
@@ -1679,5 +1685,27 @@ export const api = {
     return request<FeishuTestResponse>('/feishu/prediction-test', {
       method: 'POST',
     });
+  },
+
+  // Subscription advice's four read-only endpoints (P8). Each recomputes from the
+  // deployment's own stored material on the server, so the page never triggers a
+  // quota refresh or reaches the gateway (AC-29). The main read answers a
+  // `{ code: 'readings_absent' }` body when no usable reading exists; the caller
+  // distinguishes that by the absence of `classes`, not by a thrown error.
+  async getSubscriptionAdvice(): Promise<SubscriptionAdviceResponse | null> {
+    return request<SubscriptionAdviceResponse | null>('/management/subscription-advice');
+  },
+
+  async getSubscriptionAdviceVacuum(rangeDays?: number): Promise<SubscriptionAdviceVacuumResponse> {
+    const suffix = rangeDays && rangeDays > 0 ? `?range_days=${encodeURIComponent(rangeDays)}` : '';
+    return request<SubscriptionAdviceVacuumResponse>(`/management/subscription-advice/vacuum${suffix}`);
+  },
+
+  async getSubscriptionAdviceSummary(): Promise<SubscriptionAdviceSummaryResponse> {
+    return request<SubscriptionAdviceSummaryResponse>('/management/subscription-advice/summary');
+  },
+
+  async getSubscriptionAdviceCatalog(): Promise<SubscriptionAdviceCatalogResponse> {
+    return request<SubscriptionAdviceCatalogResponse>('/management/subscription-advice/catalog');
   },
 };

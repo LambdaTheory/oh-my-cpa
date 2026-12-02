@@ -112,6 +112,14 @@ var QUERY_READABLE_TABLES = map[string][]string{
 	"quota_lending_write_snapshots":   nil,
 	"quota_lending_adjustments":       nil,
 	"quota_lending_priority_baseline": nil,
+	// Subscription advice holds operator-entered prices and granted amounts, not
+	// credentials; the reader never selects an auth file name or key.
+	"advice_subscriptions":      nil,
+	"advice_card_subscriptions": nil,
+	"advice_catalog":            nil,
+	"advice_settings":           nil,
+	"advice_daily_results":      nil,
+	"advice_daily_failures":     nil,
 }
 
 // QUERY_HIDDEN_TABLES are never readable, with the reason recorded for the next reviewer.
