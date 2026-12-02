@@ -251,6 +251,19 @@ export function defaultRoutes() {
     // state), and the migration starts every deployment at the 'all' notification level.
     [(url, method) => method === 'GET' && url.pathname.endsWith('/management/quota/lending/settings'),
       () => ({ enabled: false, enabled_source: 'web', web_enabled: false, notification_level: 'all' })],
+    // The subscription-advice page reads four endpoints. A scenario about the page
+    // declares its own bodies so it can prove the screen came from the response;
+    // every other scenario that reaches the page gets the empty state here rather
+    // than an undeclared-fixture 501. The main read's `readings_absent` shape is
+    // the handler's own answer when no usable reading exists.
+    [(url, method) => method === 'GET' && url.pathname.endsWith('/management/subscription-advice'),
+      () => ({ code: 'readings_absent', generated_at_ms: Date.now() })],
+    [(url, method) => method === 'GET' && url.pathname.endsWith('/management/subscription-advice/vacuum'),
+      () => ({ generated_at_ms: Date.now(), window_days: 7, today_ms: 0, classes: [] })],
+    [(url, method) => method === 'GET' && url.pathname.endsWith('/management/subscription-advice/summary'),
+      () => ({ needs_topup_classes: 0, unreadable: false })],
+    [(url, method) => method === 'GET' && url.pathname.endsWith('/management/subscription-advice/catalog'),
+      () => ({ generated_at_ms: Date.now(), entries: [] })],
     [(url, method) => method === 'GET' && url.pathname.endsWith('/management/providers'), () => ({ providers: [], total: 0 })],
     [(url, method) => method === 'GET' && url.pathname.endsWith('/health'), () => ({ cpa_connected: true, version: 'probe', status: 'ok' })],
     [(url, method) => method === 'GET' && url.pathname === '/omc/api/healthz', () => ({ cpa_connected: true, version: 'probe', status: 'ok' })],

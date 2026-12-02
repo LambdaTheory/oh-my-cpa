@@ -1,0 +1,346 @@
+/* The subscription advice main screen: two class cells sharing one window.
+
+   Everything here reads at the secondary step or larger (AC-25): the body is 14px, captions and
+   labels are 13px, and nothing on this screen drops to 12px or below. Colours come from the
+   console's tokens, so both themes are drawn from the same declarations. */
+
+.grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* One banner at most, above the cells; it states a budget overrun and never covers a cell. */
+.budget-notice {
+  margin: 0;
+}
+
+/* The one page-top count of classes still without a conclusion (AC-8). It is a count, not a
+   verdict: each cell still carries its own progress and control. */
+.summary {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--text-base);
+}
+
+/* Two cells side by side on a wide screen, one under the other once they no longer fit. The
+   minmax floor is what makes that switch happen without a horizontal scroll anywhere. */
+.cells {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  min-width: 0;
+}
+
+/* A direction or an unjudged class has no conclusion, so its frame is dashed (AC-52). The shape
+   carries the difference, never a label restating it. */
+.cell-dashed {
+  border-style: dashed;
+}
+
+.cell-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.cell-name {
+  color: var(--fg);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.providers {
+  color: var(--fg-2);
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+.cell-count {
+  color: var(--fg-2);
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+}
+
+/* "Undetermined" and other secondary notes stay at the secondary step. */
+.cell-meta {
+  /* AC-25: 13px body text needs 4.5:1. `--muted` reads 3.52 on the dark surface and 4.06 on the
+     light one, so this page's secondary step uses `--fg-2` (6.63 / 7.43) instead. The token
+     itself is shared with other pages and is out of this slice. */
+  color: var(--fg-2);
+  font-size: var(--text-md);
+}
+
+/* The coverage track: one row of spans over the shared window. Each span is placed by inline
+   left/width percentages, so the same markup draws every window length. */
+.coverage {
+  position: relative;
+  height: 22px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--border);
+}
+
+.span-covered,
+.span-gap,
+.span-labor-covers {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.span-covered {
+  background: color-mix(in srgb, var(--success) 34%, transparent);
+}
+
+/* A covered stretch read from a prediction, not a measurement, keeps the success tint but takes
+   the same hatch the gap uses. The tint still says "covered"; the hatch says "estimated", so the
+   two are never confused (AC-34). */
+.span-covered[data-advice-evidence='estimated'] {
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--success) 30%, transparent) 0 4px, transparent 4px 8px),
+    color-mix(in srgb, var(--success) 18%, transparent);
+}
+
+/* A gap is the one stretch that needs attention: the danger tint alone says so. A gap estimated
+   rather than measured keeps the tint but adds the hatch, so the two are never confused. */
+.span-gap {
+  background: color-mix(in srgb, var(--danger) 42%, transparent);
+}
+
+.span-gap[data-advice-evidence='estimated'] {
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--danger) 30%, transparent) 0 4px, transparent 4px 8px),
+    color-mix(in srgb, var(--danger) 20%, transparent);
+}
+
+/* Labour covering a planning gap is not a gap, so it takes the accent side rather than danger. */
+.span-labor-covers {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.span-label {
+  padding: 0 6px;
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+/* Progress toward the first complete cycle, and the day count beside it (AC-8). */
+.readiness-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.progress-track {
+  flex: 1 1 140px;
+  height: 8px;
+  min-width: 80px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--border);
+}
+
+.progress-fill {
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: var(--accent);
+}
+
+.readiness-text {
+  color: var(--fg);
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+}
+
+.readiness-note {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--text-base);
+}
+
+/* "N of which M topped", measured and estimated on one line, separated by the gap only. */
+.topped-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The class's credentials, one per row. A row names the card and nothing else at P12; the
+   reading bars and the per-card numbers belong to P13's evidence and P16's timeline. */
+.cards {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border-soft);
+}
+
+.card {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--fg);
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+.card:last-child {
+  border-bottom: 0;
+}
+
+/* The verdict block. A direction is dashed and quiet; a full suggestion is solid and carries the
+   card, quantity, spend and gain on one readable line. */
+.verdict {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.verdict-direction {
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.verdict-advice {
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+}
+
+.verdict-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-width: 0;
+}
+
+.verdict-side {
+  color: var(--fg);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.verdict-card {
+  color: var(--fg);
+  font-size: var(--text-base);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.verdict-figure,
+.verdict-note {
+  color: var(--fg-2);
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+}
+
+.verdict-action {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+/* The refresh control is a link, not a button: it navigates to the OAuth workspace. It keeps the
+   secondary step and the accent ink of other in-page links. */
+.action-link {
+  color: var(--accent);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* The unclassified line: its own row under both cells, outside either card count. */
+.unclassified {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--text-base);
+}
+
+.unclassified-title {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.unclassified-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.unclassified-providers {
+  overflow-wrap: anywhere;
+}
+
+/* Phone width (AC-24): one cell per row, and within a cell the class name and its status on one
+   line, the coverage bar on its own line, the verdict on one line, the departure control on its
+   own line. Nothing here may overflow the viewport, so every group wraps rather than widens. */
+@media (max-width: 760px) {
+  .cells {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cell {
+    padding: 12px;
+  }
+
+  .cell-head {
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  .cell-head .cell-name {
+    flex: none;
+  }
+
+  .cell-head .providers {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .verdict-main {
+    align-items: flex-start;
+  }
+
+  /* The repair control is the cell's "where to go"; at phone width it takes its own line
+     rather than sharing one with the verdict it belongs to (AC-24). */
+  .verdict-action,
+  .action-link {
+    flex-basis: 100%;
+  }
+}

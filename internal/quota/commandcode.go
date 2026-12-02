@@ -182,8 +182,10 @@ func commandCodeRateLimitWindow(id, label, kind string, periodHours float64, raw
 // reports only the REMAINING monthly credits, so the used amount is derived the
 // way the vendor CLI derives its own usage bar: pool =
 // max(allowance, remaining) + purchased, used = pool - (remaining + purchased).
-// A plan outside the vendor table has no denominator; its window states the
-// remaining credits in the note instead of inventing a percentage.
+// The plan table's figure is one low-credit model's monthly allowance, not the
+// plan's whole allowance, so the share it yields is only a rough reference and
+// the window is never scaled to a capacity estimate. A plan outside the vendor
+// table has no figure at all; its window states the remaining credits instead.
 func commandCodeMonthlyWindow(planID, planName string, allowance float64, monthlyCredits, purchasedCredits *float64, subscription rawCommandCodeSubscription, nowMS int64) *QuotaWindow {
 	if monthlyCredits == nil {
 		return nil
@@ -211,9 +213,10 @@ func commandCodeMonthlyWindow(planID, planName string, allowance float64, monthl
 			window.RemainingPercent = floatPointer(100 - usedPercent)
 		}
 		// The vendor reports remaining credits, not the granted allowance; the
-		// denominator is mirrored from the vendor CLI's plan table. Say so, so
-		// the window is not read as an upstream-exact cap.
-		window.Note = fmt.Sprintf("分母来自厂商套餐表（%s），非上游 API 精确值", planName)
+		// plan table's figure is one low-credit model's monthly allowance, so the
+		// share differs by which model the card runs and no absolute denominator
+		// exists. Say so, so the percentage is not read as a plan-wide figure.
+		window.Note = fmt.Sprintf("月额度按模型不同（%s），无统一分母，估不出绝对容量", planName)
 	} else {
 		name := planID
 		if name == "" {

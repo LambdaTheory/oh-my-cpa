@@ -1,0 +1,1 @@
+import{j as o}from"./vendor-react-CHZ4pBjd.js";import{bb as m}from"./vendor-antd-C_EAcjel.js";function n({children:s,size:t="default",className:a}){return o.jsx("span",{className:m("count",t==="small"&&"is-small",a),children:s})}export{n as C};

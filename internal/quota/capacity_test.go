@@ -140,7 +140,7 @@ func TestWindowTrailingUsageRangeUsesThePeriodBeforeTheReading(t *testing.T) {
 func TestEstimateWindowCapacity(t *testing.T) {
 	usage := WindowUsage{Requests: 40, PricedRequests: 40, Tokens: 2_000_000, CostNanos: 3_000_000_000}
 
-	capacity, reason := EstimateWindowCapacity(capacityWindow(25), usage, nil)
+	capacity, reason := EstimateWindowCapacity("codex", capacityWindow(25), usage, nil)
 	if reason != "" || capacity == nil {
 		t.Fatalf("estimate = %v reason %q, want an estimate", capacity, reason)
 	}
@@ -177,24 +177,24 @@ func TestEstimateWindowCapacityWithholds(t *testing.T) {
 		{"reset with nothing recorded since", capacityWindow(30), WindowUsage{}, floatPtr(60), CapacityReasonResetMidCycle},
 	}
 	for _, tc := range cases {
-		capacity, reason := EstimateWindowCapacity(tc.window, tc.usage, tc.earlierPeak)
+		capacity, reason := EstimateWindowCapacity("codex", tc.window, tc.usage, tc.earlierPeak)
 		if capacity != nil || reason != tc.want {
 			t.Errorf("%s: estimate = %v reason %q, want none with %q", tc.name, capacity, reason, tc.want)
 		}
 	}
 
-	if capacity, reason := EstimateWindowCapacity(capacityWindow(5), usage, nil); capacity == nil || reason != "" {
+	if capacity, reason := EstimateWindowCapacity("codex", capacityWindow(5), usage, nil); capacity == nil || reason != "" {
 		t.Errorf("at the threshold: estimate = %v reason %q, want an estimate", capacity, reason)
 	}
 	// Upstream rounding can move a reading down by a point without any reset.
-	if capacity, reason := EstimateWindowCapacity(capacityWindow(30), usage, floatPtr(31)); capacity == nil || reason != "" {
+	if capacity, reason := EstimateWindowCapacity("codex", capacityWindow(30), usage, floatPtr(31)); capacity == nil || reason != "" {
 		t.Errorf("one point lower: estimate = %v reason %q, want an estimate", capacity, reason)
 	}
 }
 
 func TestEstimateWindowCapacityDropsCostWhenUnpriced(t *testing.T) {
 	usage := WindowUsage{Requests: 100, PricedRequests: 94, Tokens: 1000, CostNanos: 5000}
-	capacity, reason := EstimateWindowCapacity(capacityWindow(50), usage, nil)
+	capacity, reason := EstimateWindowCapacity("codex", capacityWindow(50), usage, nil)
 	if reason != "" || capacity == nil {
 		t.Fatalf("estimate = %v reason %q, want a token estimate", capacity, reason)
 	}
@@ -206,7 +206,7 @@ func TestEstimateWindowCapacityDropsCostWhenUnpriced(t *testing.T) {
 	}
 
 	usage.PricedRequests = 95
-	if capacity, _ = EstimateWindowCapacity(capacityWindow(50), usage, nil); capacity == nil || capacity.CostNanos == nil {
+	if capacity, _ = EstimateWindowCapacity("codex", capacityWindow(50), usage, nil); capacity == nil || capacity.CostNanos == nil {
 		t.Errorf("95%% priced: want a cost estimate, got %v", capacity)
 	}
 }

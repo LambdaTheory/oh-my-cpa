@@ -26,6 +26,9 @@ func (h *Handler) attachWindowCapacity(ctx context.Context, observation *quota.N
 		window := &windows[i]
 		window.Usage, window.Capacity, window.CapacityUnavailable = nil, nil, ""
 		if !quota.SupportsWindowCapacity(observation.Provider, *window) {
+			// A window this deployment deliberately withholds still states why, so
+			// the console prints a reason instead of silently omitting the line.
+			window.CapacityUnavailable = quota.WindowCapacityWithheldReason(observation.Provider, *window)
 			continue
 		}
 		if observation.Status == "stale" || observation.Status == "error" || observation.Error != "" || observation.Disabled {
@@ -54,7 +57,7 @@ func (h *Handler) attachWindowCapacity(ctx context.Context, observation *quota.N
 		checkedWindow := *window
 		checkedWindow.HasIncompleteHistory = quota.HasIncompleteWindowHistory(*window, history, fromMS, toMS)
 		checkedWindow.HasMidCycleReset = quota.HasWindowCycleReset(*window, history, fromMS, toMS)
-		window.Capacity, window.CapacityUnavailable = quota.EstimateWindowCapacity(checkedWindow, usage, nil)
+		window.Capacity, window.CapacityUnavailable = quota.EstimateWindowCapacity(observation.Provider, checkedWindow, usage, nil)
 		if window.Capacity != nil {
 			continue
 		}
@@ -75,7 +78,7 @@ func (h *Handler) attachWindowCapacity(ctx context.Context, observation *quota.N
 		if previousReason != "" {
 			continue
 		}
-		capacity, previousReason := quota.EstimateWindowCapacity(previous, previousUsage, nil)
+		capacity, previousReason := quota.EstimateWindowCapacity(observation.Provider, previous, previousUsage, nil)
 		if previousReason != "" {
 			continue
 		}

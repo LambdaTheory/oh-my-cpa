@@ -192,6 +192,15 @@ func demoExportCases() []demoExportCase {
 		// switch is off, and every write route is refused by the demo policy.
 		{Name: "lending-managed", Path: "/api/v1/management/quota/lending/managed"},
 		{Name: "lending-settings", Path: "/api/v1/management/quota/lending/settings"},
+		// Subscription advice's four reads. They recompute from the fixture's own
+		// stored material and reach no gateway; the demonstration seeds no advice
+		// reading, so the main read is the empty state and the catalogue shows the
+		// official defaults with their sources. The settings write is the one
+		// advice write the demo allows; prices and catalogue edits are refused.
+		{Name: "subscription-advice", Path: "/api/v1/management/subscription-advice"},
+		{Name: "subscription-advice-vacuum", Path: "/api/v1/management/subscription-advice/vacuum"},
+		{Name: "subscription-advice-catalog", Path: "/api/v1/management/subscription-advice/catalog"},
+		{Name: "subscription-advice-summary", Path: "/api/v1/management/subscription-advice/summary"},
 		// Ollama account monitoring reads the demo's own stored accounts and safe
 		// snapshots; the scraper is never started in a demo. The demonstration seeds no
 		// Ollama account, so the detail route is a recorded gap below.

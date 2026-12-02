@@ -1,0 +1,456 @@
+/* The quota vacuum block (5.11): one shared timeline, a row per card, a red band where a class has
+   no card to serve.
+
+   It sits under the two class cells, so it reads at the same secondary step as the grid and, like it,
+   draws every colour from the console's tokens - both themes come from one set of declarations. A
+   card's "no quota" stretch is hatched to its reset; a measured top is solid, an estimated one
+   dashed, so the two are never confused (AC-34). The block carries no legend and no lead-in: only
+   the dates, hours and counts the picture needs (AC-30). */
+
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  min-width: 0;
+  /* The card-name gutter, shared by the axis, the rows and the band overlay so all three line up. */
+  --vacuum-label: 132px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.title {
+  color: var(--fg);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.range {
+  flex: none;
+}
+
+.empty {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--text-base);
+}
+
+/* The axis: a date label per tick, with "today" printed in the accent ink over its own tick. The
+   labels are positioned by percentage, so the same markup draws a week or a month. */
+.axis {
+  position: relative;
+  height: 34px;
+  margin-left: var(--vacuum-label);
+  border-bottom: 1px solid var(--border-soft);
+  font-size: var(--text-md);
+  color: var(--fg-2);
+}
+
+.tick {
+  position: absolute;
+  bottom: 2px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* "Today" sits on its own line above the dates, so it never collides with a day label at a narrow
+   width (AC-40). */
+.axis-today {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.class {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.class-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.class-name {
+  color: var(--fg);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.class-count {
+  color: var(--fg-2);
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The rows sit above an overlay that draws the red gap band and the labour cover across all of
+   them; the overlay is absolute so it spans the stacked rows as one column (AC-33, AC-44). */
+.body {
+  position: relative;
+  min-width: 0;
+}
+
+.rows {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  margin-left: var(--vacuum-label);
+  pointer-events: none;
+}
+
+/* The today line runs through the class's rows at the shared x, unbroken across both classes
+   because every class uses the same axis (AC-32). */
+.today-line {
+  position: absolute;
+  inset-block: 0;
+  width: 1px;
+  background: var(--accent);
+  opacity: 0.7;
+}
+
+.lane,
+.usable {
+  display: grid;
+  grid-template-columns: var(--vacuum-label) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* The usable row's numbers sit above the band overlay so a narrow gap band cannot hide them. */
+.usable {
+  position: relative;
+  z-index: 3;
+}
+
+.lane-label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lane-name,
+.usable-name {
+  color: var(--fg);
+  font-size: var(--text-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lane-tag {
+  flex: none;
+  color: var(--fg-2);
+  font-size: var(--text-md);
+}
+
+.usable-name {
+  color: var(--fg-2);
+}
+
+/* The per-card track. Its children are absolutely placed, so any mix of stretches lines up. */
+.track {
+  position: relative;
+  height: 18px;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  background: var(--border-soft);
+}
+
+.seg-available {
+  position: absolute;
+  inset-block: 0;
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+}
+
+/* No quota, measured: a solid hatch to the reset. */
+.seg-exhausted {
+  position: absolute;
+  inset-block: 0;
+  border-right: 1px solid var(--fg-2);
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--danger) 65%, transparent) 0 3px, transparent 3px 6px),
+    color-mix(in srgb, var(--danger) 20%, transparent);
+}
+
+/* No quota, estimated: the same hatch, dashed/dotted so "estimated" is never drawn as "measured". */
+.seg-estimated {
+  position: absolute;
+  inset-block: 0;
+  border: 1px dashed color-mix(in srgb, var(--danger) 70%, transparent);
+  border-right: 1px solid var(--fg-2);
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--danger) 30%, transparent) 0 3px, transparent 3px 6px);
+}
+
+/* A rolling window already at its cap: no end, so no right border, and a trailing fade. */
+.seg-rolling {
+  position: absolute;
+  inset-block: 0;
+  border-left: 1px dashed color-mix(in srgb, var(--danger) 70%, transparent);
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--danger) 30%, transparent) 0 3px, transparent 3px 6px);
+}
+
+/* The reset instant, drawn once at the end of the stretch that reaches it (AC-32). */
+.reset-line {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--fg-2);
+}
+
+.segment-label {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: calc(100% - 6px);
+  padding: 0 3px;
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border-radius: var(--radius-xs);
+}
+
+/* A stretch narrower than its caption (a five-hour sliver): the reset instant is set just past the
+   line, in the free stretch after it, rather than squeezing the caption into the sliver (AC-36). */
+.segment-label-after {
+  position: absolute;
+  top: 50%;
+  transform: translate(4px, -50%);
+  padding: 0 3px;
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border-radius: var(--radius-xs);
+}
+
+/* The red band: same class of signal as the gap in the coverage bar, spanning every row. */
+.gap-measured {
+  position: absolute;
+  inset-block: 0;
+  background: color-mix(in srgb, var(--danger) 26%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--danger) 60%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--danger) 60%, transparent);
+}
+
+.gap-estimated {
+  position: absolute;
+  inset-block: 0;
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--danger) 20%, transparent) 0 3px, transparent 3px 6px);
+  border-left: 1px dashed color-mix(in srgb, var(--danger) 60%, transparent);
+  border-right: 1px dashed color-mix(in srgb, var(--danger) 60%, transparent);
+}
+
+/* Labour covering a planning gap is not a gap, so it takes the accent side (AC-44). */
+.cover-measured,
+.cover-estimated {
+  position: absolute;
+  inset-block: 0;
+  border-left: 2px solid var(--accent);
+  border-right: 2px solid var(--accent);
+  border-radius: 2px;
+}
+
+.cover-estimated {
+  border-style: dashed;
+}
+
+.band-label {
+  position: absolute;
+  left: 50%;
+  top: 1px;
+  transform: translateX(-50%);
+  padding: 0 4px;
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  border-radius: var(--radius-xs);
+}
+
+/* A gap's clock sits near the bottom of the rows; labour's cover sits at the top. Two adjacent,
+   narrow bands therefore print their captions on different lines (AC-33, AC-44). */
+.gap-measured .band-label,
+.gap-estimated .band-label {
+  top: auto;
+  bottom: 26px;
+  left: 0;
+  transform: none;
+}
+
+.cover-measured .band-label,
+.cover-estimated .band-label {
+  top: 0;
+  bottom: auto;
+  left: 0;
+  right: auto;
+  transform: none;
+}
+
+/* The usable line: the count in each stretch, zero reading in the danger ink so a shared gap shows
+   on this row too without a second red band (AC-33). */
+.usable-count,
+.usable-zero {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.usable-count {
+  color: var(--fg);
+}
+
+.usable-zero {
+  /* The gap band tints this stretch red; the count stays in the primary ink so it is still legible
+     against both tints. */
+  color: var(--fg);
+  background: color-mix(in srgb, var(--danger) 22%, transparent);
+}
+
+.usable-num {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+/* A stretch too narrow for a bare count keeps "M/N" here instead of dropping the number (AC-40). */
+.usable-compact {
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* A quiet class: nothing to draw but the count of usable cards (AC-33). */
+.quiet {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The whole class' readings stopped: one sentence and the refresh control, like the main screen
+   (AC-37). The wire carries no day count, so the sentence stands without one. */
+.stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--fg);
+  font-size: var(--text-base);
+}
+
+/* The departure controls. Two links sit inline; on a narrow screen each takes its own line (AC-40). */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 2px;
+}
+
+.action-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.action-button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* The stagger entry is a placeholder until the package catalogue lands, so it reads as inert. */
+.action-button:disabled {
+  color: var(--muted);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.action-button:disabled:hover {
+  border-color: var(--border);
+  color: var(--muted);
+}
+
+.action-link {
+  color: var(--accent);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Phone width (AC-40): no horizontal scroll. The card-name column narrows, the axis loses its left
+   gutter so ticks align to the tracks, and the controls fold onto their own lines. */
+@media (max-width: 760px) {
+  .board {
+    padding: 12px;
+    --vacuum-label: 84px;
+  }
+
+  .band-label {
+    font-size: var(--text-md);
+  }
+
+  .actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .action-button {
+    justify-content: center;
+  }
+}
